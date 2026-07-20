@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import case, delete, func, inspect as sa_inspect, select
+from sqlalchemy import case, delete, func, inspect as sa_inspect, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -687,6 +687,50 @@ async def delete_chat(
     await db.commit()
 
 
+async def _load_messages_page(
+    db: AsyncSession,
+    chat_id: UUID,
+    limit: int,
+    before_id: UUID | None,
+) -> list[Message]:
+    """Страница сообщений чата в хронологическом порядke (старые → новые).
+
+    Keyset-пагинация по составному курсору (created_at, id): при совпадении
+    created_at (сообщения в одну микросекунду) сортировка по одному только
+    времени недетерминирована, а строгий `created_at < anchor.created_at`
+    выкидывал все сообщения с временем анкора разом — часть истории терялась
+    при подгрузке. id как второй ключ делает границу и порядок однозначными.
+    """
+    query = (
+        select(Message)
+        .where(Message.chat_id == chat_id)
+        .options(
+            selectinload(Message.author),
+            selectinload(Message.reactions),
+            selectinload(Message.reads).selectinload(MessageRead.user),
+        )
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(limit)
+    )
+    if before_id:
+        anchor = (
+            await db.execute(
+                select(Message.created_at, Message.id).where(
+                    Message.id == before_id,
+                    Message.chat_id == chat_id,
+                )
+            )
+        ).first()
+        if anchor:
+            query = query.where(
+                tuple_(Message.created_at, Message.id)
+                < tuple_(anchor.created_at, anchor.id)
+            )
+
+    result = await db.scalars(query)
+    return list(reversed(result.all()))
+
+
 @router.get("/{chat_id}/messages", response_model=list[MessageResponse])
 async def get_messages(
     family_id: UUID,
@@ -706,24 +750,7 @@ async def get_messages(
     _ensure_age_gate(chat, user)
     await _ensure_18plus_perm(chat, m, db)
 
-    query = (
-        select(Message)
-        .where(Message.chat_id == chat_id)
-        .options(
-            selectinload(Message.author),
-            selectinload(Message.reactions),
-            selectinload(Message.reads).selectinload(MessageRead.user),
-        )
-        .order_by(Message.created_at.desc())
-        .limit(limit)
-    )
-    if before_id:
-        anchor = await db.scalar(select(Message).where(Message.id == before_id))
-        if anchor:
-            query = query.where(Message.created_at < anchor.created_at)
-
-    result = await db.scalars(query)
-    messages = list(reversed(result.all()))
+    messages = await _load_messages_page(db, chat_id, limit, before_id)
     return [_msg_response(m) for m in messages]
 
 
@@ -1706,24 +1733,7 @@ async def bot_poll_messages(
     if chat.encryption_protocol:
         raise HTTPException(status_code=403, detail="Боты недоступны в E2E-чатах")
 
-    query = (
-        select(Message)
-        .where(Message.chat_id == chat_id)
-        .options(
-            selectinload(Message.author),
-            selectinload(Message.reactions),
-            selectinload(Message.reads).selectinload(MessageRead.user),
-        )
-        .order_by(Message.created_at.desc())
-        .limit(limit)
-    )
-    if before_id:
-        anchor = await db.scalar(select(Message).where(Message.id == before_id))
-        if anchor:
-            query = query.where(Message.created_at < anchor.created_at)
-
-    result = await db.scalars(query)
-    messages = list(reversed(result.all()))
+    messages = await _load_messages_page(db, chat_id, limit, before_id)
     return [_msg_response(m) for m in messages]
 
 

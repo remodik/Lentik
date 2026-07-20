@@ -673,7 +673,7 @@ export default function ChatView({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [emojiPickerForId, setEmojiPickerForId] = useState<string | null>(null);
   const [emojiPickerAnchorRect, setEmojiPickerAnchorRect] = useState<DOMRect | null>(null);
-  // Composer emoji picker (Discord-style) — inserts into the message text.
+  // Composer emoji picker — inserts into the message text.
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [composerEmojiAnchor, setComposerEmojiAnchor] = useState<DOMRect | null>(null);
   const [toolbarPlacement, setToolbarPlacement] = useState<Record<string, ToolbarPlacement>>({});
@@ -1020,6 +1020,38 @@ export default function ChatView({
     }
   }, [chat.id, familyId, hasMore, loading, loadingMore, oldestMessageId]);
 
+  // Догоняем сообщения, пришедшие ПОКА сокет был отключён. WS доставляет
+  // события только подключённым; на время разрыва (сон вкладки, пробуждение
+  // free-tier бэкенда, сетевой сбой) new_message-события теряются безвозвратно
+  // до перезагрузки. При реконнекте подтягиваем свежую страницу и вливаем
+  // недостающие сообщения по id, ничего не удаляя и не затирая живое состояние
+  // (реакции/прочтения) уже имеющихся.
+  const catchUpMessages = useCallback(async () => {
+    try {
+      const latest = await getMessages(familyId, chat.id, { limit: 50 });
+      const normalized = latest.map(normalizeMessage);
+      const addedIds: string[] = [];
+      setMessages((prev) => {
+        const known = new Set(prev.map((m) => m.id));
+        const missing = normalized.filter((m) => !known.has(m.id));
+        if (missing.length === 0) return prev;
+        addedIds.length = 0;
+        for (const m of missing) addedIds.push(m.id);
+        const merged = [...prev, ...missing];
+        merged.sort((a, b) => {
+          const ta = Date.parse(a.created_at);
+          const tb = Date.parse(b.created_at);
+          if (ta !== tb) return ta - tb;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+        return merged;
+      });
+      if (addedIds.length > 0) void markMessagesAsRead(addedIds);
+    } catch (e) {
+      console.error("catchUpMessages failed", e);
+    }
+  }, [familyId, chat.id, markMessagesAsRead]);
+
   useEffect(() => {
     if (ageGate.status !== "ok") return;
     void loadMessages();
@@ -1199,6 +1231,9 @@ export default function ChatView({
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
+    // Первое открытие — штатная загрузка через loadMessages; повторные (после
+    // разрыва) требуют догрузки пропущенного за время оффлайна.
+    let hasConnected = false;
 
     function clearTimers() {
       if (pingInterval) {
@@ -1221,6 +1256,12 @@ export default function ChatView({
 
       ws.onopen = () => {
         if (!isMounted) return;
+
+        if (hasConnected) {
+          // Реконнект: подтягиваем сообщения, пропущенные за время разрыва.
+          void catchUpMessages();
+        }
+        hasConnected = true;
 
         pingInterval = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) {
@@ -1355,7 +1396,7 @@ export default function ChatView({
         ws?.close();
       } catch {}
     };
-  }, [chat.id, familyId, markMessagesAsRead]);
+  }, [chat.id, familyId, markMessagesAsRead, catchUpMessages]);
 
   const mentionSuggestions =
     mentionQuery !== null

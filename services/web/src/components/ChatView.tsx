@@ -1949,7 +1949,18 @@ export default function ChatView({
       setEditingId(null);
       setEditText("");
     } catch (e) {
-      console.error("editMessage failed", e);
+      // Раньше ошибка молча уходила в console — правка «не сохранялась» без
+      // объяснения. Показываем причину и оставляем поле открытым для повтора.
+      const message = e instanceof Error ? e.message : "Не удалось сохранить изменения";
+      const statusCode = (e as { status?: number })?.status;
+      if (statusCode === undefined || statusCode >= 500) {
+        console.error("editMessage failed", e);
+      }
+      void notify({
+        title: statusCode === 422 ? "Изменение отклонено" : "Не удалось сохранить",
+        description: message,
+        tone: "danger",
+      });
     }
   }
 

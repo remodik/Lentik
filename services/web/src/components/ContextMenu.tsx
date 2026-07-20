@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 
 export type ContextMenuItem = {
@@ -25,7 +26,7 @@ function isActionable(e: ContextMenuEntry): e is ContextMenuItem {
 }
 
 /**
- * Генерик-рендерер контекстного меню (Discord-style). Позиционируется по
+ * Генерик-рендерер контекстного меню. Позиционируется по
  * координатам курсора, закрывается по клику-вне/Esc/скроллу. Поддерживает
  * клавиатурную навигацию ↑/↓/Enter.
  */
@@ -102,10 +103,17 @@ export default function ContextMenu({
       ? Math.min(y, window.innerHeight - entries.length * 40 - 20)
       : y;
 
-  return (
+  if (typeof document === "undefined") return null;
+
+  // Портал в body + z-index выше модального диапазона: меню рендерилось
+  // инлайново с z-[95], а модалки/лайтбокс портируются в body с z 150–400 и
+  // идут позже в DOM — меню уходило под них. Портал также страхует от
+  // backdrop-filter/transform у предков, которые делают их containing block
+  // для position: fixed и «запирали» бы меню внутри стеклянной панели.
+  return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[95] min-w-[210px] max-w-[280px] rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-1.5 shadow-[0_20px_60px_var(--scrim-4)] ${closing ? "context-menu-closing" : "context-menu-enter"}`}
+      className={`fixed z-[600] min-w-[210px] max-w-[280px] rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-1.5 shadow-[0_20px_60px_var(--scrim-4)] ${closing ? "context-menu-closing" : "context-menu-enter"}`}
       style={{ left, top }}
       role="menu"
     >
@@ -147,6 +155,7 @@ export default function ContextMenu({
           </button>
         );
       })}
-    </div>
+    </div>,
+    document.body,
   );
 }

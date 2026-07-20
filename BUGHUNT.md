@@ -39,6 +39,14 @@
 **Фикс:** вынес в helper `_load_messages_page`; курсор переведён на составной keyset `(created_at, id) < (anchor.created_at, anchor.id)` с `ORDER BY created_at DESC, id DESC`; анкор дополнительно скоупится по `chat_id`. Оба эндпоинта используют helper. Коммит `fix: keyset pagination for chat messages to prevent loss on equal timestamps`.
 **Тест:** `tests/test_message_pagination.py` (2 теста: отсутствие потерь на равных временах + игнор чужого `before_id`). **Требует живой Postgres** (в этой среде PG не поднят — прогнать не удалось; SQLAlchemy-выражение keyset проверено изолированной компиляцией в Postgres-диалект, синтаксис файлов — `py_compile`).
 
+### [3] 500 на невалидных year/month в списке событий календаря — 🟢 исправлен
+**Категория:** валидация входа / необработанное исключение, приоритет 3.
+**Где:** `services/api/app/routers/calendar.py` — `list_events` (`GET /families/{id}/calendar`).
+**Как воспроизвести:** `GET /families/{fid}/calendar?year=2026&month=13` (или `month=0`, или `year=0`). Параметры не валидировались (`year: int | None = None`); при `year and month` вызывался `monthrange(year, month)` / `datetime(year, month, ...)`, которые кидают `IllegalMonthError`/`ValueError` → **500 Internal Server Error** вместо 422. Подтверждено изолированно: `monthrange(2026, 13)` → `IllegalMonthError`.
+**Причина:** отсутствие ограничений на query-параметры + прямая передача в календарные функции.
+**Фикс:** `year: Query(ge=1, le=9999)`, `month: Query(ge=1, le=12)` → FastAPI отдаёт 422 до входа в обработчик. Заодно правая граница месяца расширена до `…23:59:59.999999`, иначе события в последнюю секунду последнего дня выпадали из выборки. Коммит `fix: validate calendar year/month query params to avoid 500`.
+**Тест:** `tests/test_calendar_validation.py` (month=13/0, year=0 → 422; валидный месяц → 200). **Требует живой Postgres**; синтаксис — `py_compile`, поведение monthrange/границ проверено изолированным прогоном.
+
 ---
 
 ## Сводка

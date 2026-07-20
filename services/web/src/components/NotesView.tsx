@@ -10,6 +10,7 @@ import {
   type Note,
 } from "@/lib/api";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
+import { renderMarkdown, stripMarkdown } from "@/lib/markdown";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("ru", {
@@ -23,26 +24,39 @@ function NoteCard({
   note,
   meId,
   canManageOthers,
+  onOpen,
   onEdit,
   onDelete,
 }: {
   note: Note;
   meId: string;
   canManageOthers: boolean;
+  onOpen: (note: Note) => void;
   onEdit: (note: Note) => void;
   onDelete: (id: string) => void;
 }) {
   const isAuthor = note.author_id === meId;
   const canModify = isAuthor || canManageOthers;
-  const preview = note.content.length > 160
-    ? `${note.content.slice(0, 160)}…`
-    : note.content;
+  // В превью показываем текст БЕЗ разметки — иначе в карточке торчали бы
+  // «**», «#» и прочий синтаксис, а обрезка ломала бы его ещё сильнее.
+  const plain = stripMarkdown(note.content);
+  const preview = plain.length > 160 ? `${plain.slice(0, 160)}…` : plain;
 
   return (
     <div
-      className="group rounded-2xl border p-4 transition hover:shadow-md"
+      className="group rounded-2xl border p-4 transition hover:shadow-md cursor-pointer text-left"
       style={{ background: "var(--bg-surface)", borderColor: "var(--border-glass)" }}
       data-testid={`note-card-${note.id}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(note)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(note);
+        }
+      }}
+      aria-label={`Открыть заметку «${note.title}»`}
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="font-semibold text-ink-900 text-[0.97rem] leading-snug truncate flex-1">
@@ -52,7 +66,10 @@ function NoteCard({
           <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 max-md:opacity-100 transition">
             <button
               type="button"
-              onClick={() => onEdit(note)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(note);
+              }}
               className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
               title="Редактировать"
               data-testid={`note-edit-${note.id}`}
@@ -61,7 +78,10 @@ function NoteCard({
             </button>
             <button
               type="button"
-              onClick={() => onDelete(note.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(note.id);
+              }}
               className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
               title="Удалить"
               data-testid={`note-delete-${note.id}`}
@@ -73,7 +93,7 @@ function NoteCard({
       </div>
 
       {preview && (
-        <p className="mt-2 text-sm text-ink-600 font-body leading-relaxed whitespace-pre-wrap break-words line-clamp-4">
+        <p className="mt-2 text-sm text-ink-600 font-body leading-relaxed break-words line-clamp-4">
           {preview}
         </p>
       )}
@@ -107,6 +127,9 @@ export default function NotesView({
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<ModalMode>("create");
   const [editingNote, setEditingNote] = useState<Note | null>(null);
+  // Просмотр заметки целиком (с рендером Markdown) — в карточке видно
+  // только обрезанное превью.
+  const [viewingNote, setViewingNote] = useState<Note | null>(null);
   const [formTitle, setFormTitle] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formIsPersonal, setFormIsPersonal] = useState(true);
@@ -144,6 +167,7 @@ export default function NotesView({
   }
 
   function openEdit(note: Note) {
+    setViewingNote(null);
     setModalMode("edit");
     setEditingNote(note);
     setFormTitle(note.title);
@@ -261,6 +285,7 @@ export default function NotesView({
                 note={note}
                 meId={meId}
                 canManageOthers={canManageOthers}
+                onOpen={setViewingNote}
                 onEdit={openEdit}
                 onDelete={handleDelete}
               />
@@ -268,6 +293,61 @@ export default function NotesView({
           </div>
         )}
       </div>
+
+      {viewingNote && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setViewingNote(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Заметка «${viewingNote.title}»`}
+        >
+          <div
+            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
+            onClick={(e) => e.stopPropagation()}
+            data-testid="note-view"
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <h2 className="font-display text-xl text-ink-900 leading-snug break-words">
+                {viewingNote.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setViewingNote(null)}
+                className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
+                aria-label="Закрыть"
+              >
+                <X className="w-4 h-4" strokeWidth={2.3} />
+              </button>
+            </div>
+
+            {viewingNote.content.trim() ? (
+              <div className="md-body" data-testid="note-view-content">
+                {renderMarkdown(viewingNote.content)}
+              </div>
+            ) : (
+              <p className="text-sm text-ink-400 font-body">Заметка пустая</p>
+            )}
+
+            <div className="flex items-center justify-between gap-3 mt-5 pt-4 border-t"
+              style={{ borderColor: "var(--border-warm-dim)" }}>
+              <p className="text-[11px] text-ink-400 font-body">
+                {formatDate(viewingNote.updated_at)}
+              </p>
+              {(viewingNote.author_id === meId || canManageOthers) && (
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-subtle"
+                  onClick={() => openEdit(viewingNote)}
+                  data-testid="note-view-edit"
+                >
+                  Редактировать
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {modalOpen && (
         <div

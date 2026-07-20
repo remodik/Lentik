@@ -23,6 +23,7 @@ import {
   createInvite,
   getAllMemberRoles,
   getRoles,
+  setMemberRoles,
   transferOwnership,
   type Family,
   type FamilyRole,
@@ -409,8 +410,10 @@ export default function MembersList({
   }, [closePopover, family.id]);
 
   // Подгружаем роли всех участников одним запросом + список ролей семьи.
+  // Нужны и в advanced-режиме (чипы у имён), и любому, кто может управлять
+  // ролями — для подменю «Роли» в контекстном меню участника.
   useEffect(() => {
-    if (!isAdvanced) {
+    if (!isAdvanced && !canManageRoles) {
       setRolesByMember({});
       setAllRoles([]);
       return;
@@ -430,7 +433,7 @@ export default function MembersList({
     return () => {
       alive = false;
     };
-  }, [family.id, isAdvanced]);
+  }, [family.id, isAdvanced, canManageRoles]);
 
   const rolesById = useMemo(() => {
     const map = new Map<string, FamilyRole>();
@@ -475,6 +478,36 @@ export default function MembersList({
     }
   }
 
+  // Быстрое переключение одной роли из подменю «Роли» контекстного меню.
+  // Шлём серверу полный новый набор (тот же эндпоинт, что у модалки);
+  // из ответа обновляем локальный кэш ролей и счётчики.
+  async function toggleMemberRole(member: Member, role: FamilyRole, next: boolean) {
+    const current = rolesByMember[member.user_id] ?? [];
+    const base = current.filter(
+      (id) => id !== role.id && !rolesById.get(id)?.is_everyone,
+    );
+    const nextIds = next ? [...base, role.id] : base;
+    try {
+      const saved = await setMemberRoles(family.id, member.user_id, nextIds);
+      const savedIds = saved.map((r) => r.id);
+      setAllRoles((prev) =>
+        prev.map((r) => {
+          const wasAssigned = current.includes(r.id);
+          const nowAssigned = savedIds.includes(r.id);
+          if (wasAssigned === nowAssigned) return r;
+          return { ...r, member_count: r.member_count + (nowAssigned ? 1 : -1) };
+        }),
+      );
+      setRolesByMember((prev) => ({ ...prev, [member.user_id]: savedIds }));
+    } catch (e) {
+      void notify({
+        title: e instanceof Error ? e.message : "Не удалось изменить роли",
+        tone: "danger",
+      });
+      throw e; // меню откатит галочку
+    }
+  }
+
   function handleContextMenu(member: Member, e: React.MouseEvent) {
     const anchor = e.currentTarget as HTMLElement;
     const entries = buildUserMenuEntries({
@@ -496,6 +529,15 @@ export default function MembersList({
         ban: () => setBanTarget(member),
         unban: () => void handleUnban(member),
       },
+      roles:
+        canManageRoles && allRoles.length > 0
+          ? {
+              all: allRoles,
+              memberRoleIds: rolesByMember[member.user_id] ?? [],
+              canAssignOwner: canAssignOwnerRole,
+              onToggle: (role, next) => toggleMemberRole(member, role, next),
+            }
+          : undefined,
     });
     openContextMenu(e, entries);
   }

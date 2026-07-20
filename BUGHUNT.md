@@ -47,6 +47,14 @@
 **Фикс:** `year: Query(ge=1, le=9999)`, `month: Query(ge=1, le=12)` → FastAPI отдаёт 422 до входа в обработчик. Заодно правая граница месяца расширена до `…23:59:59.999999`, иначе события в последнюю секунду последнего дня выпадали из выборки. Коммит `fix: validate calendar year/month query params to avoid 500`.
 **Тест:** `tests/test_calendar_validation.py` (month=13/0, year=0 → 422; валидный месяц → 200). **Требует живой Postgres**; синтаксис — `py_compile`, поведение monthrange/границ проверено изолированным прогоном.
 
+### [4] Реакции обходят гейт VIEW_CHANNEL (скрытый чат) — 🟢 исправлен
+**Категория:** security / access-control (доступ к скрытому чату), приоритет 1 (низкая эксплуатируемость — нужен UUID сообщения).
+**Где:** `services/api/app/routers/chats.py` — `add_reaction` (проверял только `ADD_REACTIONS`), `remove_reaction` (проверял только членство), `bot_add_reaction` (только `ADD_REACTIONS`).
+**Как воспроизвести:** участнику deny `VIEW_CHANNEL` на чат (override) — чат скрыт, `GET .../messages` даёт 403 (см. `test_read_access_gating`). Но `POST .../messages/{id}/reactions` и `DELETE …/reactions/{emoji}` проходили: реакции не требовали `VIEW_CHANNEL`, т.е. по известному message_id можно взаимодействовать со скрытым чатом и зондировать существование сообщений (404 vs 409/204). Несогласованно с остальными путями (get_messages/send/mark_read требуют `VIEW_CHANNEL`).
+**Причина:** пропущен `VIEW_CHANNEL` в проверках прав реакций.
+**Фикс:** `add_reaction`/`bot_add_reaction` → `require_chat_perm(VIEW_CHANNEL, ADD_REACTIONS)`; `remove_reaction` → `require_chat_perm(VIEW_CHANNEL)`. Коммит `fix: require VIEW_CHANNEL to add/remove reactions`.
+**Тест:** `tests/test_read_access_gating.py::test_view_channel_denied_blocks_reactions` (deny VIEW_CHANNEL → POST/DELETE реакции = 403). **Требует живой Postgres**; синтаксис — `py_compile`. Владелец и участники с VIEW_CHANNEL не затронуты (проверено разбором `require_chat_perm`: owner шунтирует, обычные пути прежние).
+
 ---
 
 ## Сводка

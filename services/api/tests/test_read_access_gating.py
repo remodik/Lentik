@@ -12,6 +12,7 @@ import pytest
 from app.core.permissions import Perm
 from app.models.channel import Channel
 from app.models.chat import Chat
+from app.models.message import Message
 from app.models.permission_override import (
     ChannelPermissionOverride,
     ChatPermissionOverride,
@@ -160,5 +161,44 @@ async def test_channel_view_denied_hides_and_403(db, client):
 
     resp = await client.get(
         f"/families/{family.id}/channels/{channel.id}/posts", headers=headers
+    )
+    assert resp.status_code == 403, resp.text
+
+
+async def test_view_channel_denied_blocks_reactions(db, client):
+    """Реакции — тоже взаимодействие с чатом: без VIEW_CHANNEL их нельзя
+    ни ставить, ни снимать (иначе скрытый чат зондируется через реакции)."""
+    owner = await make_user(db, "owner_react")
+    member_user = await make_user(db, "member_react")
+    family = await make_family(db, owner)
+    await add_member(db, family.id, member_user)
+    chat = await _make_chat(db, family.id, owner)
+
+    msg = Message(chat_id=chat.id, author_id=owner.id, text="hi")
+    db.add(msg)
+    await db.flush()
+
+    db.add(
+        ChatPermissionOverride(
+            chat_id=chat.id,
+            user_id=member_user.id,
+            allow=0,
+            deny=int(Perm.VIEW_CHANNEL),
+        )
+    )
+    await db.flush()
+
+    headers = auth(token_for(member_user))
+
+    resp = await client.post(
+        f"/families/{family.id}/chats/{chat.id}/messages/{msg.id}/reactions",
+        json={"emoji": "👍"},
+        headers=headers,
+    )
+    assert resp.status_code == 403, resp.text
+
+    resp = await client.delete(
+        f"/families/{family.id}/chats/{chat.id}/messages/{msg.id}/reactions/👍",
+        headers=headers,
     )
     assert resp.status_code == 403, resp.text

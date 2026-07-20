@@ -1312,7 +1312,9 @@ async def add_reaction(
     user: User = Depends(get_current_user),
 ):
     m = await _require_member(family_id, user, db)
-    await require_chat_perm(db, m, chat_id, Perm.ADD_REACTIONS)
+    # VIEW_CHANNEL обязателен: без него чат скрыт, и реакция не должна давать
+    # обойти это (в т.ч. зондировать существование message_id в скрытом чате).
+    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL, Perm.ADD_REACTIONS)
 
     emoji = body.emoji.strip()
     if not EMOJI_RE.fullmatch(emoji):
@@ -1362,7 +1364,9 @@ async def remove_reaction(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_member(family_id, user, db)
+    m = await _require_member(family_id, user, db)
+    # Как и на добавлении: взаимодействие с реакциями требует видимости чата.
+    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL)
 
     if not EMOJI_RE.fullmatch(emoji):
         raise HTTPException(status_code=422, detail="Emoji must contain exactly one emoji")
@@ -1771,7 +1775,7 @@ async def bot_add_reaction(
     bot_user: User = Depends(get_current_bot),
 ):
     m = await _require_member(family_id, bot_user, db)
-    await require_chat_perm(db, m, chat_id, Perm.ADD_REACTIONS)
+    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL, Perm.ADD_REACTIONS)
 
     emoji = body.emoji.strip()
     if not EMOJI_RE.fullmatch(emoji):

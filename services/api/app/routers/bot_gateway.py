@@ -3,8 +3,7 @@
 Бот подключается по WebSocket с bot-токеном (заголовок `Authorization: Bearer …`
 или `?token=…`) и получает события семей в реальном времени — тот же поток, что
 и люди (`new_message`, `reaction_added/removed`, `message_edited/deleted`,
-`mention`, `channel_post`, presence). Действия бот делает через REST (как у
-Discord: gateway — события, REST — действия).
+`mention`, `channel_post`, presence). Действия бот делает через REST (gateway — события, REST — действия).
 
 Реализация: при подключении сокет бота регистрируется во всех его семьях
 (`connect_family`) и во всех видимых ему чатах (`connect`) через существующий

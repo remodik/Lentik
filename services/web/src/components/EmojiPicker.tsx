@@ -34,7 +34,7 @@ export type EmojiPickerProps = {
 };
 
 /**
- * Discord-style emoji picker panel (content only — no portal/positioning).
+ * Emoji picker panel (content only — no portal/positioning).
  * Search across categories (RU + EN keywords), category navigation that
  * scroll-syncs with the body, a "recently used" section backed by localStorage,
  * and a hover/focus preview.

@@ -441,7 +441,7 @@ export default function ChannelsView({
               value={newChannelName}
               onChange={(e) => setNewChannelName(e.target.value)}
               placeholder="Название канала"
-              maxLength={120}
+              maxLength={32}
             />
 
             <textarea

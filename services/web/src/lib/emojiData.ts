@@ -1,4 +1,4 @@
-// Comprehensive emoji dataset for the Discord-style picker.
+// Comprehensive emoji dataset.
 //
 // Each entry is a [emoji, keywords] tuple. Keywords are space-separated and
 // lowercase; English terms cover the full set, with Russian aliases added for

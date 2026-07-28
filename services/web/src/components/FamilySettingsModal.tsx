@@ -30,7 +30,6 @@ import {
   deleteFamily,
   leaveFamily,
   renameFamily,
-  transferOwnership,
   getIntegrations,
   enableCalendarFeed,
   disableCalendarFeed,
@@ -501,7 +500,7 @@ function OverviewTab({
               className="input-field"
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              maxLength={120}
+              maxLength={32}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();

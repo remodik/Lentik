@@ -261,6 +261,7 @@ function OnboardingContent() {
               placeholder="Например: Семья Ивановых"
               className="glass-input"
               autoFocus
+              maxLength={32}
               data-testid="family-name-input"
             />
             {error && (

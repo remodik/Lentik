@@ -817,6 +817,7 @@ export default function AppPage() {
                 value={newChatName}
                 onChange={(e) => setNewChatName(e.target.value)}
                 placeholder="Название чата"
+                maxLength={32}
                 autoFocus
                 data-testid="new-chat-name-input"
               />
@@ -876,6 +877,7 @@ export default function AppPage() {
                 value={newFamilyName}
                 onChange={(e) => setNewFamilyName(e.target.value)}
                 placeholder="Например: Семья Смирновых"
+                maxLength={32}
                 autoFocus
               />
 
@@ -949,7 +951,7 @@ export default function AppPage() {
                 onChange={(e) => setRenameValue(e.target.value)}
                 placeholder="Новое название"
                 autoFocus
-                maxLength={120}
+                maxLength={32}
               />
               {renameError && (
                 <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{renameError}</p>

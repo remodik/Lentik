@@ -7,7 +7,7 @@ import { useContextMenu } from "@/lib/useContextMenu";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 
 /**
- * Корневой перехватчик ПКМ для всего интерфейса семьи (Discord-style):
+ * Корневой перехватчик ПКМ для всего интерфейса семьи:
  * родное меню браузера подавляется везде. Если конкретный элемент уже обработал
  * ПКМ (через openContextMenu со stopPropagation), сюда событие не доходит.
  * Иначе показываем мини-меню: «Копировать» (при выделении) и для разработчика

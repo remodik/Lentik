@@ -1,4 +1,4 @@
-/* Discord-style emoji picker — used by the chat composer and the reaction
+/* Emoji picker — used by the chat composer and the reaction
    button. Visual language follows the glass/token system (see DESIGN.md). */
 
 .emoji-picker-popover {

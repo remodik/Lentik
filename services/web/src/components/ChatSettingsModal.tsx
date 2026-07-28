@@ -155,7 +155,7 @@ export default function ChatSettingsModal({
               className="input-field"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              maxLength={120}
+              maxLength={32}
               disabled={!canEdit || saving}
               data-testid="chat-settings-name"
             />

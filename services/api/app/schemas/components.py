@@ -1,4 +1,4 @@
-"""Интерактивные компоненты сообщений (Phase 3): кнопки и select-меню.
+"""Интерактивные компоненты сообщений: кнопки и select-меню.
 
 Строгая валидация — чтобы бот не прислал кривое/гигантское дерево. Хранится в
 `messages.components` как список action-row.
@@ -106,7 +106,7 @@ class ModalTextInput(BaseModel):
 
 
 class ModalSpec(BaseModel):
-    """Форма, которую бот просит человека заполнить (аналог Discord modal)."""
+    """Форма, которую бот просит человека заполнить."""
 
     custom_id: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=80)

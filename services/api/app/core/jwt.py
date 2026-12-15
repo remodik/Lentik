@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID
 
-from jose import JWTError, jwt
-from typing import Any
+import jwt
+from jwt import InvalidTokenError
+
 from app.core.config import settings
 
 SECRET_KEY = settings.jwt_secret
@@ -35,7 +37,13 @@ def create_access_token(user_id: UUID, *, not_before: datetime | None = None) ->
 def decode_access_token(token: str) -> tuple[UUID, datetime] | None:
     """Вернуть (user_id, iat) или None при невалидном токене."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        # После смены PIN iat может быть на секунду впереди серверного времени.
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM],
+            options={"verify_iat": False, "require": ["exp"]},
+        )
         sub = payload.get("sub")
         if sub is None:
             return None
@@ -44,5 +52,5 @@ def decode_access_token(token: str) -> tuple[UUID, datetime] | None:
             return None
         iat = datetime.fromtimestamp(int(iat_raw), tz=timezone.utc)
         return UUID(sub), iat
-    except (JWTError, ValueError, TypeError, OSError):
+    except (InvalidTokenError, ValueError, TypeError, OverflowError, OSError):
         return None

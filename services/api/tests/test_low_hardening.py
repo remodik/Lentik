@@ -84,7 +84,12 @@ async def test_register_rate_limited(db, client):
     for i in range(11):
         r = await client.post(
             "/auth/register",
-            json={"username": f"rl_user_{i}", "display_name": f"u{i}", "pin": "1234"},
+            json={
+                "username": f"rl_user_{i}",
+                "display_name": f"u{i}",
+                "pin": "1234",
+                "birthday": "1990-05-01",
+            },
         )
         last_status = r.status_code
     assert last_status == 429

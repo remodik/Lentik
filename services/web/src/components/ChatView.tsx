@@ -76,7 +76,7 @@ import {
   type MessageSearchResult,
   type ModalSpec,
 } from "@/lib/api";
-import { fetchWsTicket, toAbsoluteApiUrl, wsUrl } from "@/lib/api-base";
+import { fetchWsTicket, resolveUploadedAvatarUrl, toAbsoluteApiUrl, wsUrl } from "@/lib/api-base";
 import UserMiniProfilePopover, {
   type UserMiniProfile,
 } from "@/components/UserMiniProfilePopover";
@@ -850,7 +850,7 @@ export default function ChatView({
         (isMine ? me.avatar_url : null) ??
         null;
 
-      return rawAvatarUrl ? toAbsoluteApiUrl(rawAvatarUrl) : null;
+      return resolveUploadedAvatarUrl(rawAvatarUrl);
     },
     [memberById, memberByUsername, me.avatar_url, me.id],
   );
@@ -2801,9 +2801,8 @@ export default function ChatView({
                                   .charAt(0)
                                   .toUpperCase();
                                 const avatar =
-                                  reader.avatar_url ??
-                                  memberById.get(reader.user_id)?.avatar_url ??
-                                  null;
+                                  resolveUploadedAvatarUrl(reader.avatar_url) ??
+                                  resolveUploadedAvatarUrl(memberById.get(reader.user_id)?.avatar_url);
 
                                 return (
                                   <span
@@ -2812,7 +2811,7 @@ export default function ChatView({
                                   >
                                     {avatar ? (
                                       <img
-                                        src={toAbsoluteApiUrl(avatar)}
+                                        src={avatar}
                                         alt=""
                                         className="w-full h-full object-cover"
                                       />

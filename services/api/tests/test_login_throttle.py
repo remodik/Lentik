@@ -10,7 +10,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 async def _register(client, username: str, pin: str):
     return await client.post(
         "/auth/register",
-        json={"username": username, "display_name": username, "pin": pin},
+        json={"username": username, "display_name": username, "pin": pin, "birthday": "1990-05-01"},
     )
 
 

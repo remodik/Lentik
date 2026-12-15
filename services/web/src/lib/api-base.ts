@@ -87,6 +87,25 @@ export function toAbsoluteApiUrl(value: string): string {
   return `${API_BASE}/${value}`;
 }
 
+const AVATAR_UPLOAD_PATH = "/static/uploads/avatars/";
+
+export function resolveUploadedAvatarUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+
+  try {
+    const parsed = new URL(value, "http://localhost");
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+
+    const filename = /\/static\/uploads\/avatars\/([a-z0-9_-]+\.(?:jpe?g|png|webp))$/i.exec(
+      parsed.pathname,
+    )?.[1];
+    // В src попадает только URL нашего API, даже для старых абсолютных ссылок.
+    return filename ? apiUrl(`${AVATAR_UPLOAD_PATH}${encodeURIComponent(filename)}`) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeApiPayload<T>(payload: T): T {
   if (Array.isArray(payload)) {
     return payload.map((item) => normalizeApiPayload(item)) as T;

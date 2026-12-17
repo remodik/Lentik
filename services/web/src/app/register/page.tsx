@@ -7,7 +7,8 @@ import { Check, House } from "lucide-react";
 import { register } from "@/lib/api";
 import PinInput from "@/components/PinInput";
 import { apiFetch } from "@/lib/api-base";
-import { PIN_BOXES, emptyPin, isValidPin, joinPin } from "@/lib/pin";
+import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { useAuthError } from "@/app/login/useAuthError";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -15,9 +16,9 @@ export default function RegisterPage() {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [birthday, setBirthday] = useState("");
-  const [pin, setPin] = useState(emptyPin());
-  const [confirm, setConfirm] = useState(emptyPin());
-  const [error, setError] = useState("");
+  const [pin, setPin] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const { error, setError, errorId, fieldProps } = useAuthError();
   const [loading, setLoading] = useState(false);
 
   const [checking, setChecking] = useState(false);
@@ -59,19 +60,18 @@ export default function RegisterPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!displayName.trim()) return setError("Введи своё имя");
-    if (!username.trim()) return setError("Введи логин");
-    if (nameTaken) return setError("Этот логин занят — выбери другой");
-    if (!birthday) return setError("Укажи дату рождения");
-    const pinStr = joinPin(pin);
-    if (!isValidPin(pinStr)) return setError("PIN — от 4 до 8 цифр");
-    if (pinStr !== joinPin(confirm))
-      return setError("PIN-коды не совпадают");
+    if (!displayName.trim()) return setError("Введите ваше имя", "displayName");
+    if (username.trim().length < 2) return setError("Введите логин из двух или более символов", "username");
+    if (nameTaken) return setError("Этот логин занят. Выберите другой", "username");
+    if (!birthday) return setError("Укажите дату рождения", "birthday");
+    if (!isValidPin(pin)) return setError(PIN_ERROR, "pin");
+    if (pin !== confirm)
+      return setError("PIN-коды не совпадают", "confirm");
 
     setError("");
     setLoading(true);
     try {
-      await register(displayName.trim(), username.trim(), pinStr, birthday);
+      await register(displayName.trim(), username.trim(), pin, birthday);
       router.push("/onboarding");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка");
@@ -101,40 +101,42 @@ export default function RegisterPage() {
               Lentik
             </h1>
           </Link>
-          <p className="text-ink-400 mt-2 text-sm font-body">
+          <p className="text-ink-600 mt-2 text-sm font-body">
             семейный мессенджер
           </p>
         </div>
 
-        <div className="glass-page-card glossy p-8">
+        <div className="glass-page-card glossy p-5 sm:p-8">
           <h2 className="font-display text-2xl text-ink-900 mb-1">
             Создать аккаунт
           </h2>
-          <p className="text-ink-400 text-sm mb-7 font-body">
+          <p className="text-ink-600 text-sm mb-7 font-body">
             Займёт меньше минуты
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} onInput={() => error && setError("")} className="space-y-5">
             <div>
-              <label className="field-label">Твоё имя</label>
+              <label htmlFor="displayName" className="field-label">Ваше имя</label>
               <input
                 type="text"
+                {...fieldProps("displayName")}
                 value={displayName}
                 onChange={(e) => handleDisplayNameChange(e.target.value)}
                 placeholder="Например: Никита"
                 className="glass-input mt-1.5"
                 autoFocus
               />
-              <p className="text-xs text-ink-400 mt-1.5 font-body">
+              <p className="text-sm text-ink-600 mt-1.5 font-body">
                 Будет видно всем в семье
               </p>
             </div>
 
             <div>
-              <label className="field-label">Логин</label>
+              <label htmlFor="username" className="field-label">Логин</label>
               <div className="relative mt-1.5">
                 <input
                   type="text"
+                  {...fieldProps("username")}
                   value={username}
                   onChange={(e) => handleUsernameChange(e.target.value)}
                   placeholder="nikita_325"
@@ -151,14 +153,14 @@ export default function RegisterPage() {
                   </div>
                 )}
               </div>
-              <p className="text-xs text-ink-400 mt-1.5 font-body">
-                Только для входа, другие не видят
+              <p className="text-sm text-ink-600 mt-1.5 font-body">
+                Запомните логин, он понадобится для входа
               </p>
 
               {nameTaken && (
                 <div className="mt-2">
                   <p className="text-sm text-[color:var(--danger-fg-strong)] mb-2 font-body">
-                    Логин занят. Попробуй:
+                    Логин занят. Попробуйте другой логин
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {suggestions.map((s) => (
@@ -182,36 +184,27 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="field-label">Дата рождения</label>
+              <label htmlFor="birthday" className="field-label">Дата рождения</label>
               <input
                 type="date"
+                {...fieldProps("birthday")}
                 value={birthday}
                 onChange={(e) => setBirthday(e.target.value)}
                 max={new Date().toISOString().slice(0, 10)}
                 min="1900-01-01"
                 className="glass-input mt-1.5"
               />
-              <p className="text-xs text-ink-400 mt-1.5 font-body">
-                Семья поздравит тебя в этот день. Изменить потом нельзя
+              <p className="text-sm text-ink-600 mt-1.5 font-body">
+                Семья поздравит вас в этот день. Изменить потом нельзя
               </p>
             </div>
 
-            <div>
-              <label className="field-label">Придумай PIN-код</label>
-              <div className="mt-3">
-                <PinInput value={pin} onChange={setPin} length={PIN_BOXES} />
-              </div>
-            </div>
+            <PinInput {...fieldProps("pin")} label="Придумайте PIN-код" value={pin} onChange={setPin} />
 
-            <div>
-              <label className="field-label">Повтори PIN-код</label>
-              <div className="mt-3">
-                <PinInput value={confirm} onChange={setConfirm} length={PIN_BOXES} />
-              </div>
-            </div>
+            <PinInput {...fieldProps("confirm")} label="Повторите PIN-код" value={confirm} onChange={setConfirm} />
 
             {error && (
-              <p className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
+              <p id={errorId} role="alert" className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
                 {error}
               </p>
             )}
@@ -233,11 +226,11 @@ export default function RegisterPage() {
           </form>
         </div>
 
-        <p className="text-center mt-5 text-sm text-ink-400 font-body">
+        <p className="text-center mt-5 text-sm text-ink-600 font-body">
           Уже есть аккаунт?{" "}
           <Link
             href="/login"
-            className="text-warm-500 hover:text-warm-600 font-medium transition-colors"
+            className="text-ink-800 underline hover:text-ink-900 font-medium transition-colors"
           >
             Войти
           </Link>
@@ -247,11 +240,9 @@ export default function RegisterPage() {
       <style jsx global>{`
         .field-label {
           display: block;
-          font-size: 11px;
+          font-size: 1rem;
           font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          color: var(--text-tertiary);
+          color: var(--text-primary);
           font-family: "DM Sans", sans-serif;
         }
       `}</style>

@@ -488,3 +488,12 @@
     z-index: 120;
     pointer-events: auto;
 }
+
+.notif-center-actions { flex-wrap: wrap; }
+.notif-center-drawer { overflow-y: auto; }
+.notif-center-drawer > * { flex-shrink: 0; }
+.notif-center-list { min-height: 100px; }
+@media (max-width: 480px) {
+    .notif-center-head, .notif-center-actions { padding: 12px; }
+    .notif-center-actions button { width: 100%; }
+}

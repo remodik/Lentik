@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import {
   View,
   Text,
@@ -9,14 +9,13 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { getMessages, sendMessage } from "../api/chats";
 import { getWsTicket } from "../api/auth";
-import { apiErrorMessage } from "../api/errors";
+import type { ChatDraft } from "../context/chatDrafts";
 import { API_BASE_URL } from "../config";
 import { useAuth } from "../context/AuthContext";
 import MessageBubble from "../components/MessageBubble";
@@ -24,15 +23,17 @@ import { colors, fontSize, spacing, radius, buttonH } from "../theme";
 import type { Message } from "../api/types";
 import type { ChatStackParamList } from "../navigation/types";
 
-type Props = NativeStackScreenProps<ChatStackParamList, "Chat">;
+type Props = NativeStackScreenProps<ChatStackParamList, "Chat"> & { draft: ChatDraft };
 
-export default function ChatScreen({ route, navigation }: Props) {
+export default function ChatScreen({ route, navigation, draft }: Props) {
   const { chatId, chatName, familyId } = route.params;
   const { user } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
-  const [text, setText] = useState("");
+  const { text, sending, error } = useSyncExternalStore(draft.subscribe, draft.read);
+  const followLatest = useRef(true);
+  const [hasNew, setHasNew] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const flatListRef = useRef<FlatList<Message>>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -40,12 +41,22 @@ export default function ChatScreen({ route, navigation }: Props) {
   // Экран размонтирован, пока летел async getWsTicket(): не открываем сокет.
   const cancelledRef = useRef(false);
 
+  const receive = useCallback((message: Message) => {
+    if (message.chat_id !== chatId || cancelledRef.current) return;
+    if (!followLatest.current) setHasNew(true);
+    setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+  }, [chatId]);
+
   const loadMessages = useCallback(async () => {
+    setLoadError(false);
+    setLoading(true);
     try {
       const { data } = await getMessages(familyId, chatId);
-      setMessages(data);
+      const rows = data.filter(m => m.chat_id === chatId);
+      const known = new Set(rows.map(m => m.id));
+      setMessages(prev => rows.concat(prev.filter(m => !known.has(m.id))));
     } catch {
-      // Тихая ошибка
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -88,7 +99,7 @@ export default function ChatScreen({ route, navigation }: Props) {
         try {
           const payload = JSON.parse(raw);
           if (payload.type === "new_message") {
-            setMessages((prev) => [...prev, payload.message as Message]);
+            receive(payload.message as Message);
           } else if (payload.type === "message_deleted") {
             setMessages((prev) => prev.filter((m) => m.id !== payload.message_id));
           } else if (payload.type === "message_edited") {
@@ -109,7 +120,7 @@ export default function ChatScreen({ route, navigation }: Props) {
         if (pingRef.current) clearInterval(pingRef.current);
       };
     } catch {}
-  }, [familyId, chatId]);
+  }, [familyId, chatId, receive]);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -120,30 +131,21 @@ export default function ChatScreen({ route, navigation }: Props) {
       if (pingRef.current) clearInterval(pingRef.current);
       if (wsRef.current) wsRef.current.close();
     };
-  }, []);
+  }, [loadMessages, connectWs]);
 
-  const handleSend = async () => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    setSending(true);
-    const prevText = trimmed;
-    setText("");
-    try {
-      await sendMessage(familyId, chatId, prevText);
-      // Новое сообщение придёт через WS; если WS недоступен — перезагружаем
-      if (!wsConnected) await loadMessages();
-    } catch (err) {
-      setText(prevText);
-      Alert.alert("Ошибка", apiErrorMessage(err, "Ошибка отправки"));
-    } finally {
-      setSending(false);
-    }
-  };
+  const handleSend = () => draft.send(async value => {
+    const { data } = await sendMessage(familyId, chatId, value);
+    receive(data);
+  });
+
+  function scrollIfFollowing() {
+    if (followLatest.current) flatListRef.current?.scrollToEnd({ animated: false });
+  }
 
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}>
+        <TouchableOpacity style={styles.back} accessibilityRole="button" accessibilityLabel="К списку чатов" onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={28} color={colors.primary} />
         </TouchableOpacity>
         <View style={styles.headerMid}>
@@ -167,9 +169,14 @@ export default function ChatScreen({ route, navigation }: Props) {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={0}
       >
+        {loadError && (
+          <TouchableOpacity accessibilityRole="button" onPress={loadMessages} style={styles.notice}>
+            <Text style={{ color: colors.error }}>Не удалось загрузить историю. Повторить</Text>
+          </TouchableOpacity>
+        )}
         {loading ? (
           <ActivityIndicator size="large" color={colors.primary} style={{ flex: 1 }} />
-        ) : messages.length === 0 ? (
+        ) : loadError && !messages.length ? <View style={styles.empty} /> : messages.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="chatbubble-outline" size={56} color={colors.primaryLight} />
             <Text style={styles.emptyText}>Нет сообщений. Напишите первым!</Text>
@@ -183,19 +190,36 @@ export default function ChatScreen({ route, navigation }: Props) {
               <MessageBubble message={item} isOwn={item.author_id === user?.id} />
             )}
             contentContainerStyle={styles.messageList}
-            onContentSizeChange={() =>
-              flatListRef.current?.scrollToEnd({ animated: false })
-            }
-            onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
+            onScroll={({ nativeEvent: e }) => {
+              followLatest.current = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height < 48;
+              if (followLatest.current) setHasNew(false);
+            }}
+            scrollEventThrottle={32}
+            onContentSizeChange={scrollIfFollowing}
+            onLayout={scrollIfFollowing}
             showsVerticalScrollIndicator={false}
           />
         )}
 
+        {hasNew && (
+          <TouchableOpacity accessibilityRole="button" style={styles.notice} onPress={() => {
+            followLatest.current = true;
+            setHasNew(false);
+            scrollIfFollowing();
+          }}>
+            <Text style={{ color: colors.primary }}>Новые сообщения ↓</Text>
+          </TouchableOpacity>
+        )}
+        {error && <Text accessibilityRole="alert" style={{ color: colors.error, padding: spacing.sm }}>
+          Не удалось отправить. Текст сохранён, попробуйте ещё раз.
+        </Text>}
         <View style={styles.inputRow}>
           <TextInput
             style={styles.input}
+            accessibilityLabel="Сообщение"
             value={text}
-            onChangeText={setText}
+            onChangeText={draft.edit}
+            editable={!sending}
             placeholder="Сообщение..."
             placeholderTextColor={colors.textMuted}
             multiline
@@ -204,6 +228,8 @@ export default function ChatScreen({ route, navigation }: Props) {
           />
           <TouchableOpacity
             style={[styles.sendBtn, (!text.trim() || sending) && styles.sendDisabled]}
+            accessibilityLabel="Отправить сообщение"
+            accessibilityRole="button"
             onPress={handleSend}
             disabled={!text.trim() || sending}
             activeOpacity={0.8}
@@ -232,7 +258,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     gap: spacing.sm,
   },
-  back: { padding: spacing.sm },
+  back: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   headerMid: { flex: 1 },
   chatName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   wsStatus: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
@@ -246,6 +272,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: spacing.xl,
   },
+  notice: { minHeight: 48, justifyContent: "center", alignItems: "center" },
   inputRow: {
     flexDirection: "row",
     alignItems: "flex-end",

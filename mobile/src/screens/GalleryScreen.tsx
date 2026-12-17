@@ -8,10 +8,9 @@ import {
   ActivityIndicator,
   Image,
   Alert,
-  Modal,
-  Dimensions,
   RefreshControl,
 } from "react-native";
+import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -22,9 +21,7 @@ import { API_BASE_URL } from "../config";
 import { colors, fontSize, spacing, radius, buttonH } from "../theme";
 import type { GalleryItem } from "../api/types";
 
-const { width } = Dimensions.get("window");
 const COLS = 2;
-const ITEM_SIZE = (width - spacing.md * 3) / COLS;
 
 const buildUrl = (url: string | null | undefined): string | undefined => {
   if (!url) return undefined;
@@ -134,8 +131,10 @@ export default function GalleryScreen() {
               colors={[colors.primary]}
             />
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Открыть фото ${index + 1}, ${item.caption || item.file_name || item.uploaded_by_name || ""}`}
               style={styles.cell}
               onPress={() => setSelected(item)}
               activeOpacity={0.85}
@@ -153,9 +152,9 @@ export default function GalleryScreen() {
         />
       )}
 
-      <Modal visible={!!selected} animationType="fade" transparent>
+      <AccessibleModal visible={!!selected} onRequestClose={() => setSelected(null)} animationType="fade" transparent>
         <View style={styles.fullOverlay}>
-          <TouchableOpacity style={styles.fullClose} onPress={() => setSelected(null)}>
+          <TouchableOpacity style={styles.fullClose} accessibilityRole="button" accessibilityLabel="Закрыть фото" onPress={() => setSelected(null)}>
             <Ionicons name="close-circle" size={44} color={colors.white} />
           </TouchableOpacity>
           {selected && (
@@ -176,7 +175,7 @@ export default function GalleryScreen() {
             </View>
           )}
         </View>
-      </Modal>
+      </AccessibleModal>
     </SafeAreaView>
   );
 }
@@ -195,13 +194,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
-  uploadBtn: { flexDirection: "row", alignItems: "center", gap: spacing.xs, padding: spacing.xs },
+  uploadBtn: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: spacing.xs, padding: spacing.xs },
   uploadText: { fontSize: fontSize.base, fontWeight: "600", color: colors.primary },
   grid: { padding: spacing.md, gap: spacing.md },
   row: { gap: spacing.md },
   cell: {
-    width: ITEM_SIZE,
-    height: ITEM_SIZE,
+    flex: 1,
+    maxWidth: "50%",
+    aspectRatio: 1,
     borderRadius: radius.md,
     overflow: "hidden",
     backgroundColor: colors.surfaceWarm,
@@ -217,7 +217,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: "rgba(0,0,0,0.65)",
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
   },
@@ -237,7 +237,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     backgroundColor: colors.primary,
     paddingHorizontal: spacing.xl,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     marginTop: spacing.xl,
   },
@@ -248,10 +248,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  fullClose: { position: "absolute", top: 50, right: 20, zIndex: 10 },
-  fullImage: { width: width, height: width * 1.2 },
+  fullClose: { padding: 4, position: "absolute", top: 50, right: 20, zIndex: 10 },
+  fullImage: { width: "100%", height: "84%" },
   fullCaption: { position: "absolute", bottom: 80, paddingHorizontal: spacing.xl },
   fullCaptionText: { fontSize: fontSize.base, color: colors.white, textAlign: "center" },
   fullMeta: { position: "absolute", bottom: 40, paddingHorizontal: spacing.xl },
-  fullMetaText: { fontSize: fontSize.sm, color: colors.textMuted, textAlign: "center" },
+  fullMetaText: { fontSize: fontSize.sm, color: colors.white, textAlign: "center" },
 });

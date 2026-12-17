@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ChatDraft, draftKey } from "@/lib/chat-draft";
+export type { ChatDraft } from "@/lib/chat-draft";
+import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
 import Tooltip from "@/components/Tooltip";
 import {
   Clock as ClockIcon,
@@ -64,7 +67,6 @@ import {
   sendInteraction,
   sendMessage,
   sendMessageWithFiles,
-  sendVoiceMessage,
   submitModal,
   unpinChatMessage,
   type Chat,
@@ -657,7 +659,9 @@ export default function ChatView({
   me,
   family,
   onLeave,
+  drafts,
 }: {
+  drafts: Map<string, ChatDraft>;
   familyId: string;
   chat: Chat;
   me: Me;
@@ -692,24 +696,29 @@ export default function ChatView({
       authorDisplayName: string | null;
     }[]
   >([]);
-  const [text, setText] = useState("");
+  const key = draftKey(me.id, familyId, chat.id);
+  const draft = useMemo(() => drafts.get(key) ?? new ChatDraft(), [drafts, key]);
+  const { text, selectedFiles, replyTo, sending, error: sendError } =
+    useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const setText = (value: string) => draft.edit({ text: value });
+  const setReplyTo = (value: Message | null) => draft.edit({ replyTo: value });
+  const [historyError, setHistoryError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [newMessages, setNewMessages] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [sending, setSending] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [emojiPickerForId, setEmojiPickerForId] = useState<string | null>(null);
   const [emojiPickerAnchorRect, setEmojiPickerAnchorRect] = useState<DOMRect | null>(null);
   // Composer emoji picker (Discord-style) — inserts into the message text.
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [composerEmojiAnchor, setComposerEmojiAnchor] = useState<DOMRect | null>(null);
   const [toolbarPlacement, setToolbarPlacement] = useState<Record<string, ToolbarPlacement>>({});
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [pinnedMessageId, setPinnedMessageId] = useState<string | null>(
     chat.pinned_message_id ?? null,
   );
@@ -719,9 +728,7 @@ export default function ChatView({
   const [pinUpdatingForId, setPinUpdatingForId] = useState<string | null>(null);
 
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [sendingVoice, setSendingVoice] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   // Expert: буфер последних сырых ws-сообщений для debug-панели.
   const [wsDebugLog, setWsDebugLog] = useState<WsDebugEntry[]>([]);
@@ -743,9 +750,6 @@ export default function ChatView({
     setWsDebugEntry({ raw, type, at: Date.now() }, setWsDebugLog);
   }, []);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<BlobPart[]>([]);
-  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [mentionStart, setMentionStart] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [lightboxMedia, setLightboxMedia] = useState<LightboxMedia | null>(null);
@@ -756,7 +760,6 @@ export default function ChatView({
   const [searchError, setSearchError] = useState("");
   const [searchHint, setSearchHint] = useState<string | null>(null);
 
-  const bottomRef = useRef<HTMLDivElement>(null);
   const messagesViewportRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -768,8 +771,8 @@ export default function ChatView({
   const emojiBtnRef = useRef<HTMLButtonElement>(null);
   const reactionTriggerRef = useRef<HTMLElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const suppressAutoScrollRef = useRef(false);
-  const lastMessageCountRef = useRef(0);
+  const followLatest = useRef(true);
+  const lastMessageId = useRef<string | undefined>(undefined);
   const readMarkedIdsRef = useRef<Set<string>>(new Set());
   const {
     popoverUser,
@@ -779,6 +782,28 @@ export default function ChatView({
     openPopover,
     closePopover,
   } = useUserPopover<UserMiniProfile>();
+
+  const receiveMessage = useCallback((message: Message) => {
+    if (message.chat_id !== chat.id) return;
+    const normalized = normalizeMessage(message);
+    setMessages((prev) => prev.some((m) => m.id === message.id) ? prev : [...prev, normalized]);
+  }, [chat.id]);
+
+  useLayoutEffect(() => {
+    drafts.set(key, draft);
+    draft.onDelivered = receiveMessage;
+    return () => {
+      draft.onDelivered = undefined;
+      const saved = draft.read();
+      if (!saved.sending && !saved.text && !saved.selectedFiles.length && !saved.replyTo) {
+        drafts.delete(key);
+      }
+    };
+  }, [drafts, key, draft, receiveMessage]);
+
+  useLayoutEffect(() => {
+    if (textareaRef.current) adjustTextareaHeight(textareaRef.current);
+  }, [text, canSendMessages, ageGate.status]);
 
   const members = family?.members ?? [];
   const onlineMembersCount = useMemo(
@@ -915,10 +940,13 @@ export default function ChatView({
     rowRefs.current.delete(id);
   }, []);
 
-  // Тулбар всегда сверху: даже если сообщение у верхнего края — пусть
-  // часть тулбара уходит за viewport, это удобнее, чем перемещать его вниз.
-  const updateToolbarPlacement = useCallback((_id: string) => {
-    /* no-op */
+  const updateToolbarPlacement = useCallback((id: string) => {
+    const row = rowRefs.current.get(id);
+    const viewport = messagesViewportRef.current;
+    if (!row || !viewport) return;
+    const space = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    const next = space < 64 ? "below" : "above";
+    setToolbarPlacement((prev) => prev[id] === next ? prev : { ...prev, [id]: next });
   }, []);
 
   const clearToolbarHideTimeout = useCallback(() => {
@@ -995,21 +1023,27 @@ export default function ChatView({
     [familyId, chat.id],
   );
 
-  const loadMessages = useCallback(async () => {
+  useEffect(() => {
+    if (ageGate.status !== "ok") return;
+    let cancelled = false;
     setLoading(true);
-    setLoadingMore(false);
-    try {
-      const msgs = await getMessages(familyId, chat.id, { limit: 50 });
-      setMessages(msgs.map(normalizeMessage));
-      setHasMore(msgs.length === 50);
-    } catch (e) {
-      console.error("loadMessages failed", e);
-      setMessages([]);
+    setHistoryError(false);
+    getMessages(familyId, chat.id, { limit: 50 }).then((rows) => {
+      if (cancelled) return;
+      const history = rows.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
+      const known = new Set(history.map((m) => m.id));
+      // За время загрузки уже могли прийти новые сообщения через WebSocket.
+      setMessages((live) => [...history, ...live.filter((m) => !known.has(m.id))]);
+      setHasMore(rows.length === 50);
+    }).catch(() => {
+      if (cancelled) return;
+      setHistoryError(true);
       setHasMore(false);
-    } finally {
-      setLoading(false);
-    }
-  }, [familyId, chat.id]);
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [familyId, chat.id, ageGate.status, attempt]);
 
   const loadMoreMessages = useCallback(async () => {
     if (!oldestMessageId || loadingMore || loading || !hasMore) return;
@@ -1024,10 +1058,9 @@ export default function ChatView({
         limit: 50,
         beforeId: oldestMessageId,
       });
-      const normalized = chunk.map(normalizeMessage);
+      const normalized = chunk.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
 
       if (normalized.length > 0) {
-        suppressAutoScrollRef.current = true;
         setMessages((prev) => {
           const known = new Set(prev.map((message) => message.id));
           const older = normalized.filter((message) => !known.has(message.id));
@@ -1052,11 +1085,6 @@ export default function ChatView({
     }
   }, [chat.id, familyId, hasMore, loading, loadingMore, oldestMessageId]);
 
-  useEffect(() => {
-    if (ageGate.status !== "ok") return;
-    void loadMessages();
-  }, [ageGate.status, loadMessages]);
-
   // Модалка/эфемерные сообщения бота привязаны к конкретному чату — при
   // переключении чата они больше не актуальны.
   useEffect(() => {
@@ -1064,18 +1092,18 @@ export default function ChatView({
     setEphemeralMessages([]);
   }, [chat.id]);
 
-  useEffect(() => {
-    const isNewMessage = messages.length > lastMessageCountRef.current;
-    lastMessageCountRef.current = messages.length;
-
-    if (!isNewMessage) return;
-
-    if (suppressAutoScrollRef.current) {
-      suppressAutoScrollRef.current = false;
-      return;
+  const latest = messages[messages.length - 1];
+  useLayoutEffect(() => {
+    const viewport = messagesViewportRef.current;
+    if (loading || !viewport || !latest || latest.id === lastMessageId.current) return;
+    const previous = lastMessageId.current;
+    lastMessageId.current = latest.id;
+    if (!previous || followLatest.current) {
+      viewport.scrollTop = viewport.scrollHeight;
+    } else if (messages.some((m) => m.id === previous)) {
+      setNewMessages(true);
     }
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [loading, latest, messages]);
 
   useEffect(
     () => () => {
@@ -1083,14 +1111,14 @@ export default function ChatView({
         clearTimeout(highlightTimeoutRef.current);
       }
       clearToolbarHideTimeout();
+      cancelLongPress();
     },
-    [clearToolbarHideTimeout],
+    [clearToolbarHideTimeout, cancelLongPress],
   );
 
   useEffect(() => {
     clearToolbarHideTimeout();
     setHoveredId(null);
-    setReplyTo(null);
     setEmojiPickerForId(null);
     setEmojiPickerAnchorRect(null);
     setHighlightedId(null);
@@ -1098,7 +1126,6 @@ export default function ChatView({
     setHasMore(true);
     setLoadingMore(false);
     readMarkedIdsRef.current.clear();
-    suppressAutoScrollRef.current = false;
     setPinnedMessageId(chat.pinned_message_id ?? null);
     setPinnedMessagePreview(chat.pinned_message ?? null);
     setPinUpdatingForId(null);
@@ -1169,6 +1196,8 @@ export default function ChatView({
     if (!viewport) return;
 
     const onScroll = () => {
+      followLatest.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48;
+      if (followLatest.current) setNewMessages(false);
       if (viewport.scrollTop < 120 && hasMore && !loadingMore && !loading) {
         void loadMoreMessages();
       }
@@ -1178,12 +1207,12 @@ export default function ChatView({
     return () => {
       viewport.removeEventListener("scroll", onScroll);
     };
-  }, [hasMore, loadMoreMessages, loading, loadingMore]);
+  }, [ageGate.status, hasMore, loadMoreMessages, loading, loadingMore]);
 
   useEffect(() => {
-    if (messages.length === 0) return;
+    if (loading || newMessages || messages.length === 0 || !followLatest.current) return;
     void markMessagesAsRead(messages.map((message) => message.id));
-  }, [markMessagesAsRead, messages]);
+  }, [markMessagesAsRead, messages, loading, newMessages]);
 
   useEffect(() => {
     const activeId = hoveredId;
@@ -1227,6 +1256,7 @@ export default function ChatView({
   }, [chat.id]);
 
   useEffect(() => {
+    if (ageGate.status !== "ok") return;
     let ws: WebSocket | null = null;
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -1262,14 +1292,13 @@ export default function ChatView({
       };
 
       ws.onmessage = (e) => {
+        if (!isMounted) return;
         try {
           if (typeof e.data === "string") pushWsDebug(e.data);
           const d = JSON.parse(e.data);
 
           if (d.type === "new_message") {
-            const message = normalizeMessage(d.message as Message);
-            setMessages((p) => (p.some((m) => m.id === message.id) ? p : [...p, message]));
-            void markMessagesAsRead([message.id]);
+            receiveMessage(d.message as Message);
           } else if (d.type === "message_edited") {
             setMessages((p) =>
               p.map((m) =>
@@ -1387,7 +1416,7 @@ export default function ChatView({
         ws?.close();
       } catch {}
     };
-  }, [chat.id, familyId, markMessagesAsRead]);
+  }, [chat.id, familyId, ageGate.status, receiveMessage, pushWsDebug]);
 
   const mentionSuggestions =
     mentionQuery !== null
@@ -1414,7 +1443,6 @@ export default function ChatView({
   function handleTextChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const val = e.target.value;
     setText(val);
-    adjustTextareaHeight(e.target);
 
     const cursor = e.target.selectionStart ?? val.length;
     const before = val.slice(0, cursor);
@@ -1475,9 +1503,7 @@ export default function ChatView({
     const allowed = picked.filter((f) => f.size <= MAX_CHAT_FILE_SIZE);
 
     if (allowed.length > 0) {
-      setSelectedFiles((prev) =>
-        [...prev, ...allowed].slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
-      );
+      draft.edit({ selectedFiles: [...selectedFiles, ...allowed].slice(0, MAX_ATTACHMENTS_PER_MESSAGE) });
     }
 
     if (tooBig.length > 0) {
@@ -1499,7 +1525,7 @@ export default function ChatView({
   }
 
   function removeSelectedFile(index: number) {
-    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
+    draft.edit({ selectedFiles: selectedFiles.filter((_, i) => i !== index) });
   }
 
   function appendReactionToMessage(message: Message, emoji: string, userId: string): Message {
@@ -1572,59 +1598,6 @@ export default function ChatView({
   }
 
 
-  const startVoiceRecording = async () => {
-    if (isRecording || sendingVoice) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
-      const recorder = new MediaRecorder(stream, { mimeType });
-      audioChunksRef.current = [];
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: mimeType });
-        if (blob.size < 1000) return; // too short, discard
-        setSendingVoice(true);
-        try {
-          const msg = await sendVoiceMessage(familyId, chat.id, blob);
-          const normalized = normalizeMessage(msg);
-          setMessages((prev) => prev.some((m) => m.id === normalized.id) ? prev : [...prev, normalized]);
-        } catch (e) {
-          console.error('sendVoiceMessage failed', e);
-        } finally {
-          setSendingVoice(false);
-        }
-      };
-
-      recorder.start();
-      mediaRecorderRef.current = recorder;
-      setIsRecording(true);
-      setRecordingSeconds(0);
-      recordingTimerRef.current = setInterval(() => {
-        setRecordingSeconds((s) => s + 1);
-      }, 1000);
-    } catch (e) {
-      console.error('startVoiceRecording failed', e);
-    }
-  };
-
-  const stopVoiceRecording = () => {
-    if (!isRecording) return;
-    if (recordingTimerRef.current) {
-      clearInterval(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    setIsRecording(false);
-    setRecordingSeconds(0);
-    if (mediaRecorderRef.current?.state === 'recording') {
-      mediaRecorderRef.current.stop();
-    }
-  };
-
   const handleComponentInteract = useCallback(
     async (
       messageId: string,
@@ -1675,73 +1648,23 @@ export default function ChatView({
     [familyId, chat.id, openModal],
   );
 
-  async function handleSend() {
-    if (sending) return;
-
+  function handleSend() {
+    if (!canSend) return;
+    setMentionQuery(null);
     const value = text.trim();
-    if (!value && selectedFiles.length === 0) return;
-
-    setSending(true);
-    try {
-      const msg =
-        selectedFiles.length > 0
-          ? await sendMessageWithFiles(
-              familyId,
-              chat.id,
-              selectedFiles,
-              value || undefined,
-            )
-          : await sendMessage(familyId, chat.id, value, replyTo?.id ?? null);
-
-      const normalized = normalizeMessage(msg);
-      setMessages((prev) =>
-        prev.some((m) => m.id === normalized.id) ? prev : [...prev, normalized],
-      );
-      setText("");
-      setReplyTo(null);
-      setSelectedFiles([]);
-      setMentionQuery(null);
-
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
-    } catch (e) {
-      const message = e instanceof Error ? e.message : "Не удалось отправить сообщение";
-      const statusCode = (e as { status?: number })?.status;
-      // 4xx — это ожидаемые пользовательские ситуации (медленный режим 429,
-      // модерация 422 и т.п.). Их не логируем в console.error, иначе в dev
-      // всплывает оверлей ошибки на штатное поведение. Логируем только 5xx/сетевые.
-      if (statusCode === undefined || statusCode >= 500) {
-        console.error("sendMessage failed", e);
-      }
-      const title =
-        statusCode === 429
-          ? "Медленный режим"
-          : statusCode === 422
-            ? "Сообщение отклонено"
-            : statusCode === 413
-              ? "Файл слишком большой"
-              : "Не удалось отправить";
-      void notify({
-        title,
-        description: message,
-        tone: "danger",
-      });
-    } finally {
-      setSending(false);
-    }
+    void draft.send(() => selectedFiles.length
+      ? sendMessageWithFiles(familyId, chat.id, selectedFiles, value || undefined)
+      : sendMessage(familyId, chat.id, value, replyTo?.id ?? null));
   }
 
-  async function handleDelete(messageId: string, skipConfirm = false) {
-    if (!skipConfirm) {
-      const ok = await confirm({
-        title: "Удалить сообщение",
-        description: "Вы действительно хотите удалить это сообщение?",
-        confirmLabel: "Удалить",
-        tone: "danger",
-      });
-      if (!ok) return;
-    }
+  async function handleDelete(messageId: string) {
+    const ok = await confirm({
+      title: "Удалить сообщение",
+      description: "Вы действительно хотите удалить это сообщение?",
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await deleteMessage(familyId, chat.id, messageId);
       setMessages((prev) => prev.filter((m) => m.id !== messageId));
@@ -1785,7 +1708,7 @@ export default function ChatView({
         });
         if (chunk.length === 0) break;
 
-        const normalized = chunk.map(normalizeMessage);
+        const normalized = chunk.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
         collected = [...normalized, ...collected];
 
         if (chunk.length < pageSize) break;
@@ -1865,7 +1788,7 @@ export default function ChatView({
         });
         if (chunk.length === 0) break;
 
-        const normalized = chunk.map(normalizeMessage);
+        const normalized = chunk.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
         collected = [...normalized, ...collected];
 
         if (chunk.length < pageSize) break;
@@ -1954,7 +1877,7 @@ export default function ChatView({
     if (!node) return false;
 
     node.scrollIntoView({
-      behavior: "smooth",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       block: "center",
     });
     setHighlightedId(id);
@@ -1995,7 +1918,8 @@ export default function ChatView({
     setSearchHint("Сообщение пока вне загруженного диапазона истории");
   }
 
-  const canSend = !sending && (text.trim().length > 0 || selectedFiles.length > 0);
+  const canSend = canSendMessages && !sending && (canAttachFiles || !selectedFiles.length)
+    && (text.trim().length > 0 || selectedFiles.length > 0);
   const replyAuthorDisplayName = replyTo ? resolveAuthorDisplayName(replyTo) : "Участник";
   const emojiPickerMessage = useMemo(
     () => (emojiPickerForId ? messages.find((m) => m.id === emojiPickerForId) ?? null : null),
@@ -2023,10 +1947,10 @@ export default function ChatView({
   if (ageGate.status !== "ok") {
     return (
       <div className="h-full flex flex-col min-w-0 overflow-x-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
+        <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
           <div className="min-w-0">
             <h2 className="font-body text-[1.02rem] font-semibold text-ink-900 truncate inline-flex items-center gap-2">
-              <span className="truncate"># {chat.name}</span>
+              <span className="truncate" title={chat.name}># {chat.name}</span>
               {chat.is_18plus && (
                 <span
                   className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-[color:var(--danger-border)] bg-[var(--danger-bg-soft)] text-[color:var(--danger-fg-bold)]"
@@ -2037,7 +1961,7 @@ export default function ChatView({
               )}
             </h2>
             {chat.description?.trim() ? (
-              <p className="text-[12px] text-ink-500 font-body mt-0.5 line-clamp-1">
+              <p className="text-[14px] text-ink-600 font-body mt-0.5 line-clamp-1">
                 {chat.description}
               </p>
             ) : null}
@@ -2056,11 +1980,11 @@ export default function ChatView({
   }
 
   return (
-    <div className="relative h-full flex flex-col min-w-0 overflow-x-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
+    <div className="chat-view relative h-full flex flex-col min-w-0 overflow-x-hidden">
+      <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
         <div className="min-w-0">
           <h2 className="font-body text-[1.02rem] font-semibold text-ink-900 truncate inline-flex items-center gap-2">
-            <span className="truncate"># {chat.name}</span>
+            <span className="truncate" title={chat.name}># {chat.name}</span>
             {chat.is_18plus && (
               <span
                 className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-[color:var(--danger-border)] bg-[var(--danger-bg-soft)] text-[color:var(--danger-fg-bold)]"
@@ -2089,11 +2013,11 @@ export default function ChatView({
             )}
           </h2>
           {chat.description?.trim() ? (
-            <p className="text-[12px] text-ink-500 font-body mt-0.5 line-clamp-1" title={chat.description}>
+            <p className="text-[14px] text-ink-600 font-body mt-0.5 line-clamp-1" title={chat.description}>
               {chat.description}
             </p>
           ) : null}
-          <p className="text-[11px] text-ink-400 font-body mt-0.5 inline-flex items-center gap-1.5 pl-[15px]">
+          <p className="text-[14px] text-ink-600 font-body mt-0.5 flex items-center gap-1.5 pl-1">
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 headerPresence.isOnline
@@ -2157,7 +2081,7 @@ export default function ChatView({
       </div>
 
       {searchOpen && (
-        <div className="px-4 pt-3 pb-1">
+        <div className="chat-search-panel px-2 pt-2 pb-1">
           <div className="rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface-strong)] backdrop-blur-md shadow-[0_14px_42px_var(--scrim-2)]">
             <div className="flex items-center gap-2 p-2.5">
               <span className="w-8 h-8 rounded-xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface-strong)] grid place-items-center text-ink-500 shrink-0">
@@ -2171,8 +2095,9 @@ export default function ChatView({
                   setSearchQuery(event.target.value);
                   setSearchHint(null);
                 }}
-                placeholder="Поиск по сообщениям…"
-                className="flex-1 bg-transparent text-[13px] text-ink-900 placeholder:text-ink-300 outline-none min-w-0"
+                aria-label="Поиск по сообщениям"
+                placeholder="Поиск…"
+                className="flex-1 bg-transparent text-[16px] text-ink-900 placeholder:text-ink-500 min-w-0"
               />
 
               {searchQuery && (
@@ -2247,7 +2172,7 @@ export default function ChatView({
       )}
 
       {hasPinnedBanner && (
-        <div className="px-4 pt-3 pb-1">
+        <div className="chat-search-panel px-2 pt-2 pb-1">
           <button
             type="button"
             onClick={() => {
@@ -2277,14 +2202,22 @@ export default function ChatView({
         </div>
       )}
 
-      <div ref={messagesViewportRef} className="flex-1 overflow-y-auto px-4 py-4 sidebar-scroll">
+      <div ref={messagesViewportRef} className="chat-messages min-h-0 flex-1 overflow-y-auto px-4 py-4 sidebar-scroll">
+        {historyError && (
+          <div role="alert" className="flex items-center flex-wrap gap-2">
+            Не удалось загрузить историю.
+            <button type="button" className="ui-btn" onClick={() => setAttempt((n) => n + 1)}>
+              Повторить
+            </button>
+          </div>
+        )}
         {loadingMore && (
           <div className="flex justify-center py-3">
             <Loader2 className="w-5 h-5 animate-spin text-ink-400" />
           </div>
         )}
 
-        {!loading && !hasMore && messages.length > 0 && (
+        {!loading && !historyError && !hasMore && messages.length > 0 && (
           <div className="text-center text-[11px] text-ink-300 py-4 font-body">
             Начало переписки · {formatDate(messages[0].created_at)}
           </div>
@@ -2293,7 +2226,7 @@ export default function ChatView({
         {loading ? (
           <div className="text-sm text-ink-400 px-2">Загрузка сообщений…</div>
         ) : messages.length === 0 ? (
-          <div className="text-sm text-ink-400 px-2">Сообщений пока нет</div>
+          !historyError && <div className="text-base text-ink-600 px-2">Сообщений пока нет</div>
         ) : (
           messages.map((message, index) => {
             const prev = messages[index - 1];
@@ -2493,6 +2426,11 @@ export default function ChatView({
                   } ${
                     hoveredId === message.id ? "bg-white/24" : "hover:bg-white/24"
                   }`}
+                  tabIndex={0}
+                  onFocusCapture={() => showToolbar(message.id)}
+                  onBlurCapture={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) scheduleToolbarHide(message.id);
+                  }}
                   onMouseEnter={() => showToolbar(message.id)}
                   onMouseLeave={() => scheduleToolbarHide(message.id)}
                   onContextMenu={(e) => {
@@ -2569,7 +2507,7 @@ export default function ChatView({
                             actions: {
                               openProfile: () => handleAuthorAvatarClick(message, anchor),
                               mention: username
-                                ? () => setText((t) => (t ? `${t} @${username} ` : `@${username} `))
+                                ? () => setText(text ? `${text} @${username} ` : `@${username} `)
                                 : undefined,
                               openInAdmin: () => router.push(`/admin?user=${authorId}`),
                               ban: () => setBanTarget({ user_id: authorId, display_name: authorDisplayName }),
@@ -2618,6 +2556,7 @@ export default function ChatView({
                       {canAddReactions && (
                         <Tooltip content="Реакция">
                           <button
+                            aria-label="Реакция"
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2639,6 +2578,7 @@ export default function ChatView({
                       {canSendMessages && (
                       <Tooltip content="Ответить">
                         <button
+                          aria-label="Ответить"
                           type="button"
                           onClick={() => setReplyTo(message)}
                           className="msg-actions-btn"
@@ -2650,6 +2590,7 @@ export default function ChatView({
                       {canPinMessages && (
                         <Tooltip content={isPinned ? "Открепить" : "Закрепить"}>
                           <button
+                            aria-label={isPinned ? "Открепить" : "Закрепить"}
                             type="button"
                             onClick={() => void handlePinToggle(message)}
                             className={`msg-actions-btn ${isPinned ? "text-warm-700" : ""}`}
@@ -2662,6 +2603,7 @@ export default function ChatView({
                       {canEdit && (
                         <Tooltip content="Изменить">
                         <button
+                          aria-label="Изменить"
                           type="button"
                           onClick={() => startEdit(message)}
                           className="msg-actions-btn"
@@ -2673,8 +2615,9 @@ export default function ChatView({
                       {canDelete && (
                         <Tooltip content="Удалить">
                         <button
+                          aria-label="Удалить"
                           type="button"
-                          onClick={(e) => handleDelete(message.id, e.shiftKey)}
+                          onClick={() => void handleDelete(message.id)}
                           className="msg-actions-btn danger"
                         >
                           <Trash2 className="w-4 h-4" strokeWidth={2.2} />
@@ -2724,7 +2667,7 @@ export default function ChatView({
                         )}
 
                         {message.text && (
-                          <div className="text-[15px] text-ink-800 whitespace-pre-wrap break-words leading-relaxed">
+                          <div className="text-[1.0625rem] text-ink-800 whitespace-pre-wrap break-words leading-relaxed">
                             {renderText(message.text, me.username)}
                           </div>
                         )}
@@ -2850,12 +2793,28 @@ export default function ChatView({
           </div>
         ))}
 
-        <div ref={bottomRef} />
       </div>
 
-      <div className="border-t border-white/40 px-4 py-3">
+      {newMessages && (
+        <button type="button" className="ui-btn ui-btn-primary self-center shrink-0"
+          onClick={() => {
+            const viewport = messagesViewportRef.current;
+            if (viewport) viewport.scrollTop = viewport.scrollHeight;
+            followLatest.current = true;
+            setNewMessages(false);
+          }}>
+          Новые сообщения ↓
+        </button>
+      )}
+
+      <div className="chat-compose-area">
+        <div className="chat-compose-extras">
+        {sendError && <p className="mb-2 text-[color:var(--danger-fg-bold)]" role="alert">{sendError}</p>}
+        {selectedFiles.length > 0 && !canAttachFiles && (
+          <p role="alert">Вложения недоступны. Уберите файлы, чтобы отправить текст.</p>
+        )}
         {mentionQuery !== null && mentionSuggestions.length > 0 && (
-          <div className="mb-3 rounded-lg border border-white/65 bg-white/78 shadow-lg p-2 max-h-[200px] overflow-y-auto">
+          <div className="mb-3 rounded-lg border border-white/65 bg-white/78 shadow-lg p-2 max-h-[min(200px,24dvh)] overflow-y-auto">
             {mentionSuggestions.map((member, idx) => (
               <button
                 key={member.username}
@@ -2868,7 +2827,7 @@ export default function ChatView({
                 <div className="text-[13px] text-ink-900 font-semibold">
                   {member.display_name}
                 </div>
-                <div className="text-[11px] text-ink-400">@{member.username}</div>
+                <div className="text-[14px] text-ink-600 shrink-0">@{member.username}</div>
               </button>
             ))}
           </div>
@@ -2878,15 +2837,16 @@ export default function ChatView({
           <div className="reply-bar glass-compose">
             <CornerUpLeft className="w-3.5 h-3.5 text-warm-700 shrink-0" strokeWidth={2.4} />
             <div className="min-w-0 flex-1">
-              <div className="text-[12px] font-semibold text-ink-700 truncate">
+              <div className="text-[14px] font-semibold text-ink-700 truncate">
                 {replyAuthorDisplayName}
               </div>
-              <div className="text-[12px] text-ink-500 truncate">{replyPreviewText}</div>
+              <div className="text-[14px] text-ink-500 truncate">{replyPreviewText}</div>
             </div>
             <button
               type="button"
+              disabled={sending}
               onClick={() => setReplyTo(null)}
-              className="w-6 h-6 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/70 transition shrink-0"
+              className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/70 transition shrink-0"
               aria-label="Отменить ответ"
             >
               <X className="w-3.5 h-3.5" strokeWidth={2.3} />
@@ -2895,20 +2855,21 @@ export default function ChatView({
         )}
 
         {selectedFiles.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
+          <div className="mb-2 flex flex-wrap gap-2 max-h-[max(64px,18dvh)] overflow-auto">
             {selectedFiles.map((file, idx) => (
               <div
                 key={`${file.name}-${idx}`}
-                className="inline-flex items-center gap-2 rounded-md border border-white/65 bg-white/58 px-2 py-1.5 text-ink-700"
+                className="max-w-full inline-flex items-center gap-2 rounded-md border border-white/65 bg-white/58 px-2 py-1.5 text-ink-700"
               >
                 <FileText className="w-3.5 h-3.5 text-ink-500" />
-                <span className="text-[12px] max-w-[220px] truncate">{file.name}</span>
-                <span className="text-[11px] text-ink-400">{formatBytes(file.size)}</span>
+                <span className="text-[14px] max-w-[220px] truncate">{file.name}</span>
+                <span className="text-[14px] text-ink-600 shrink-0">{formatBytes(file.size)}</span>
                 <button
                   type="button"
                   onClick={() => removeSelectedFile(idx)}
-                  className="w-5 h-5 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/75"
-                  aria-label="Убрать файл"
+                  className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/75"
+                  disabled={sending}
+                  aria-label={`Убрать файл ${file.name}`}
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={2.4} />
                 </button>
@@ -2917,27 +2878,23 @@ export default function ChatView({
           </div>
         )}
 
+        </div>
         {!canSendMessages ? (
           <div className="rounded-xl border border-white/65 bg-white/52 px-3.5 py-3 text-[13px] text-ink-500 font-body">
             У вас нет права писать в этом чате
           </div>
         ) : (
-        <div className="relative flex items-center gap-2 rounded-xl border border-white/65 bg-white/62 px-2.5 py-2 focus-within:outline-none [&_textarea]:focus:outline-none [&_textarea]:focus-visible:outline-none">
-          {isRecording && (
-            <div className="absolute -top-8 left-0 right-0 flex items-center justify-center gap-2 text-[12px] text-[color:var(--danger-fg-strong)] font-semibold font-body">
-              <span className="w-2 h-2 rounded-full bg-[var(--danger-solid)] animate-pulse" />
-              Запись {recordingSeconds}с — отпустите для отправки
-            </div>
-          )}
+        <div className="chat-compose-field">
           {canAttachFiles && (
             <Tooltip content="Прикрепить файл">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-9 h-9 rounded-md grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-white/75 transition shrink-0"
+                className="w-11 h-11 shrink-0 rounded-md grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-white/75 transition shrink-0"
+                disabled={sending}
                 aria-label="Прикрепить файл"
               >
-                <Paperclip className="w-4 h-4" strokeWidth={2.2} />
+                <Paperclip className="w-5 h-5" strokeWidth={2.2} />
               </button>
             </Tooltip>
           )}
@@ -2953,8 +2910,10 @@ export default function ChatView({
           <textarea
             ref={textareaRef}
             value={text}
+            readOnly={sending}
             onChange={handleTextChange}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || sending) return;
               if (mentionQuery !== null && mentionSuggestions.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -2985,8 +2944,9 @@ export default function ChatView({
                 handleSend();
               }
             }}
-            placeholder={`Написать в #${chat.name}`}
-            className="flex-1 bg-transparent resize-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none text-[14px] leading-[1.42] text-ink-900 placeholder:text-ink-300 max-h-[136px] min-h-[40px] py-[9px] border-0 appearance-none"
+            aria-label={`Написать в #${chat.name}`}
+            placeholder="Сообщение"
+            className="flex-1 min-w-0 bg-transparent resize-none text-[17px] leading-[1.42] text-ink-900 placeholder:text-ink-500 max-h-[136px] min-h-[44px] py-[9px] border-0 appearance-none"
             rows={1}
           />
 
@@ -3003,60 +2963,59 @@ export default function ChatView({
                   setComposerEmojiOpen(true);
                 }
               }}
-              className={`w-9 h-9 rounded-md grid place-items-center shrink-0 transition ${
+              className={`w-11 h-11 shrink-0 rounded-md grid place-items-center shrink-0 transition ${
                 composerEmojiOpen
                   ? "text-[var(--accent)] bg-[var(--accent-soft)]"
                   : "text-ink-500 hover:text-ink-900 hover:bg-white/75"
               }`}
+              disabled={sending}
               aria-label="Эмодзи"
               aria-expanded={composerEmojiOpen}
             >
-              <Smile className="w-4 h-4" strokeWidth={2.2} />
+              <Smile className="w-5 h-5" strokeWidth={2.2} />
             </button>
           </Tooltip>
 
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={!canSend}
-            className="w-10 h-10 rounded-md text-ink-900 grid place-items-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white/55 hover:text-ink-900 transition"
-            aria-label="Отправить"
-          >
-            {sending ? (
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
-            ) : (
-              <SendHorizontal className="w-4 h-4" strokeWidth={2.2} />
-            )}
-          </button>
-
-          {canSendVoice && !text.trim() && selectedFiles.length === 0 && (
+          {canSendVoice && !text.trim() && !selectedFiles.length && !replyTo ? (
             <button
               type="button"
-              onMouseDown={() => void startVoiceRecording()}
-              onMouseUp={stopVoiceRecording}
-              onMouseLeave={stopVoiceRecording}
-              onTouchStart={() => void startVoiceRecording()}
-              onTouchEnd={stopVoiceRecording}
-              disabled={sendingVoice}
-              className={`w-10 h-10 rounded-md grid place-items-center shrink-0 transition select-none ${
-                isRecording
-                  ? "bg-[var(--danger-solid)] text-white animate-pulse"
-                  : "text-ink-500 hover:text-ink-900 hover:bg-white/75"
-              }`}
-              aria-label={isRecording ? `Запись ${recordingSeconds}с — отпустите` : "Записать голосовое"}
-              title={isRecording ? `Запись ${recordingSeconds}с…` : "Удерживайте для записи"}
+              onClick={() => setVoiceOpen(true)}
+              className="w-11 h-11 rounded-md grid place-items-center shrink-0 text-ink-700 hover:bg-white/75"
+              aria-label="Записать голосовое"
+              title="Записать голосовое"
               data-testid="voice-record-btn"
             >
-              {sendingVoice ? (
-                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
+              <Mic className="w-5 h-5" strokeWidth={2.2} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={!canSend}
+              className="w-11 h-11 rounded-md text-ink-900 grid place-items-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white/55"
+              aria-label={sending ? "Отправляем…" : "Отправить"}
+              title="Отправить"
+            >
+              {sending ? (
+                <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2.2} />
               ) : (
-                <Mic className="w-4 h-4" strokeWidth={2.2} />
+                <SendHorizontal className="w-5 h-5" strokeWidth={2.2} />
               )}
             </button>
           )}
         </div>
         )}
       </div>
+
+      {voiceOpen && canSendMessages && canSendVoice && (
+        <ChatVoiceRecorder
+          familyId={familyId}
+          chatId={chat.id}
+          chatName={chat.name}
+          onDelivered={receiveMessage}
+          onClose={() => setVoiceOpen(false)}
+        />
+      )}
 
       {emojiPickerMessage && (
         <EmojiPickerPopover

@@ -21,9 +21,9 @@
 
   --ink-100: 232 221 216;
   --ink-200: 200 180 168;
-  --ink-300: 168 144 128;
-  --ink-400: 138 112 104;
-  --ink-500: 107 90 78;
+  --ink-300: 103 81 65;
+  --ink-400: 96 75 62;
+  --ink-500: 87 65 52;
   --ink-600: 74 59 48;
   --ink-700: 61 52 44;
   --ink-800: 37 29 24;
@@ -57,12 +57,9 @@
   --border-warm:          rgba(240, 228, 204, 0.50);
   --border-warm-dim:      rgba(240, 228, 204, 0.35);
 
-  /* ─── Accent ───
-   * Единый акцент Web ↔ Mobile: #b07d52 (= warm-500). Раньше был #c4956a
-   * (warm-400) на вебе и #C8693A на мобильном — два разных «продукта».
-   * Производные альфа-токены ниже тоже переведены на rgb(176,125,82). */
-  --accent:               #b07d52;
-  --accent-hover:         #8f6040;
+  /* Акцент с контрастным текстом на основных кнопках. */
+  --accent:               #8f6040;
+  --accent-hover:         #73462a;
   --accent-soft:          rgba(176, 125, 82, 0.18);
   --accent-medium:        rgba(176, 125, 82, 0.22);
   --accent-border:        rgba(176, 125, 82, 0.45);
@@ -71,9 +68,10 @@
   /* ─── Text ─── */
   --text-primary:         #1c1714;
   --text-secondary:       #3d342c;
-  --text-tertiary:        #6b5a4e;
-  --text-muted:           #a89080;
-  --text-faint:           #8a7068;
+  --text-tertiary:        #574134;
+  --text-muted:           #675141;
+  --text-faint:           #604b3e;
+  --text-on-photo:        #fff;
   --text-on-dark:         #fdfaf5;
   --text-on-dark-dim:     rgba(253, 250, 245, 0.70);
 
@@ -147,8 +145,8 @@
   --danger-border-faint:  rgba(248, 113, 113, 0.12);
   --danger-border:        rgba(248, 113, 113, 0.40);
   --danger-fg:            #f87171;
-  --danger-fg-strong:     rgb(239 68 68);
-  --danger-fg-bold:       rgb(220 38 38);
+  --danger-fg-strong:     #a52323;
+  --danger-fg-bold:       #921b1b;
   --danger-solid:         rgba(248, 113, 113, 0.90);
 
   --warning-bg-soft:      rgba(255, 237, 213, 0.65);

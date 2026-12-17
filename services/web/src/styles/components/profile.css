@@ -305,3 +305,34 @@
 .profile-presence-dot.offline {
     background: #b8bdc8;
 }
+
+@media (max-width: 760px), (max-height: 500px) {
+    .settings-modal-overlay { padding: 6px; }
+    .settings-modal-panel {
+        height: calc(100dvh - 12px);
+        max-height: calc(100dvh - 12px);
+    }
+    .settings-modal-body { flex-direction: column; overflow-y: auto; }
+    .settings-modal-sidebar { width: 100%; }
+    .settings-modal-sidebar > div, .settings-modal-foot { display: none; }
+    .settings-modal-sidebar > nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+    }
+    .settings-nav-item {
+        min-height: 44px;
+        justify-content: center;
+        padding: 4px;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+    .settings-nav-icon { display: none; }
+    .settings-modal-body main, .settings-modal-body main > div {
+        flex: none;
+        height: auto;
+        overflow: visible;
+    }
+    .settings-modal-body main { min-width: 0; }
+    .theme-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); }
+}

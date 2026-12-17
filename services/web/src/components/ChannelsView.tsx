@@ -363,16 +363,14 @@ export default function ChannelsView({
     }
   }
 
-  async function handleDeleteChannel(channel: Channel, skipConfirm: boolean) {
-    if (!skipConfirm) {
-      const ok = await confirm({
-        title: "Удалить канал",
-        description: `Вы уверены, что хотите удалить #${channel.name}? Все посты канала будут удалены.`,
-        confirmLabel: "Удалить",
-        tone: "danger",
-      });
-      if (!ok) return;
-    }
+  async function handleDeleteChannel(channel: Channel) {
+    const ok = await confirm({
+      title: "Удалить канал",
+      description: `Вы уверены, что хотите удалить #${channel.name}? Все посты канала будут удалены.`,
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await deleteChannel(familyId, channel.id);
       setChannels((prev) => prev.filter((c) => c.id !== channel.id));
@@ -536,7 +534,7 @@ export default function ChannelsView({
                         label: "Удалить канал",
                         icon: Trash2,
                         danger: true,
-                        onClick: () => void handleDeleteChannel(channel, false),
+                        onClick: () => void handleDeleteChannel(channel),
                       });
                     }
                     openContextMenu(e, entries);
@@ -598,7 +596,7 @@ export default function ChannelsView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void handleDeleteChannel(channel, e.shiftKey);
+                          void handleDeleteChannel(channel);
                         }}
                         className="absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)] transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
                         title="Удалить канал"

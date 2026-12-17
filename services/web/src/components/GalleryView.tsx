@@ -22,6 +22,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { focusDialog } from "@/lib/focusDialog";
 import { createPortal } from "react-dom";
 import { getGallery, type GalleryItem } from "@/lib/api";
 import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
@@ -38,6 +39,10 @@ type SortMode = "newest" | "oldest" | "name" | "size";
 // Должно совпадать с MAX_FILE_SIZE в services/api/app/routers/gallery.py.
 const MAX_UPLOAD_SIZE = 50 * 1024 * 1024;
 const MAX_UPLOAD_LABEL = "50 МБ";
+
+function fileLabel(item: GalleryItem) {
+  return `${item.caption || item.file_name || "Медиа"} · ${item.file_name && item.caption ? item.file_name + " · " : ""}${formatDate(item.created_at)}`;
+}
 
 function formatSize(bytes: number | null): string {
   if (!bytes) return "—";
@@ -134,12 +139,7 @@ function getVideoDuration(item: GalleryItem): string | null {
   return null;
 }
 
-function isControlTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest('[data-gallery-control="true"]') !== null
-  );
-}
+
 
 const IconGrid = () => <Grid3X3 className="w-[15px] h-[15px]" strokeWidth={2.1} />;
 const IconList = () => <List className="w-[15px] h-[15px]" strokeWidth={2.1} />;
@@ -153,7 +153,7 @@ const IconPlay = ({ className = "w-4 h-4" }: { className?: string }) => (
   <Play className={className} strokeWidth={2.4} fill="currentColor" aria-hidden />
 );
 const IconSearch = () => <Search className="w-3.5 h-3.5" strokeWidth={2.1} />;
-const IconCheck = () => <Check className="w-3 h-3" strokeWidth={3} />;
+const IconCheck = () => <Check className="w-5 h-5" strokeWidth={3} />;
 
 function triggerDownload(url: string, filename?: string) {
   const a = document.createElement("a");
@@ -349,7 +349,7 @@ function Lightbox({
   item: GalleryItem;
   items: GalleryItem[];
   onClose: () => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<void>;
   meId: string;
   canManageOthers?: boolean;
   onPrev: () => void;
@@ -364,6 +364,7 @@ function Lightbox({
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || document.querySelector('[aria-labelledby="confirm-title"]')) return;
       if (e.key === "Escape") onClose();
       if (e.key === "ArrowLeft") onPrev();
       if (e.key === "ArrowRight") onNext();
@@ -394,12 +395,10 @@ function Lightbox({
   }, []);
 
   async function handleDelete() {
+    if (deleting) return;
     setDeleting(true);
     try {
-      await apiFetch(`/families/${item.family_id}/gallery/${item.id}`, {
-        method: "DELETE",
-      });
-      onDelete(item.id);
+      await onDelete(item.id);
     } finally {
       setDeleting(false);
     }
@@ -409,7 +408,9 @@ function Lightbox({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[9999] bg-black/95 backdrop-blur-[2px] animate-fade-in"
+      ref={focusDialog}
+      aria-label="Просмотр медиа"
+      className="fixed inset-0 z-[150] bg-black/95 backdrop-blur-[2px] animate-fade-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -422,19 +423,19 @@ function Lightbox({
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               onClick={onClose}
-              className="lb-icon-btn !h-9 !w-9 !rounded-xl"
+              className="lb-icon-btn !h-11 !w-11 !rounded-xl"
               aria-label="Закрыть"
             >
               <IconClose />
             </button>
             <div className="min-w-0">
               <p
-                className="truncate text-sm font-semibold text-white/92"
+                className="truncate text-sm font-semibold text-white"
                 title={item.file_name ?? item.caption ?? "Файл"}
               >
                 {item.file_name ?? item.caption ?? "Файл"}
               </p>
-              <p className="mt-0.5 text-[11px] text-white/60">
+              <p className="mt-0.5 text-sm text-white/90 truncate">
                 {idx + 1} из {items.length} ·{" "}
                 <span className="opacity-80">
                   {formatDate(item.created_at)}
@@ -448,7 +449,7 @@ function Lightbox({
               onClick={() =>
                 triggerDownload(item.url, item.file_name ?? "file")
               }
-              className="lb-icon-btn !h-9 !w-9 !rounded-xl"
+              className="lb-icon-btn !h-11 !w-11 !rounded-xl"
               aria-label="Скачать"
               title="Скачать"
             >
@@ -457,8 +458,8 @@ function Lightbox({
             {canDelete && (
               <button
                 onClick={handleDelete}
-                disabled={deleting}
-                className="lb-icon-btn danger !h-9 !w-9 !rounded-xl"
+                aria-disabled={deleting}
+                className="lb-icon-btn danger !h-11 !w-11 !rounded-xl"
                 aria-label="Удалить"
                 title="Удалить"
               >
@@ -473,7 +474,7 @@ function Lightbox({
             {item.media_type === "image" ? (
               <img
                 src={item.url}
-                alt=""
+                alt={item.caption || item.file_name || "Фото"}
                 className="h-full w-full select-none object-contain rounded-xl shadow-2xl"
                 draggable={false}
               />
@@ -593,6 +594,8 @@ export default function GalleryView({
       hasBit(perms.base, PERM.MANAGE_GALLERY));
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
@@ -601,16 +604,46 @@ export default function GalleryView({
   const [sort, setSort] = useState<SortMode>("newest");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lightbox, setPhoto] = useState<string | null>(null);
+  const deletingRef = useRef(false);
+
+  useEffect(() => {
+    const restore = () => {
+      const match = /^#gallery\/([a-zA-Z0-9-]+)$/.exec(location.hash);
+      setPhoto(match?.[1] ?? null);
+    };
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
+  function setLightbox(id: string | null) {
+    // Перелистывание сохраняет одну запись просмотра в истории.
+    if (id && !lightbox) {
+      history.pushState({ lentikPhoto: true }, "", "#gallery/" + id);
+    } else if (id) {
+      history.replaceState({ lentikPhoto: !!history.state?.lentikPhoto }, "", "#gallery/" + id);
+    } else if (history.state?.lentikPhoto) {
+      history.back();
+    } else {
+      history.replaceState(null, "", "#gallery");
+    }
+    setPhoto(id);
+  }
   const [isDragging, setIsDragging] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError(false);
     getGallery(familyId)
-      .then(setItems)
-      .finally(() => setLoading(false));
-  }, [familyId]);
+      .then(items => { if (active) setItems(items); })
+      .catch(() => { if (active) setLoadError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [familyId, attempt]);
 
   const mediaItems = useMemo(
     () => items.filter((it) => it.media_type !== "file"),
@@ -762,30 +795,41 @@ export default function GalleryView({
     toggleSelect(id);
   }
 
-  function handleItemClick(
-    item: GalleryItem,
-    e: React.MouseEvent<HTMLElement>,
-  ) {
-    if (e.defaultPrevented || isControlTarget(e.target)) return;
-
-    if (selected.size > 0) {
-      setSelected((p) => {
-        const n = new Set(p);
-        n.has(item.id) ? n.delete(item.id) : n.add(item.id);
-        return n;
+  async function deleteItems(ids: string[]) {
+    if (deletingRef.current || !ids.length) return false;
+    const item = items.find(it => it.id === ids[0]);
+    if (!item) return false;
+    deletingRef.current = true;
+    try {
+      const single = ids.length === 1;
+      const accepted = await confirm({
+        title: single ? "Удалить файл?" : "Удалить выбранные файлы?",
+        description: single ? fileLabel(item) : `Выбрано файлов: ${ids.length}. Они будут удалены из семейной галереи.`,
+        confirmLabel: "Удалить",
+        tone: "danger",
       });
-    } else {
-      setLightbox(item.id);
-    }
-  }
+      if (!accepted) return false;
 
-  async function deleteItem(id: string) {
-    const item = items.find((i) => i.id === id);
-    if (!item) return;
-    await apiFetch(`/families/${familyId}/gallery/${id}`, {
-      method: "DELETE",
-    });
-    setItems((p) => p.filter((i) => i.id !== id));
+      const path = `/families/${familyId}/gallery`;
+      const response = single
+        ? await apiFetch(`${path}/${ids[0]}`, { method: "DELETE" })
+        : await apiFetch(`${path}/bulk-delete`, { method: "POST", body: JSON.stringify({ ids }) });
+      if (!response.ok) throw new Error();
+      // Массовый запрос может пропустить файлы без права на удаление.
+      const remaining = single ? [] : await getGallery(familyId);
+      const skipped = remaining.filter(it => ids.includes(it.id));
+      setItems(prev => single ? prev.filter(it => it.id !== item.id) : remaining);
+      setSelected(new Set(skipped.map(it => it.id)));
+      if (skipped.length) {
+        await notify({ title: "Некоторые файлы остались", description: "Проверьте права на удаление отмеченных файлов." });
+      }
+      return true;
+    } catch {
+      await notify({ title: "Удаление не подтверждено", description: "Проверьте соединение и права доступа. Обновите галерею перед повторной попыткой.", tone: "danger" });
+      return false;
+    } finally {
+      deletingRef.current = false;
+    }
   }
 
   function openItemMenu(item: GalleryItem, e: React.MouseEvent) {
@@ -811,24 +855,24 @@ export default function GalleryView({
         label: "Удалить",
         icon: Trash2,
         danger: true,
-        onClick: async () => {
-          const ok = await confirm({ title: "Удалить?", confirmLabel: "Удалить", tone: "danger" });
-          if (ok) await deleteItem(item.id);
-        },
+        onClick: () => void deleteItems([item.id]),
       });
     }
     openContextMenu(e, entries);
   }
 
-  async function deleteSelected() {
-    if (!selected.size) return;
-    const ids = Array.from(selected);
-    await apiFetch(`/families/${familyId}/gallery/bulk-delete`, {
-      method: "POST",
-      body: JSON.stringify({ ids }),
-    });
-    setItems((p) => p.filter((i) => !ids.includes(i.id)));
-    setSelected(new Set());
+  function openButton(item: GalleryItem) {
+    return (
+      <button
+        type="button"
+        className="gallery-open"
+        aria-label={`Открыть ${fileLabel(item)}`}
+        onClick={e => {
+          e.stopPropagation();
+          setLightbox(item.id);
+        }}
+      />
+    );
   }
 
   const lightboxItem = lightbox
@@ -881,7 +925,7 @@ export default function GalleryView({
             <button
               onClick={() => fileRef.current?.click()}
               disabled={uploading}
-              className="btn-primary"
+              className="ui-btn ui-btn-primary"
               type="button"
             >
               <IconUpload />
@@ -900,15 +944,15 @@ export default function GalleryView({
               }}
             />
 
-            <div className="segmented" role="tablist" aria-label="Вид">
+            <div className="segmented" role="group" aria-label="Вид">
               {(["grid", "list"] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => setViewMode(m)}
                   className={`seg-btn ${viewMode === m ? "active" : ""}`}
                   type="button"
-                  role="tab"
-                  aria-selected={viewMode === m}
+                  aria-label={m === "grid" ? "Сетка" : "Список"}
+                  aria-pressed={viewMode === m}
                 >
                   {m === "grid" ? <IconGrid /> : <IconList />}
                 </button>
@@ -920,15 +964,14 @@ export default function GalleryView({
         <div className="head-row secondary">
           <div
             className="media-filter"
-            role="tablist"
+            role="group"
             aria-label="Тип медиа"
           >
             {(["all", "image", "video"] as const).map((f) => (
               <button
                 key={f}
                 type="button"
-                role="tab"
-                aria-selected={mediaFilter === f}
+                aria-pressed={mediaFilter === f}
                 onClick={() => setMediaFilter(f)}
                 className={`media-filter-btn ${mediaFilter === f ? "active" : ""}`}
               >
@@ -946,7 +989,7 @@ export default function GalleryView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Поиск…"
-              className="search-input"
+              className="search-input" aria-label="Поиск по галерее"
             />
           </div>
 
@@ -961,28 +1004,28 @@ export default function GalleryView({
             ]}
           />
 
-          {selected.size > 0 && (
-            <div className="bulk">
-              <span className="bulk-text">Выбрано: {selected.size}</span>
-              <button
-                onClick={deleteSelected}
-                className="btn-danger"
-                type="button"
-              >
-                <IconTrash /> Удалить
-              </button>
-              <button
-                onClick={() => setSelected(new Set())}
-                className="btn-ghost"
-                type="button"
-              >
-                Отмена
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
+      {selected.size > 0 && (
+        <div className="bulk">
+          <span className="bulk-text">Выбрано: {selected.size}</span>
+          <button
+            onClick={() => void deleteItems(Array.from(selected))}
+            className="ui-btn ui-btn-danger"
+            type="button"
+          >
+            <IconTrash /> Удалить
+          </button>
+          <button
+            onClick={() => setSelected(new Set())}
+            className="ui-btn ui-btn-subtle"
+            type="button"
+          >
+            Отмена
+          </button>
+        </div>
+      )}
       <div className="gallery-body">
         {loading && (
           <div className="flex justify-center pt-20">
@@ -990,7 +1033,15 @@ export default function GalleryView({
           </div>
         )}
 
-        {!loading && filtered.length === 0 && (
+        {loadError && (
+          <div className="empty">
+            <p role="alert">Не удалось загрузить галерею. Проверьте соединение.</p>
+            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => setAttempt(n => n + 1)}>
+              Повторить
+            </button>
+          </div>
+        )}
+        {!loading && !loadError && filtered.length === 0 && (
           <div className="empty">
             <div className="empty-badge" aria-hidden>
               {search ? (
@@ -1010,7 +1061,7 @@ export default function GalleryView({
             {!search && (
               <button
                 onClick={() => fileRef.current?.click()}
-                className="btn-primary"
+                className="ui-btn ui-btn-primary"
                 type="button"
               >
                 Загрузить
@@ -1032,14 +1083,14 @@ export default function GalleryView({
               return (
                 <div
                   key={item.id}
-                  onClick={(e) => handleItemClick(item, e)}
                   onContextMenu={(e) => openItemMenu(item, e)}
                   className={`tile group ${isSelected ? "selected" : ""}`}
                 >
+                  {openButton(item)}
                   {item.media_type === "image" ? (
                     <img
                       src={item.url}
-                      alt=""
+                      alt={item.caption || item.file_name || "Фото"}
                       className="tile-media"
                       loading="lazy"
                     />
@@ -1057,13 +1108,13 @@ export default function GalleryView({
                     onMouseDown={stopControlPropagation}
                     onClick={(e) => handleSelectControlClick(item.id, e)}
                     className={`tile-check ${isSelected ? "on" : ""} !opacity-100 !translate-y-0 !scale-100 z-10`}
-                    aria-label={isSelected ? "Снять выделение" : "Выбрать"}
+                    aria-pressed={isSelected} aria-label={`Выбрать ${fileLabel(item)}`}
                     type="button"
                   >
                     {isSelected && <IconCheck />}
                   </button>
 
-                  <div className="tile-overlay" aria-hidden>
+                  <div className="tile-overlay">
                     <div className="tile-actions">
                       <button
                         data-gallery-control="true"
@@ -1072,7 +1123,7 @@ export default function GalleryView({
                           e.stopPropagation();
                           triggerDownload(item.url, item.file_name ?? "file");
                         }}
-                        className="tile-btn"
+                        className="tile-btn" aria-label={`Скачать ${fileLabel(item)}`}
                         title="Скачать"
                         type="button"
                       >
@@ -1083,16 +1134,11 @@ export default function GalleryView({
                         <button
                           data-gallery-control="true"
                           onPointerDown={(e) => e.stopPropagation()}
-                          onClick={async (e) => {
+                          onClick={(e) => {
                             e.stopPropagation();
-                            const ok = await confirm({
-                              title: "Удалить?",
-                              confirmLabel: "Удалить",
-                              tone: "danger",
-                            });
-                            if (ok) await deleteItem(item.id);
+                            void deleteItems([item.id]);
                           }}
-                          className="tile-btn danger"
+                          className="tile-btn danger" aria-label={`Удалить ${fileLabel(item)}`}
                           title="Удалить"
                           type="button"
                         >
@@ -1129,10 +1175,10 @@ export default function GalleryView({
               return (
                 <div
                   key={item.id}
-                  onClick={(e) => handleItemClick(item, e)}
                   onContextMenu={(e) => openItemMenu(item, e)}
                   className={`row group ${isSelected ? "selected" : ""}`}
                 >
+                  {openButton(item)}
                   <div
                     data-gallery-control="true"
                     className="flex items-center self-stretch"
@@ -1144,11 +1190,9 @@ export default function GalleryView({
                       onPointerDown={stopControlPropagation}
                       onMouseDown={stopControlPropagation}
                       onClick={(e) => handleSelectControlClick(item.id, e)}
-                      className={`row-check ${isSelected ? "on" : ""}
-                                  opacity-0 group-hover:opacity-100 max-md:opacity-100 transition-opacity
-                                  ${isSelected ? "opacity-100" : ""}`}
+                      className={`row-check ${isSelected ? "on" : ""}`}
                       type="button"
-                      aria-label={isSelected ? "Снять выделение" : "Выбрать"}
+                      aria-pressed={isSelected} aria-label={`Выбрать ${fileLabel(item)}`}
                     >
                       {isSelected && <IconCheck />}
                     </button>
@@ -1158,7 +1202,7 @@ export default function GalleryView({
                     {item.media_type === "image" ? (
                       <img
                         src={item.url}
-                        alt=""
+                        alt={item.caption || item.file_name || "Фото"}
                         className="w-full h-full object-cover"
                         loading="lazy"
                       />
@@ -1202,7 +1246,7 @@ export default function GalleryView({
                     }}
                     className="row-btn"
                     type="button"
-                    aria-label="Скачать"
+                    aria-label={`Скачать ${fileLabel(item)}`}
                     title="Скачать"
                   >
                     <IconDownload />
@@ -1221,8 +1265,8 @@ export default function GalleryView({
           meId={meId}
           canManageOthers={canManageOthers}
           onClose={() => setLightbox(null)}
-          onDelete={(id) => {
-            setItems((p) => p.filter((i) => i.id !== id));
+          onDelete={async (id) => {
+            if (!(await deleteItems([id])) || location.hash !== "#gallery/" + id) return;
             const next = filtered[lightboxIdx + 1] ?? filtered[lightboxIdx - 1];
             setLightbox(next?.id ?? null);
           }}

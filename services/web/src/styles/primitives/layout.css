@@ -1,6 +1,7 @@
 .app-layout {
     display: flex;
     height: 100vh;
+    height: 100dvh;
     overflow: hidden;
     position: relative;
 }
@@ -92,7 +93,7 @@
 }
 
 .nav-accordion-items.expanded {
-    max-height: 420px; /* достаточно для контента категорий */
+    max-height: 42rem; /* достаточно для контента категорий */
     opacity: 1;
 }
 
@@ -325,4 +326,32 @@
 
 .app-topbar {
     overflow: visible;
+}
+
+.chat-viewport {
+    container-type: inline-size;
+}
+.chat-workspace > aside {
+    width: min(var(--lentik-sidebar-w), 44%);
+    min-width: 0;
+}
+.chat-list-toggle.ui-btn {
+    display: none;
+}
+@container (max-width: 767px) {
+    .chat-workspace { flex-direction: column; }
+    .chat-workspace > .chat-list-toggle.ui-btn:enabled {
+        display: flex;
+        flex-shrink: 0;
+        margin: 3px 8px;
+    }
+    .chat-workspace > aside {
+        width: 100%;
+        flex: 1;
+        min-height: 0;
+    }
+    .chat-workspace[data-list="false"] > aside,
+    .chat-workspace[data-list="true"] > section {
+        display: none;
+    }
 }

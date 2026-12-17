@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Users, Wallet, X } from "lucide-react";
+import { Plus, Users, Wallet } from "lucide-react";
 import {
   createExpense,
   getBalances,
@@ -11,7 +11,7 @@ import {
   type FamilyMember,
 } from "@/lib/api";
 import { fetchWsTicket, wsUrl } from "@/lib/api-base";
-import Select from "@/components/Select";
+import Modal from "@/components/Modal";
 import { useCtrlResize } from "@/lib/useCtrlResize";
 
 function parseNumber(value: number | string): number {
@@ -235,6 +235,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
 
   async function submitExpense(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     const numericAmount = Number(amount.replace(",", "."));
 
     if (!title.trim()) {
@@ -299,11 +300,11 @@ export default function BudgetView({ familyId, meId, members }: Props) {
       style={{ ["--lentik-balance-w" as never]: `${balanceResize.width}px` }}
     >
       <section
-        className="rounded-3xl border min-h-0 flex flex-col xl:h-full"
+        className="rounded-3xl border xl:min-h-0 flex flex-col xl:h-full"
         style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
       >
         <header
-          className="shrink-0 px-5 py-4 border-b flex items-center justify-between gap-3"
+          className="shrink-0 px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3"
           style={{ borderColor: "var(--border-warm-dim)" }}
         >
           <div className="min-w-0">
@@ -323,7 +324,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto sidebar-scroll px-5 py-4">
+        <div className="xl:flex-1 xl:overflow-y-auto sidebar-scroll px-5 py-4">
           {loading ? (
             <p className="text-sm text-ink-400 font-body text-center py-8">Загрузка…</p>
           ) : loadingError ? (
@@ -373,7 +374,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
       </section>
 
       <section
-        className="relative rounded-3xl border min-h-0 flex flex-col xl:h-full"
+        className="relative rounded-3xl border xl:min-h-0 flex flex-col xl:h-full"
         style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
       >
         <div
@@ -393,7 +394,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
           <h2 className="font-display text-lg text-ink-900">Баланс</h2>
         </header>
 
-        <div className="flex-1 overflow-y-auto sidebar-scroll px-5 py-4">
+        <div className="xl:flex-1 xl:overflow-y-auto sidebar-scroll px-5 py-4">
           {loading ? (
             <p className="text-sm text-ink-400 font-body text-center py-8">Загрузка…</p>
           ) : balances.length === 0 ? (
@@ -412,7 +413,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
                 return (
                   <div
                     key={row.user_id}
-                    className="rounded-2xl border px-4 py-3 flex items-center justify-between gap-3"
+                    className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                     style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface-subtle)" }}
                   >
                     <p className="text-sm font-semibold text-ink-900 truncate">
@@ -430,153 +431,136 @@ export default function BudgetView({ familyId, meId, members }: Props) {
       </section>
 
       {modalOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={closeModal}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Добавить расход"
-        >
-          <div
-            className="w-full max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 mb-5">
-              <h3 className="font-display text-xl text-ink-900">Новый расход</h3>
-              <button
-                type="button"
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-                onClick={closeModal}
-                disabled={saving}
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
+        <Modal
+          title="Новый расход"
+          size="xl"
+          onClose={closeModal}
+          footer={
+            <>
+              {formError && (
+                <p role="alert" className="w-full text-sm text-[color:var(--danger-fg-strong)]">{formError}</p>
+              )}
+              <button type="button" className="ui-btn ui-btn-subtle" onClick={closeModal} disabled={saving}>
+                Отмена
               </button>
-            </div>
-
-            <form onSubmit={(event) => void submitExpense(event)} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                    Название
-                  </label>
-                  <input
-                    className="input-field"
-                    placeholder="Например, Продукты"
-                    value={title}
-                    onChange={(event) => setTitle(event.target.value)}
-                    maxLength={255}
-                    autoFocus
-                    data-testid="budget-title-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                    Сумма
-                  </label>
-                  <input
-                    type="number"
-                    className="input-field"
-                    placeholder="0.00"
-                    min={0.01}
-                    step={0.01}
-                    value={amount}
-                    onChange={(event) => setAmount(event.target.value)}
-                    data-testid="budget-amount-input"
-                  />
-                </div>
-              </div>
-
+              <button
+                type="submit"
+                form="budget-form"
+                className="ui-btn ui-btn-primary"
+                disabled={saving}
+                data-testid="budget-submit-expense"
+              >
+                {saving ? "Сохранение…" : "Сохранить"}
+              </button>
+            </>
+          }
+        >
+          <form id="budget-form" onSubmit={(event) => void submitExpense(event)} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                  Кто оплатил
+                <label htmlFor="budget-title" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                  Название
                 </label>
-                <Select<string>
-                  value={paidBy}
-                  onChange={setPaidBy}
-                  options={members.map((member) => ({
-                    value: member.user_id,
-                    label: member.display_name,
-                  }))}
-                  buttonClassName="input-field w-full inline-flex items-center justify-between gap-2 text-left cursor-pointer"
+                <input
+                  className="input-field"
+                  placeholder="Например, Продукты"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  maxLength={255}
+                  id="budget-title"
+                  required
+                  data-autofocus
+                  data-testid="budget-title-input"
                 />
               </div>
 
-              <div
-                className="rounded-2xl border px-4 py-3"
-                style={{ borderColor: "var(--border-warm-dim)", background: "var(--bg-surface-subtle)" }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <p className="text-sm font-semibold text-ink-800">Участники и доли</p>
-                  <button
-                    type="button"
-                    className="ui-btn ui-btn-subtle !py-1.5 !px-3"
-                    onClick={applyEvenSplit}
-                    data-testid="budget-split-evenly"
-                  >
-                    Разделить поровну
-                  </button>
-                </div>
+              <div>
+                <label htmlFor="budget-amount" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                  Сумма в рублях
+                </label>
+                <input
+                  type="number"
+                  id="budget-amount"
+                  required
+                  className="input-field"
+                  placeholder="0.00"
+                  min={0.01}
+                  step={0.01}
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  data-testid="budget-amount-input"
+                />
+              </div>
+            </div>
 
-                <div className="space-y-2">
-                  {members.map((member) => {
-                    const selected = participants.includes(member.user_id);
-                    return (
-                      <div
-                        key={member.user_id}
-                        className="grid grid-cols-[auto_1fr_110px] items-center gap-3"
-                      >
+            <div>
+              <label htmlFor="budget-payer" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                Кто оплатил
+              </label>
+              <select
+                id="budget-payer"
+                className="input-field"
+                value={paidBy}
+                onChange={(event) => setPaidBy(event.target.value)}
+              >
+                {members.map((member) => (
+                  <option key={member.user_id} value={member.user_id}>{member.display_name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div
+              className="rounded-2xl border px-4 py-3"
+              style={{ borderColor: "var(--border-warm-dim)", background: "var(--bg-surface-subtle)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <p className="text-sm font-semibold text-ink-800">Участники и доли</p>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-subtle !py-1.5 !px-3"
+                  onClick={applyEvenSplit}
+                  data-testid="budget-split-evenly"
+                >
+                  Разделить поровну
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {members.map((member) => {
+                  const selected = participants.includes(member.user_id);
+                  return (
+                    <div
+                      key={member.user_id}
+                      className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_110px] items-center gap-1 sm:gap-3"
+                    >
+                      <label className="flex items-center gap-2 min-h-11 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={selected}
                           onChange={() => toggleParticipant(member.user_id)}
-                          className="w-4 h-4 accent-ink-900"
+                          className="w-5 h-5 shrink-0 accent-ink-900"
                         />
-                        <span className="text-sm text-ink-700 font-body truncate">
-                          {member.display_name}
-                        </span>
-                        <input
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          className="input-field !py-2 !px-2.5 text-sm"
-                          value={shares[member.user_id] ?? ""}
-                          onChange={(event) =>
-                            setShares((prev) => ({ ...prev, [member.user_id]: event.target.value }))
-                          }
-                          disabled={!selected}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
+                        <span className="text-ink-700 [overflow-wrap:anywhere]">{member.display_name}</span>
+                      </label>
+                      <input
+                        type="number"
+                        aria-label={`Доля в рублях — ${member.display_name}`}
+                        min={0}
+                        step={0.01}
+                        className="input-field !py-2 !px-2.5 text-sm"
+                        value={shares[member.user_id] ?? ""}
+                        onChange={(event) =>
+                          setShares((prev) => ({ ...prev, [member.user_id]: event.target.value }))
+                        }
+                        disabled={!selected}
+                      />
+                    </div>
+                  );
+                })}
               </div>
-
-              {formError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{formError}</p>
-              )}
-
-              <div className="flex gap-2 justify-end">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={closeModal}
-                  disabled={saving}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  className="ui-btn ui-btn-primary"
-                  disabled={saving}
-                  data-testid="budget-submit-expense"
-                >
-                  {saving ? "Сохранение…" : "Сохранить"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

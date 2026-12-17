@@ -20,7 +20,7 @@ interface AuthContextValue {
   token: string | null;
   loading: boolean;
   login: (username: string, pin: string) => Promise<void>;
-  register: (username: string, display_name: string, pin: string) => Promise<void>;
+  register: (username: string, display_name: string, pin: string, birthday: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<Me | null>>;
 }
@@ -69,8 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(me.data);
   };
 
-  const register = async (username: string, display_name: string, pin: string) => {
-    const { data } = await apiRegister(username, display_name, pin);
+  const register = async (username: string, display_name: string, pin: string, birthday: string) => {
+    const { data } = await apiRegister(username, display_name, pin, birthday);
     setToken(await persistToken(data.access_token));
     const me = await getMe();
     setUser(me.data);

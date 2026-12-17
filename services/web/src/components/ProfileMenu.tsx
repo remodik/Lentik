@@ -102,6 +102,7 @@ export default function ProfileMenu({
                 label="Настройки профиля"
                 onClick={() => {
                   setOpen(false);
+                  ref.current?.querySelector("button")?.focus();
                   setSettings(true);
                 }}
               />

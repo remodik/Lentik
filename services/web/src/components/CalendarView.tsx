@@ -22,7 +22,7 @@ import {
   type FamilyMember,
 } from "@/lib/api";
 import { useConfirm } from "@/components/ConfirmDialog";
-import Select from "@/components/Select";
+import Modal from "@/components/Modal";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 
 const MONTHS = [
@@ -249,17 +249,11 @@ function EventModal({
     setReminderMinutes(safeAmount * def.multiplier);
   }
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return setError("Введи название");
+    if (saving) return;
+    if (!title.trim()) return setError("Введите название");
+    if (hasEnd && endsAt <= startsAt) return setError("Конец события должен быть позже начала");
 
     setSaving(true);
     setError("");
@@ -283,215 +277,190 @@ function EventModal({
     }
   }
 
-  const c = COLOR_MAP[color];
-
   return (
-    <div
-      className="glass-overlay fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
+    <Modal
+      title={editing ? "Редактировать событие" : "Новое событие"}
+      size="lg"
+      onClose={() => !saving && onClose()}
+      footer={
+        <>
+          {error && <p role="alert" className="w-full text-sm text-[color:var(--danger-fg-strong)]">{error}</p>}
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={onClose} disabled={saving}>
+            Отмена
+          </button>
+          <button type="submit" form="event-form" disabled={saving} className="ui-btn ui-btn-primary">
+            {saving ? "Сохранение…" : editing ? "Сохранить" : "Создать"}
+          </button>
+        </>
+      }
     >
-      <div
-        className="glass-elevated glossy rounded-3xl w-full max-w-md overflow-hidden animate-pop flex flex-col max-h-[calc(100dvh-2rem)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className={`${c.bg} px-6 py-5 shrink-0`}>
-          <p className="text-white/70 text-[11px] font-body uppercase tracking-widest mb-1">
-            {editing ? "Редактировать" : "Новое событие"}
-          </p>
-          <p className="text-white font-display text-xl leading-tight truncate">
-            {title || "Без названия"}
-          </p>
+      <form id="event-form" onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="event-title" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Название
+          </label>
+          <input
+            id="event-title"
+            required
+            data-autofocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="День рождения, встреча…"
+            className="input-field"
+          />
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1">
-          <div className="p-6 space-y-4 overflow-y-auto sidebar-scroll min-h-0 flex-1">
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Название
-            </label>
+        <div>
+          <label htmlFor="event-description" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Описание{" "}
+            <span className="text-ink-600 font-normal">
+              (необязательно)
+            </span>
+          </label>
+          <textarea
+            id="event-description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+            maxLength={1000}
+            placeholder="Подробности…"
+            className="input-field resize-none"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="event-starts" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Начало
+          </label>
+          <input
+            type="datetime-local"
+            id="event-starts"
+            required
+            value={startsAt}
+            onChange={(e) => setStartsAt(e.target.value)}
+            className="input-field"
+          />
+        </div>
+
+        <div>
+          <label className="flex items-center gap-2 cursor-pointer min-h-11 mb-1.5">
             <input
-              autoFocus
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="День рождения, встреча…"
-              className="input-field"
+              type="checkbox"
+              checked={hasEnd}
+              onChange={(e) => setHasEnd(e.target.checked)}
+              className="accent-ink-900 w-5 h-5 rounded"
             />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Описание{" "}
-              <span className="text-ink-300 normal-case font-normal">
-                (необязательно)
-              </span>
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={2}
-              maxLength={1000}
-              placeholder="Подробности…"
-              className="input-field resize-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Начало
-            </label>
+            <span className="text-sm font-semibold text-ink-700">
+              Указать конец события
+            </span>
+          </label>
+          {hasEnd && (
             <input
               type="datetime-local"
-              value={startsAt}
-              onChange={(e) => setStartsAt(e.target.value)}
+              aria-label="Конец события"
+              required
+              value={endsAt}
+              onChange={(e) => setEndsAt(e.target.value)}
               className="input-field"
             />
-          </div>
+          )}
+        </div>
 
-          <div>
-            <label className="flex items-center gap-2 cursor-pointer mb-1.5">
-              <input
-                type="checkbox"
-                checked={hasEnd}
-                onChange={(e) => setHasEnd(e.target.checked)}
-                className="accent-ink-900 w-3.5 h-3.5 rounded"
+        <div>
+          <p className="text-sm font-semibold text-ink-700 mb-2">
+            Цвет — {COLOR_LABELS.find((item) => item.value === color)?.label}
+          </p>
+          <div className="flex gap-2.5 flex-wrap">
+            {COLOR_LABELS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setColor(value)}
+                title={label}
+                aria-label={label}
+                aria-pressed={color === value}
+                className={`w-11 h-11 rounded-full ${COLOR_MAP[value].bg} transition-all duration-150
+                  ${
+                    color === value
+                      ? "ring-2 ring-offset-2 ring-ink-900 shadow-sm"
+                      : "hover:opacity-90"
+                  }`}
               />
-              <span className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body">
-                Конец события
-              </span>
-            </label>
-            {hasEnd && (
-              <input
-                type="datetime-local"
-                value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
-                className="input-field"
-              />
-            )}
+            ))}
           </div>
+        </div>
 
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-2 block">
-              Цвет
-            </label>
-            <div className="flex gap-2.5 flex-wrap">
-              {COLOR_LABELS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setColor(value)}
-                  title={label}
-                  className={`w-7 h-7 rounded-full ${COLOR_MAP[value].bg} transition-all duration-150
-                    ${
-                      color === value
-                        ? "ring-2 ring-offset-2 ring-ink-900 scale-110 shadow-sm"
-                        : "opacity-55 hover:opacity-90 hover:scale-105"
-                    }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Напоминание
-            </label>
-            <Select<string>
-              value={
-                customMode
-                  ? "custom"
-                  : reminderMinutes === null
-                    ? ""
-                    : String(reminderMinutes)
+        <div>
+          <label htmlFor="event-reminder" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Напоминание
+          </label>
+          <select id="event-reminder" className="input-field"
+            value={
+              customMode
+                ? "custom"
+                : reminderMinutes === null
+                  ? ""
+                  : String(reminderMinutes)
+            }
+            onChange={(event) => {
+              const raw = event.target.value;
+              if (raw === "custom") {
+                setCustomMode(true);
+                const split = splitReminderToUnits(reminderMinutes ?? 15);
+                setCustomAmount(split.amount);
+                setCustomUnit(split.unit);
+                recomputeCustomMinutes(split.amount, split.unit);
+              } else {
+                setCustomMode(false);
+                setReminderMinutes(raw ? Number(raw) : null);
               }
-              onChange={(raw) => {
-                if (raw === "custom") {
-                  setCustomMode(true);
-                  const split = splitReminderToUnits(reminderMinutes ?? 15);
-                  setCustomAmount(split.amount);
-                  setCustomUnit(split.unit);
-                  recomputeCustomMinutes(split.amount, split.unit);
-                } else {
-                  setCustomMode(false);
-                  setReminderMinutes(raw ? Number(raw) : null);
+            }}
+          >
+            {REMINDER_PRESETS.map((option) => (
+              <option key={option.label} value={option.value ?? ""}>{option.label}</option>
+            ))}
+            <option value="custom">Своё значение…</option>
+          </select>
+          {customMode && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={
+                  REMINDER_UNITS.find((u) => u.value === customUnit)?.max ?? 60
                 }
-              }}
-              options={[
-                ...REMINDER_PRESETS.map((option) => ({
-                  value: option.value === null ? "" : String(option.value),
-                  label: option.label,
-                })),
-                { value: "custom", label: "Своё значение…" },
-              ]}
-            />
-            {customMode && (
-              <div className="mt-2 flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={
-                    REMINDER_UNITS.find((u) => u.value === customUnit)?.max ?? 60
-                  }
-                  step={1}
-                  value={customAmount}
-                  onChange={(event) => {
-                    const next = Number.parseInt(event.target.value, 10);
-                    if (Number.isNaN(next)) return;
-                    recomputeCustomMinutes(next, customUnit);
-                  }}
-                  className="w-24 rounded-xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface-strong)] px-3 py-2 text-[13px] text-ink-900 outline-none font-body"
-                  aria-label="Количество"
-                />
-                <Select<"minutes" | "hours" | "days">
-                  className="flex-1"
-                  ariaLabel="Единица"
-                  value={customUnit}
-                  onChange={(nextUnit) => {
-                    setCustomUnit(nextUnit);
-                    recomputeCustomMinutes(customAmount, nextUnit);
-                  }}
-                  options={REMINDER_UNITS.map((unit) => ({
-                    value: unit.value,
-                    label:
-                      unit.value === "minutes"
-                        ? "минут"
-                        : unit.value === "hours"
-                          ? "часов"
-                          : "дней",
-                  }))}
-                />
-                <p className="text-[11px] text-ink-400 font-body">
-                  до начала
-                </p>
-              </div>
-            )}
-          </div>
-
-            {error && <p className="text-red-500 text-sm font-body">{error}</p>}
-          </div>
-
-          <div className="flex gap-3 px-6 py-4 shrink-0 border-t border-[color:var(--border-glass)]">
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 py-2.5 bg-ink-900 text-cream-50 text-sm font-medium rounded-xl
-                         hover:bg-ink-700 transition-colors disabled:opacity-50 font-body active:scale-[0.97]"
-            >
-              {saving ? "Сохранение…" : editing ? "Сохранить" : "Создать"}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 text-ink-700 text-sm font-medium rounded-xl
-                         transition-all font-body glass-button"
-            >
-              Отмена
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+                step={1}
+                value={customAmount}
+                onChange={(event) => {
+                  const next = Number.parseInt(event.target.value, 10);
+                  if (Number.isNaN(next)) return;
+                  recomputeCustomMinutes(next, customUnit);
+                }}
+                className="input-field !w-24"
+                aria-label="Количество"
+              />
+              <select
+                className="input-field flex-1 min-w-24"
+                aria-label="Единица времени"
+                value={customUnit}
+                onChange={(event) => {
+                  const nextUnit = event.target.value as typeof customUnit;
+                  setCustomUnit(nextUnit);
+                  recomputeCustomMinutes(customAmount, nextUnit);
+                }}
+              >
+                <option value="minutes">минут</option>
+                <option value="hours">часов</option>
+                <option value="days">дней</option>
+              </select>
+              <p className="text-sm text-ink-600">
+                до начала
+              </p>
+            </div>
+          )}
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -527,7 +496,7 @@ function DayPanel({
   });
 
   return (
-    <div className="flex flex-col h-full glass-surface glossy cal-event-panel relative">
+    <div className="flex flex-col min-h-0 h-full glass-surface glossy cal-event-panel relative">
       <div
         className="cal-day-panel-head px-5 py-4 flex items-start justify-between shrink-0"
       >
@@ -695,6 +664,14 @@ export default function CalendarView({
   const [month, setMonth] = useState(today.getMonth());
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1023px)");
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [modal, setModal] = useState<{
     date: Date;
@@ -821,7 +798,7 @@ export default function CalendarView({
               <ChevronLeft className="w-4 h-4 text-ink-600" strokeWidth={2.2} />
             </button>
 
-            <h2 className="font-display text-lg md:text-xl text-ink-900 md:min-w-[180px] text-center whitespace-nowrap">
+            <h2 className="font-display text-lg md:text-xl text-ink-900 text-center">
               {MONTHS[month]} {year}
             </h2>
 
@@ -848,11 +825,11 @@ export default function CalendarView({
 
           <button
             onClick={() => setModal({ date: selectedDay ?? new Date(today) })}
-            className="btn-primary flex items-center gap-2 px-3 md:px-4 py-2 text-sm rounded-xl shrink-0"
+            className="ui-btn ui-btn-primary flex items-center gap-2"
             aria-label="Новое событие"
           >
             <Plus className="w-4 h-4" strokeWidth={2.2} />{" "}
-            <span className="hidden sm:inline">Событие</span>
+            Событие
           </button>
         </header>
 
@@ -873,7 +850,7 @@ export default function CalendarView({
               <div className="w-8 h-8 border-2 border-cream-300 border-t-warm-400 rounded-full animate-spin" />
             </div>
           ) : (
-            <div className="calendar-grid grid grid-cols-7 border-l border-t border-black">
+            <div className="calendar-grid grid grid-cols-7 border-l border-t">
               {Array.from({ length: totalCells }).map((_, idx) => {
                 const dayNum = idx - firstDay + 1;
                 const inMonth = dayNum >= 1 && dayNum <= daysInMonth;
@@ -903,13 +880,16 @@ export default function CalendarView({
                       if (!inMonth || !dayDate) return;
                       setSelectedDay(isSelected ? null : dayDate);
                     }}
-                    className={`cal-day min-h-[100px] p-2 border-b border-r border-black cursor-pointer
+                    className={`cal-day border-b border-r
                       ${isToday2 ? "cal-day-today" : ""}
                       ${count > 0 ? "has-events" : ""}
                       ${!inMonth ? "cal-day-out" : ""}
                       ${isSelected ? "cal-day-selected" : ""}
                     `}
-                    role="button"
+                    role={inMonth ? "button" : undefined}
+                    aria-current={isToday2 ? "date" : undefined}
+                    aria-pressed={inMonth ? isSelected : undefined}
+                    aria-label={dayDate ? `${dayDate.toLocaleDateString("ru-RU", { dateStyle: "long" })}, событий — ${count}` : undefined}
                     tabIndex={inMonth ? 0 : -1}
                     onKeyDown={(e) => {
                       if (!inMonth || !dayDate) return;
@@ -921,10 +901,10 @@ export default function CalendarView({
                   >
                     {inMonth && (
                       <>
-                        <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex flex-wrap items-center justify-between mb-1.5">
                           <span
                             className={`cal-day-num w-6 h-6 flex items-center justify-center rounded-full
-                              text-[12px] font-semibold font-body transition-all duration-150
+                              text-base font-semibold font-body
                               ${
                                 isToday2
                                   ? "cal-day-num-today"
@@ -937,13 +917,13 @@ export default function CalendarView({
                           </span>
 
                           {count > 0 && (
-                            <span className="text-[9px] text-ink-300 font-body">
+                            <span className="text-sm font-semibold text-ink-700">
                               {count}
                             </span>
                           )}
                         </div>
 
-                        <div className="space-y-0.5">
+                        <div className="hidden lg:block space-y-0.5">
                           {dayBdays.slice(0, 1).map((b, i) => (
                             <div
                               key={`b-${i}`}
@@ -962,12 +942,6 @@ export default function CalendarView({
                               <div
                                 key={ev.id}
                                 className={`cal-day-event-chip flex items-center gap-1 px-1.5 py-0.5 rounded-md ${c.light} border`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedDay(new Date(year, month, dayNum));
-                                }}
-                                role="button"
-                                tabIndex={0}
                               >
                                 <div
                                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}`}
@@ -998,7 +972,7 @@ export default function CalendarView({
       </div>
 
       {selectedDay ? (
-        <div className="calendar-side-panel w-72 shrink-0 hidden md:flex flex-col overflow-hidden">
+        <div className="calendar-side-panel w-72 shrink-0 hidden lg:flex flex-col overflow-hidden">
           <DayPanel
             date={selectedDay}
             events={dayPanelEvents}
@@ -1012,7 +986,7 @@ export default function CalendarView({
           />
         </div>
       ) : (
-        <div className="calendar-side-panel w-72 shrink-0 hidden md:flex flex-col overflow-hidden glass-sidebar glossy">
+        <div className="calendar-side-panel w-72 shrink-0 hidden lg:flex flex-col overflow-hidden glass-sidebar glossy">
           <div
             className="calendar-side-head px-5 py-4 shrink-0"
           >
@@ -1034,7 +1008,7 @@ export default function CalendarView({
             {upcomingEvents.map((ev) => {
               const c = COLOR_MAP[ev.color];
               return (
-                <div
+                <button type="button"
                   key={ev.id}
                   onClick={() => {
                     const d = new Date(ev.starts_at);
@@ -1042,7 +1016,7 @@ export default function CalendarView({
                     setMonth(d.getMonth());
                     setSelectedDay(d);
                   }}
-                  className="glass-card glossy p-3.5 cursor-pointer"
+                  className="w-full text-left [overflow-wrap:anywhere] glass-card glossy p-3.5 cursor-pointer"
                 >
                   <div className="flex items-center gap-2 mb-1.5">
                     <div className={`w-2 h-2 rounded-full ${c.dot}`} />
@@ -1060,7 +1034,7 @@ export default function CalendarView({
                       {ev.description}
                     </p>
                   )}
-                </div>
+                </button>
               );
             })}
 
@@ -1070,7 +1044,7 @@ export default function CalendarView({
                   className="calendar-side-divider pt-3"
                 >
                   <p className="text-[11px] font-semibold text-ink-300 uppercase tracking-widest font-body mb-2 px-1">
-                    Дни рождения в {MONTHS[month].toLowerCase()}е
+                    Дни рождения за месяц
                   </p>
                 </div>
 
@@ -1078,12 +1052,12 @@ export default function CalendarView({
                   .slice()
                   .sort((a, b) => a.day - b.day)
                   .map((b, i) => (
-                    <div
+                    <button type="button"
                       key={`sb-${i}`}
                       onClick={() =>
                         setSelectedDay(new Date(year, month, b.day))
                       }
-                      className="glass-card glossy p-3 cursor-pointer flex items-center gap-3 active:scale-[0.99]"
+                      className="w-full text-left [overflow-wrap:anywhere] glass-card glossy p-3 cursor-pointer flex items-center gap-3 active:scale-[0.99]"
                     >
                       <Cake className="w-5 h-5 shrink-0 text-pink-500" strokeWidth={2.1} />
                       <div>
@@ -1091,10 +1065,10 @@ export default function CalendarView({
                           {b.display_name}
                         </p>
                         <p className="text-xs text-warm-500 font-body">
-                          {b.day} {MONTHS[month].toLowerCase()}
+                          {new Date(year, month, b.day).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}
                         </p>
                       </div>
-                    </div>
+                    </button>
                   ))}
               </>
             )}
@@ -1102,31 +1076,20 @@ export default function CalendarView({
         </div>
       )}
 
-      {selectedDay && (
-        <div
-          className="md:hidden fixed inset-0 z-[85] flex flex-col justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label="События дня"
-        >
-          <div
-            className="absolute inset-0 bg-[var(--bg-overlay)] backdrop-blur-sm animate-fade-in"
-            onClick={() => setSelectedDay(null)}
+      {selectedDay && compact && (
+        <Modal ariaLabel="События дня" onClose={() => setSelectedDay(null)}>
+          <DayPanel
+            date={selectedDay}
+            events={dayPanelEvents}
+            birthdays={dayPanelBirthdays}
+            meId={meId}
+            canManageOthers={canManageOthers}
+            onEdit={(ev) => setModal({ date: selectedDay, event: ev })}
+            onDelete={handleDelete}
+            onAdd={() => setModal({ date: selectedDay })}
+            onClose={() => setSelectedDay(null)}
           />
-          <div className="cal-sheet-panel relative z-10 max-h-[80vh] flex flex-col overflow-hidden rounded-t-3xl shadow-[0_-20px_60px_var(--scrim-4)]">
-            <DayPanel
-              date={selectedDay}
-              events={dayPanelEvents}
-              birthdays={dayPanelBirthdays}
-              meId={meId}
-              canManageOthers={canManageOthers}
-              onEdit={(ev) => setModal({ date: selectedDay, event: ev })}
-              onDelete={handleDelete}
-              onAdd={() => setModal({ date: selectedDay })}
-              onClose={() => setSelectedDay(null)}
-            />
-          </div>
-        </div>
+        </Modal>
       )}
 
       {modal && (

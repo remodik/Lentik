@@ -994,9 +994,10 @@ async def send_message_with_attachments(
         enforce_safe_signature(ext, payload)
 
         stored_name = f"{uuid.uuid4()}{ext}"
+        chat_id_str = str(chat_id)
         try:
             await storage.save(
-                f"chat_files/{chat_id}/{stored_name}", payload, upload.content_type
+                f"chat_files/{chat_id_str}/{stored_name}", payload, upload.content_type
             )
         except OSError as exc:
             raise HTTPException(
@@ -1007,7 +1008,7 @@ async def send_message_with_attachments(
         attachments.append(
             {
                 "kind": _attachment_kind(upload.content_type, original_name),
-                "url": f"/static/uploads/chat_files/{chat_id}/{stored_name}",
+                "url": f"/static/uploads/chat_files/{chat_id_str}/{stored_name}",
                 "file_name": original_name,
                 "file_size": len(payload),
                 "content_type": upload.content_type,

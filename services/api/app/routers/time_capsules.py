@@ -238,6 +238,8 @@ async def add_entry(
 ):
     await _require_member(family_id, user, db)
     capsule = await _get_capsule(family_id, capsule_id, db)
+    family_id_str = str(family_id)
+    capsule_id_str = str(capsule_id)
 
     now = datetime.now(timezone.utc)
     if now >= capsule.unlock_at:

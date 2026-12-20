@@ -68,7 +68,8 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMounted(true);
     return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     };
   }, []);
 

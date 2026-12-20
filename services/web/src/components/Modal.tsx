@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { focusDialog } from "@/lib/focusDialog";
 import { X } from "lucide-react";
@@ -39,7 +39,9 @@ export default function Modal({
   footer?: ReactNode;
   ariaLabel?: string;
 }) {
-  if (typeof document === "undefined") return null;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return null;
   return createPortal(
     <div
       ref={focusDialog}

@@ -52,13 +52,14 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
     setLoading(true);
     try {
       const { data } = await getMessages(familyId, chatId);
+      if (cancelledRef.current) return;
       const rows = data.filter(m => m.chat_id === chatId);
       const known = new Set(rows.map(m => m.id));
       setMessages(prev => rows.concat(prev.filter(m => !known.has(m.id))));
     } catch {
-      setLoadError(true);
+      if (!cancelledRef.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (!cancelledRef.current) setLoading(false);
     }
   }, [familyId, chatId]);
 

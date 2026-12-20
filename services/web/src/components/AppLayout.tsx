@@ -153,9 +153,9 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
         label: "Планы",
         items: [
           { id: "calendar", label: "Календарь", section: "calendar" },
+          { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "notes", label: "Заметки", section: "notes" },
           { id: "budget", label: "Бюджет", section: "budget" },
-          { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "time-capsules", label: "Капсулы времени", section: "time-capsules" },
         ],
       },

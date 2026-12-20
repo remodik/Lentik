@@ -61,7 +61,7 @@ export default function RegisterScreen({ navigation }: Props) {
     }
     setLoading(true);
     try {
-      await register(username.trim().toLowerCase(), displayName.trim(), pin, isoDate);
+      await register(username.trim(), displayName.trim(), pin, isoDate);
     } catch (err) {
       Alert.alert("Ошибка", apiErrorMessage(err, "Ошибка регистрации"));
       setPin("");
@@ -142,7 +142,7 @@ export default function RegisterScreen({ navigation }: Props) {
           {showPin && (
             <View>
               <Text style={styles.pinHint}>
-                {displayName.trim()} · {username.trim().toLowerCase()}{"\n"}
+                {displayName.trim()} · {username.trim()}{"\n"}
                 Дата рождения {birthdayToISO(birthday)?.split("-").reverse().join(".")}
               </Text>
               <Text style={styles.label}>Придумайте PIN-код (4–8 цифр)</Text>

@@ -25,10 +25,8 @@ export default function MobileBottomNav({ section, onSection, categories }: Prop
     categories.find((c) => c.sections.some((s) => s.id === section)) ?? categories[0];
   const subSections = activeCategory?.sections ?? [];
 
-  const visible = subSections.length > 3
-    ? subSections.filter(s => s.id === "calendar" || s.id === "reminders")
-    : subSections;
-  const extra = subSections.filter(s => !visible.includes(s));
+  const visible = subSections.length > 3 ? subSections.slice(0, 2) : subSections;
+  const extra = subSections.slice(visible.length);
   const inExtra = extra.some(s => s.id === section);
 
   return (
@@ -52,7 +50,7 @@ export default function MobileBottomNav({ section, onSection, categories }: Prop
         </nav>
       )}
       {more && (
-        <Modal title="Другие планы" onClose={() => setMore(false)}>
+        <Modal title={`Ещё в разделе «${activeCategory.label}»`} onClose={() => setMore(false)}>
           <div className="grid gap-3">
             {extra.map(s => (
               <button type="button" key={s.id} data-testid={`mobile-subnav-${s.id}`}

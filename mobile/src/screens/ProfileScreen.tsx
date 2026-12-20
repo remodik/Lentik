@@ -274,9 +274,9 @@ const styles = StyleSheet.create({
   },
   memberRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.sm, gap: spacing.sm },
   memberAvatar: {
-    width: 42,
-    minHeight: 48,
-    borderRadius: 21,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.surfaceWarm,
     alignItems: "center",
     justifyContent: "center",

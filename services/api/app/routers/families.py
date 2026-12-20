@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.websockets import WebSocketState
 
 from app.auth.deps import get_current_user
 from app.core.jwt import COOKIE_NAME, decode_access_token
@@ -29,6 +30,7 @@ from app.schemas.families import (
 )
 from app.core.permissions import Perm
 from app.schemas.moderation import ModerationSettingsResponse, ModerationSettingsUpdate
+from app.services import calls
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
 from app.services.family import create_family, require_membership, require_owner
@@ -603,38 +605,42 @@ async def family_ws(
     await websocket.accept()
     await ws_manager.connect_family(family_id, websocket, user_id=user_id)
     became_online = await ws_manager.register_presence_connection(family_id, user_id, websocket)
-    if became_online or not was_online:
-        async with AsyncSessionLocal() as db:
-            u = await db.get(User, user_id)
-            if u:
-                u.is_online = True
-                await db.commit()
-                last_seen_at = u.last_seen_at
-        await ws_manager.broadcast_to_family(
-            family_id,
+    websocket.state.call_connection = secrets.token_hex(16)
+    try:
+        await calls.active_list(family_id, user_id, websocket)
+        if became_online or not was_online:
+            async with AsyncSessionLocal() as db:
+                u = await db.get(User, user_id)
+                if u:
+                    u.is_online = True
+                    await db.commit()
+                    last_seen_at = u.last_seen_at
+            await ws_manager.broadcast_to_family(
+                family_id,
+                _presence_payload(
+                    family_id=family_id,
+                    user_id=user_id,
+                    is_online=True,
+                    last_seen_at=last_seen_at,
+                ),
+            )
+
+        # Always send the caller's current presence state to avoid stale UI on connect races.
+        await websocket.send_json(
             _presence_payload(
                 family_id=family_id,
                 user_id=user_id,
                 is_online=True,
                 last_seen_at=last_seen_at,
-            ),
+            )
         )
 
-    # Always send the caller's current presence state to avoid stale UI on connect races.
-    await websocket.send_json(
-        _presence_payload(
-            family_id=family_id,
-            user_id=user_id,
-            is_online=True,
-            last_seen_at=last_seen_at,
-        )
-    )
-
-    try:
-        while True:
+        while websocket.application_state == WebSocketState.CONNECTED:
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
+            else:
+                await calls.handle(family_id, user_id, websocket, data)
     except WebSocketDisconnect:
         pass
     finally:
@@ -644,6 +650,7 @@ async def family_ws(
             user_id,
             websocket,
         )
+        await calls.disconnect(family_id, user_id, websocket)
         if became_offline:
             offline_seen = datetime.now(timezone.utc)
             async with AsyncSessionLocal() as db:

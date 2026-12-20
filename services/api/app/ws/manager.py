@@ -101,6 +101,13 @@ class ConnectionManager:
             await self._deliver_to_chat(UUID(env["id"]), env["payload"])
         elif kind == "family":
             await self._deliver_to_family(UUID(env["id"]), env["payload"])
+        elif kind == "family_users":
+            await self._deliver_to_family_users(
+                UUID(env["id"]),
+                {UUID(user_id) for user_id in env["user_ids"]},
+                env["payload"],
+                env.get("connection_id"),
+            )
         elif kind == "kick":
             await self._close_family_user(UUID(env["family_id"]), UUID(env["user_id"]))
         elif kind == "family_close":
@@ -247,6 +254,26 @@ class ConnectionManager:
             return
         await self._deliver_to_family(family_id, payload)
 
+    async def broadcast_to_family_users(
+        self,
+        family_id: UUID,
+        user_ids: list[UUID],
+        payload: dict,
+        *,
+        connection_id: str | None = None,
+    ) -> None:
+        """Доставить семейное событие только разрешённым пользователям."""
+        envelope = {
+            "kind": "family_users",
+            "connection_id": connection_id,
+            "id": str(family_id),
+            "user_ids": [str(user_id) for user_id in user_ids],
+            "payload": payload,
+        }
+        if await self._publish(envelope):
+            return
+        await self._deliver_to_family_users(family_id, set(user_ids), payload, connection_id)
+
     async def _deliver_to_chat(self, chat_id: UUID, payload: dict) -> None:
         dead: list[WebSocket] = []
         for ws in list(self._chat_connections.get(chat_id, [])):
@@ -260,6 +287,30 @@ class ConnectionManager:
     async def _deliver_to_family(self, family_id: UUID, payload: dict) -> None:
         dead: list[WebSocket] = []
         for ws in list(self._family_connections.get(family_id, [])):
+            try:
+                await ws.send_text(json.dumps(payload, ensure_ascii=False))
+            except Exception:  # noqa: BLE001
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect_family(family_id, ws)
+
+    async def _deliver_to_family_users(
+        self,
+        family_id: UUID,
+        user_ids: set[UUID],
+        payload: dict,
+        connection_id: str | None = None,
+    ) -> None:
+        by_user = self._family_user_sockets.get(family_id, {})
+        family_sockets = self._family_connections.get(family_id, set())
+        sockets: set[WebSocket] = set()
+        for user_id in user_ids:
+            sockets.update(by_user.get(user_id, set()) & family_sockets)
+
+        dead: list[WebSocket] = []
+        for ws in sockets:
+            if connection_id and getattr(ws.state, "call_connection", None) != connection_id:
+                continue
             try:
                 await ws.send_text(json.dumps(payload, ensure_ascii=False))
             except Exception:  # noqa: BLE001

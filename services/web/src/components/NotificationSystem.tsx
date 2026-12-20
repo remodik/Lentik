@@ -227,6 +227,7 @@ export function useNotifications(
   const [allNotifications, setAll] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
 
+  const callHandler = useRef<((data: WsPayload) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -323,6 +324,11 @@ export function useNotifications(
           return;
         }
 
+        if (str(d.type).startsWith("call:")) {
+          callHandler.current?.(d);
+          return;
+        }
+
         const presenceUpdate = asPresenceUpdate(d);
         if (presenceUpdate) {
           onPresenceUpdateRef.current?.(presenceUpdate);
@@ -344,9 +350,10 @@ export function useNotifications(
         scheduleToastAutoDismiss(notif.id, 5000);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
+        if (!alive || wsRef.current !== ws) return;
+        callHandler.current?.({ type: "call:offline", code: event.code });
         stopPing();
-        if (!alive) return;
         reconnectTimeout = setTimeout(() => { void connect(); }, 3000);
       };
 
@@ -405,6 +412,8 @@ export function useNotifications(
   }
 
   return {
+    wsRef,
+    callHandler,
     toasts,
     allNotifications,
     unread,

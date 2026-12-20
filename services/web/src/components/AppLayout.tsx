@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { type Chat, type Channel, type Family, type Me, type MyFamily } from "@/lib/api";
 import ProfileMenu from "@/components/ProfileMenu";
+import { CallProvider } from "./CallProvider";
 import NotificationBell from "@/components/NotificationBell";
 import NotificationCenter from "@/components/NotificationCenter";
 import MobileBottomNav, { type MobileNavCategory } from "@/components/MobileBottomNav";
@@ -271,6 +272,7 @@ export default function AppLayout({
   children,
 }: Props) {
   const {
+    wsRef, callHandler,
     toasts,
     unread,
     allNotifications,
@@ -362,6 +364,7 @@ export default function AppLayout({
   }, [family.id]);
 
   return (
+    <CallProvider key={family.id} self={me.id} members={family.members ?? []} socket={wsRef} handler={callHandler}>
     <div className="app-layout">
       <aside className={`app-sidebar glass-sidebar glossy ${isSidebarCollapsed ? "collapsed" : ""}`}>
         <div className="app-sidebar-inner" inert={isSidebarCollapsed ? true : undefined}>
@@ -689,6 +692,7 @@ export default function AppLayout({
         </div>
       )}
     </div>
+    </CallProvider>
   );
 }
 

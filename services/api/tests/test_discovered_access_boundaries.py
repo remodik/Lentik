@@ -42,6 +42,14 @@ async def test_member_cannot_toggle_another_users_shared_reminder(db, client):
     await db.refresh(reminder)
     assert reminder.is_done is False
 
+    response = await client.post(
+        f"/reminders/{reminder.id}/toggle-done",
+        headers=auth(token_for(owner)),
+    )
+    assert response.status_code == 200, response.text
+    await db.refresh(reminder)
+    assert reminder.is_done is True
+
 
 async def test_member_cannot_download_another_users_sealed_capsule_attachment(
     db, client, monkeypatch
@@ -91,3 +99,10 @@ async def test_member_cannot_download_another_users_sealed_capsule_attachment(
 
     assert response.status_code == 403, response.text
 
+    own = await client.get(attachment_url, headers=auth(token_for(owner)))
+    assert own.status_code == 200 and own.content == b"secret"
+
+    capsule.unlock_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await db.flush()
+    opened = await client.get(attachment_url, headers=auth(token_for(member)))
+    assert opened.status_code == 200 and opened.content == b"secret"

@@ -39,6 +39,62 @@ async def recipients_for_family(db, family_id: UUID) -> list[UUID]:
     return list(rows.all())
 
 
+async def _recipients_with_view_access(
+    db,
+    *,
+    family_id: UUID,
+    target_id: UUID,
+    is_18plus: bool,
+    permissions_loader,
+    exclude_user_id: UUID | None = None,
+) -> list[UUID]:
+    """Участники, которым разрешено видеть чат/канал и его 18+ контент."""
+    from sqlalchemy import select
+
+    from app.core.permissions import Perm, has_perm
+    from app.models.membership import Membership
+    from app.models.user import User
+    from app.services.roles import effective_permissions
+
+    query = (
+        select(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.family_id == family_id)
+    )
+    if exclude_user_id is not None:
+        query = query.where(Membership.user_id != exclude_user_id)
+    rows = (await db.execute(query)).all()
+
+    recipients: list[UUID] = []
+    today = datetime.now(timezone.utc).date()
+    for membership, user in rows:
+        if is_18plus:
+            birthday = user.birthday
+            if birthday is None:
+                continue
+            age = today.year - birthday.year - (
+                (today.month, today.day) < (birthday.month, birthday.day)
+            )
+            if age < 18:
+                continue
+
+        is_owner = membership.role.value == "owner"
+        if not is_owner:
+            target_permissions = await permissions_loader(
+                db, membership, [target_id]
+            )
+            if not has_perm(
+                target_permissions.get(target_id, 0), Perm.VIEW_CHANNEL
+            ):
+                continue
+            if is_18plus:
+                family_permissions = await effective_permissions(db, membership.id)
+                if not has_perm(family_permissions, Perm.ACCESS_18PLUS):
+                    continue
+        recipients.append(membership.user_id)
+    return recipients
+
+
 def _send_one(subscription_info: dict, data: dict) -> int | None:
     """Отправляет один push (синхронно). Возвращает HTTP-статус при ошибке
     push-сервиса (для отбраковки просроченных) или None при успехе."""

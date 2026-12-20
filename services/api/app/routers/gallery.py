@@ -95,7 +95,6 @@ async def upload_to_gallery(
     user: User = Depends(get_current_user),
 ):
     await _require_member(family_id, user, db)
-    family_id_str = str(family_id)
 
     original_name = file.filename or "file"
     ext = Path(original_name).suffix.lower()

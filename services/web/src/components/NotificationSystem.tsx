@@ -213,6 +213,7 @@ function cap<T>(arr: T[], limit: number): T[] {
 }
 
 type UseNotificationsOptions = {
+  onShoppingRefresh?: () => void;
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   /** Семья была удалена владельцем — клиент должен сбросить активную семью. */
   onFamilyDeleted?: (familyId: string) => void;
@@ -227,6 +228,7 @@ export function useNotifications(
   const [allNotifications, setAll] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
 
+  const { onShoppingRefresh } = options ?? {};
   const callHandler = useRef<((data: WsPayload) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -303,6 +305,7 @@ export function useNotifications(
       ws.onopen = () => {
         if (!alive) return;
         startPing(ws);
+        onShoppingRefresh?.();
       };
 
       ws.onmessage = (e) => {
@@ -326,6 +329,11 @@ export function useNotifications(
 
         if (str(d.type).startsWith("call:")) {
           callHandler.current?.(d);
+          return;
+        }
+
+        if (d.type === "shopping_lists_changed") {
+          onShoppingRefresh?.();
           return;
         }
 
@@ -375,7 +383,7 @@ export function useNotifications(
       try { wsRef.current?.close(); } catch {}
       wsRef.current = null;
     };
-  }, [familyId]);
+  }, [familyId, onShoppingRefresh]);
 
   function dismiss(id: string) {
     clearToastTimeout(id);

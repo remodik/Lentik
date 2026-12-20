@@ -12,6 +12,7 @@ from app.core.uploads import get_upload_root
 from app.db.session import AsyncSessionLocal
 from app.models.user import User
 from app.ws.manager import ws_manager
+from app.routers.wishlists import router as wishlists_router
 from app.routers.auth import router as auth_router
 from app.routers.budget import family_router as budget_family_router, tx_router as budget_tx_router
 from app.routers.calendar import router as calendar_router
@@ -278,6 +279,7 @@ def create_app() -> FastAPI:
     app_.include_router(calendar_router)
     app_.include_router(families_join_router)
     app_.include_router(notes_family_router)
+    app_.include_router(wishlists_router)
     app_.include_router(notes_note_router)
     app_.include_router(expenses_router)
     app_.include_router(budget_family_router)

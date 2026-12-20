@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { type Chat, type Channel, type Family, type Me, type MyFamily } from "@/lib/api";
+import { useUserMode } from "@/lib/useUserMode";
 import ProfileMenu from "@/components/ProfileMenu";
 import NotificationBell from "@/components/NotificationBell";
 import NotificationCenter from "@/components/NotificationCenter";
@@ -152,9 +153,9 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
         label: "Планы",
         items: [
           { id: "calendar", label: "Календарь", section: "calendar" },
+          { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "notes", label: "Заметки", section: "notes" },
           { id: "budget", label: "Бюджет", section: "budget" },
-          { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "time-capsules", label: "Капсулы времени", section: "time-capsules" },
         ],
       },
@@ -214,7 +215,7 @@ type Props = {
   myFamilies: MyFamily[];
   isOwner: boolean;
   section: AppSection;
-  onSection: (s: AppSection) => void;
+  onSection: (s: AppSection, replace?: boolean) => void;
   onFamilySwitch: (familyId: string) => void;
   onCreateFamily: () => void;
   onJoinFamily?: () => void;
@@ -283,6 +284,14 @@ export default function AppLayout({
     onFamilyDeleted,
   });
 
+  const { isAdvanced } = useUserMode();
+  const mobileCategories = isAdvanced ? MOBILE_NAV : MOBILE_NAV.map(cat => ({
+    ...cat, sections: cat.sections.filter(item => item.id !== "bots"),
+  }));
+  useEffect(() => {
+    if (!isAdvanced && section === "bots") onSection("members", true);
+  }, [isAdvanced, section, onSection]);
+
   const [isCenterOpen, setCenterOpen] = useState(false);
   const [isFamilyMenuOpen, setFamilyMenuOpen] = useState(false);
   const [isMobileProfileOpen, setMobileProfileOpen] = useState(false);
@@ -340,7 +349,10 @@ export default function AppLayout({
     if (targetSection && targetSection !== section) onSection(targetSection);
   }, [section, onSection]);
 
-  useMemo(() => SECTION_TO_CATEGORY[section], [section]);
+  useEffect(() => {
+    const category = SECTION_TO_CATEGORY[section];
+    setExpandedCategories(prev => prev.has(category) ? prev : new Set([...prev, category]));
+  }, [section]);
 
   useEffect(() => {
     if (!isFamilyMenuOpen) return;
@@ -362,7 +374,7 @@ export default function AppLayout({
   }, [family.id]);
 
   return (
-    <div className="app-layout">
+    <div className="app-layout" data-section={section}>
       <aside className={`app-sidebar glass-sidebar glossy ${isSidebarCollapsed ? "collapsed" : ""}`}>
         <div className="app-sidebar-inner" inert={isSidebarCollapsed ? true : undefined}>
           <div className="app-sidebar-brand" ref={familyMenuRef}>
@@ -469,7 +481,7 @@ export default function AppLayout({
                 />
               </button>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <p className="text-[11px] text-ink-400 font-body truncate flex-1">
+                <p className="text-sm text-ink-400 font-body truncate flex-1">
                   Семейное пространство
                 </p>
                 {onOpenFamilySettings && (
@@ -514,9 +526,10 @@ export default function AppLayout({
                     />
                   </button>
 
-                  <div className={`nav-accordion-items ${isExpanded ? "expanded" : ""}`}>
+                  <div inert={!isExpanded} className={`nav-accordion-items ${isExpanded ? "expanded" : ""}`}>
                     {category.groups.map((group) =>
                       group.items.map((item) => {
+                        if (!isAdvanced && (item.section === "bots" || item.disabled)) return null;
                         const active = !!item.section && section === item.section;
                         return (
                           <button
@@ -562,7 +575,7 @@ export default function AppLayout({
                 ))}
               </div>
 
-              <span className="text-[11px] text-ink-400 font-body whitespace-nowrap">
+              <span className="text-sm text-ink-400 font-body whitespace-nowrap">
                 {family.members?.length ?? 0} участников
               </span>
             </div>
@@ -577,7 +590,7 @@ export default function AppLayout({
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="app-column flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <header className="app-topbar glass-topbar glossy">
           <div className="flex items-center gap-3 min-w-0">
             <Tooltip content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
@@ -602,7 +615,7 @@ export default function AppLayout({
               <h1 className="font-display text-[1.12rem] text-ink-900 leading-tight tracking-tight truncate">
                 {current.label}
               </h1>
-              <p className="text-[11px] text-ink-500 font-body mt-0.5 truncate max-w-[55vw]">
+              <p className="text-sm text-ink-500 font-body mt-0.5 truncate max-w-[55vw]">
                 {current.desc}
               </p>
             </div>
@@ -644,7 +657,7 @@ export default function AppLayout({
           </div>
         </header>
 
-        <main className="app-main page-enter">{children}</main>
+        <main className="app-main">{children}</main>
       </div>
 
       <NotificationCenter
@@ -659,7 +672,7 @@ export default function AppLayout({
         onChatOpen={onChatOpen}
       />
 
-      <MobileBottomNav section={section} onSection={onSection} categories={MOBILE_NAV} />
+      <MobileBottomNav section={section} onSection={onSection} categories={mobileCategories} />
 
       {isMobileProfileOpen && (
         <MobileProfileSheet

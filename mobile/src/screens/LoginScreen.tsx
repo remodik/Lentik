@@ -15,7 +15,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../context/AuthContext";
 import { apiErrorMessage } from "../api/errors";
 import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import PinKeypad from "../components/PinKeypad";
+import { isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Login">;
@@ -26,24 +26,18 @@ export default function LoginScreen({ navigation }: Props) {
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handlePinPress = (digit: string) => {
-    if (pin.length < 4) setPin((p) => p + digit);
-  };
-
-  const handlePinDelete = () => setPin((p) => p.slice(0, -1));
-
   const handleLogin = async () => {
     if (!username.trim()) {
       Alert.alert("Ошибка", "Введите логин");
       return;
     }
-    if (pin.length !== 4) {
-      Alert.alert("Ошибка", "Введите 4-значный PIN-код");
+    if (!isValidPin(pin)) {
+      Alert.alert("Ошибка", "Введите PIN-код из 4–8 цифр");
       return;
     }
     setLoading(true);
     try {
-      await login(username.trim().toLowerCase(), pin);
+      await login(username.trim(), pin);
     } catch (err) {
       Alert.alert("Ошибка входа", apiErrorMessage(err, "Неверный логин или PIN-код"));
       setPin("");
@@ -74,6 +68,7 @@ export default function LoginScreen({ navigation }: Props) {
           <Text style={styles.label}>Логин</Text>
           <TextInput
             style={styles.input}
+            accessibilityLabel="Логин"
             value={username}
             onChangeText={setUsername}
             placeholder="Введите логин"
@@ -83,19 +78,19 @@ export default function LoginScreen({ navigation }: Props) {
             returnKeyType="done"
           />
 
-          <Text style={styles.label}>PIN-код</Text>
-          <View style={styles.pinDots}>
-            {[0, 1, 2, 3].map((i) => (
-              <View
-                key={i}
-                style={[styles.dot, pin.length > i && styles.dotFilled]}
-              />
-            ))}
-          </View>
-
-          <PinKeypad onPress={handlePinPress} onDelete={handlePinDelete} />
+          <Text style={styles.label}>PIN-код (4–8 цифр)</Text>
+          <TextInput
+            accessibilityLabel="PIN-код, от четырёх до восьми цифр"
+            style={styles.input}
+            value={pin}
+            onChangeText={setPin}
+            secureTextEntry
+            keyboardType="number-pad"
+            autoComplete="current-password"
+          />
 
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.btn, loading && styles.btnDisabled]}
             onPress={handleLogin}
             disabled={loading}
@@ -105,6 +100,7 @@ export default function LoginScreen({ navigation }: Props) {
           </TouchableOpacity>
 
           <TouchableOpacity
+            accessibilityRole="button"
             style={styles.registerLink}
             onPress={() => navigation.navigate("Register")}
           >
@@ -145,28 +141,13 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     fontSize: fontSize.base,
     color: colors.text,
   },
-  pinDots: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: spacing.xl,
-    marginVertical: spacing.md,
-  },
-  dot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2.5,
-    borderColor: colors.primary,
-    backgroundColor: "transparent",
-  },
-  dotFilled: { backgroundColor: colors.primary },
   btn: {
     backgroundColor: colors.primary,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",

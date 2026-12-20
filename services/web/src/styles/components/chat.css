@@ -472,3 +472,67 @@
     color: var(--danger-fg-bold);
     background: var(--danger-bg-soft);
 }
+
+/* Редактор занимает одну строку даже при узкой области чата на планшете. */
+.chat-view-heading {
+    flex-shrink: 0;
+}
+.chat-view-heading h2 {
+    max-width: 100%;
+}
+.chat-view-heading .ui-btn, .chat-list-toggle.ui-btn {
+    min-width: 44px;
+    min-height: 44px;
+}
+.chat-view .chat-messages {
+    scroll-behavior: auto;
+}
+.chat-view .msg-row {
+    min-width: 0;
+}
+.chat-compose-area {
+    flex: none;
+    padding: 8px 12px 12px;
+    background: var(--bg-surface-subtle);
+}
+.chat-compose-extras {
+    overflow-y: auto;
+    max-height: min(28dvh, 220px);
+}
+.chat-compose-field {
+    display: flex;
+    align-items: flex-end;
+    padding: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-glass-strong);
+    border-radius: var(--radius-lg);
+}
+.chat-compose-field > span {
+    flex: none;
+}
+.chat-compose-field button {
+    width: 44px;
+    height: 44px;
+}
+.chat-compose-field textarea {
+    font-size: 1.0625rem;
+    padding-inline: 5px;
+    border-radius: var(--radius-md);
+}
+.chat-compose-field > button:enabled[aria-label="Отправить"] {
+    background: var(--accent);
+    color: var(--text-on-dark);
+}
+@container (max-width: 550px) {
+    .chat-view-heading button span { display: none; }
+    .chat-compose-area { padding: 5px 6px; }
+    .chat-view .chat-messages { padding-inline: 4px; }
+}
+@media (max-height: 520px) {
+    .chat-view .chat-view-heading { padding-block: 0; }
+    .chat-view-heading p { display: none; }
+    .chat-view .chat-messages { padding-block: 0; }
+    .chat-compose-area { padding-block: 2px; }
+    .chat-compose-extras, .chat-compose-field textarea { max-height: 68px; }
+    .chat-search-panel { overflow-y: auto; max-height: 25dvh; }
+}

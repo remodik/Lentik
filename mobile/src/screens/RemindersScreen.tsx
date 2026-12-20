@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Modal,
   TextInput,
   RefreshControl,
   Alert,
   ScrollView,
   Switch,
 } from "react-native";
+import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -270,6 +270,9 @@ export default function RemindersScreen() {
         ]}
       >
         <TouchableOpacity
+          accessibilityRole="checkbox"
+          accessibilityLabel={item.title}
+          accessibilityState={{ checked: item.is_done }}
           onPress={() => handleToggle(item)}
           style={styles.checkBox}
           activeOpacity={0.7}
@@ -326,6 +329,8 @@ export default function RemindersScreen() {
         </View>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Удалить напоминание «${item.title}»`}
           onPress={() => handleDelete(item)}
           style={styles.deleteBtn}
           activeOpacity={0.6}
@@ -346,7 +351,7 @@ export default function RemindersScreen() {
     <SafeAreaView style={styles.safe}>
       <View style={styles.titleBar}>
         <Text style={styles.title}>Напоминания</Text>
-        <TouchableOpacity style={styles.addBtnInline} onPress={openAdd} activeOpacity={0.85}>
+        <TouchableOpacity style={styles.addBtnInline} accessibilityRole="button" accessibilityLabel="Новое напоминание" onPress={openAdd} activeOpacity={0.85}>
           <Ionicons name="add-circle" size={32} color={colors.primary} />
         </TouchableOpacity>
       </View>
@@ -405,7 +410,7 @@ export default function RemindersScreen() {
         />
       )}
 
-      <Modal visible={showAdd} animationType="slide" transparent>
+      <AccessibleModal visible={showAdd} onRequestClose={() => setShowAdd(false)} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <ScrollView showsVerticalScrollIndicator={false}>
@@ -414,6 +419,7 @@ export default function RemindersScreen() {
               <Text style={styles.fieldLabel}>Что напомнить</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Что напомнить"
                 value={formTitle}
                 onChangeText={setFormTitle}
                 placeholder="Например: принять таблетки"
@@ -424,6 +430,7 @@ export default function RemindersScreen() {
               <Text style={styles.fieldLabel}>Заметка (необязательно)</Text>
               <TextInput
                 style={[styles.input, { minHeight: 70, paddingTop: spacing.sm }]}
+                accessibilityLabel="Заметка"
                 value={formNotes}
                 onChangeText={setFormNotes}
                 placeholder="Дополнительные детали"
@@ -436,7 +443,7 @@ export default function RemindersScreen() {
               <View style={styles.stepperRow}>
                 <TouchableOpacity
                   style={styles.stepperBtn}
-                  onPress={() => shiftDate(-1)}
+                  accessibilityRole="button" accessibilityLabel="Предыдущий день" onPress={() => shiftDate(-1)}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="chevron-back" size={26} color={colors.primary} />
@@ -447,7 +454,7 @@ export default function RemindersScreen() {
                 </Text>
                 <TouchableOpacity
                   style={styles.stepperBtn}
-                  onPress={() => shiftDate(1)}
+                  accessibilityRole="button" accessibilityLabel="Следующий день" onPress={() => shiftDate(1)}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="chevron-forward" size={26} color={colors.primary} />
@@ -462,7 +469,7 @@ export default function RemindersScreen() {
                 <View style={styles.timeBlock}>
                   <TouchableOpacity
                     style={styles.timeBtn}
-                    onPress={() => shiftHours(1)}
+                    accessibilityRole="button" accessibilityLabel="Добавить час" onPress={() => shiftHours(1)}
                     activeOpacity={0.7}
                   >
                     <Ionicons name="chevron-up" size={24} color={colors.primary} />
@@ -470,7 +477,7 @@ export default function RemindersScreen() {
                   <Text style={styles.timeValue}>{pad2(formDate.getHours())}</Text>
                   <TouchableOpacity
                     style={styles.timeBtn}
-                    onPress={() => shiftHours(-1)}
+                    accessibilityRole="button" accessibilityLabel="Убавить час" onPress={() => shiftHours(-1)}
                     activeOpacity={0.7}
                   >
                     <Ionicons name="chevron-down" size={24} color={colors.primary} />
@@ -481,7 +488,7 @@ export default function RemindersScreen() {
                 <View style={styles.timeBlock}>
                   <TouchableOpacity
                     style={styles.timeBtn}
-                    onPress={() => shiftMinutes(5)}
+                    accessibilityRole="button" accessibilityLabel="Добавить пять минут" onPress={() => shiftMinutes(5)}
                     activeOpacity={0.7}
                   >
                     <Ionicons name="chevron-up" size={24} color={colors.primary} />
@@ -489,7 +496,7 @@ export default function RemindersScreen() {
                   <Text style={styles.timeValue}>{pad2(formDate.getMinutes())}</Text>
                   <TouchableOpacity
                     style={styles.timeBtn}
-                    onPress={() => shiftMinutes(-5)}
+                    accessibilityRole="button" accessibilityLabel="Убавить пять минут" onPress={() => shiftMinutes(-5)}
                     activeOpacity={0.7}
                   >
                     <Ionicons name="chevron-down" size={24} color={colors.primary} />
@@ -522,10 +529,11 @@ export default function RemindersScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.fieldLabel}>Только для меня</Text>
                   <Text style={styles.personalHint}>
-                    Остальные участники семьи не увидят это напоминание
+                    {formPersonal ? "Видно только вам" : "Видно всем участникам семьи"}
                   </Text>
                 </View>
                 <Switch
+                  accessibilityLabel="Только для меня"
                   value={formPersonal}
                   onValueChange={setFormPersonal}
                   trackColor={{ false: colors.border, true: colors.primaryLight }}
@@ -557,7 +565,7 @@ export default function RemindersScreen() {
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      </AccessibleModal>
     </SafeAreaView>
   );
 }
@@ -576,7 +584,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
-  addBtnInline: { padding: 4 },
+  addBtnInline: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
 
   filterRow: {
     flexDirection: "row",
@@ -586,7 +594,7 @@ const styles = StyleSheet.create({
   },
   filterChip: {
     flex: 1,
-    height: 42,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.md,
@@ -613,17 +621,17 @@ const styles = StyleSheet.create({
     borderLeftWidth: 4,
     borderLeftColor: colors.border,
   },
-  rowDone: { opacity: 0.6 },
+  rowDone: { backgroundColor: colors.surfaceWarm },
   rowOverdue: { borderLeftColor: colors.error },
   rowToday: { borderLeftColor: colors.primary },
-  checkBox: { padding: 4 },
+  checkBox: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   rowInfo: { flex: 1 },
   rowTitle: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
   rowNotes: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, flexWrap: "wrap" },
   rowMeta: { fontSize: fontSize.xs, color: colors.textSecondary },
   rowAuthor: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
-  deleteBtn: { padding: spacing.xs },
+  deleteBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
 
   empty: { alignItems: "center", padding: spacing.xl, marginTop: spacing.xl },
   emptyTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text, marginTop: spacing.md },
@@ -639,7 +647,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     backgroundColor: colors.primary,
     paddingHorizontal: spacing.xl,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     marginTop: spacing.xl,
   },
@@ -682,10 +690,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    height: buttonH,
+    minHeight: buttonH,
     paddingHorizontal: spacing.sm,
   },
-  stepperBtn: { padding: spacing.sm },
+  stepperBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   stepperValue: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   todayLink: {
     fontSize: fontSize.sm,
@@ -707,7 +715,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   timeBlock: { alignItems: "center", minWidth: 80 },
-  timeBtn: { padding: 4 },
+  timeBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   timeValue: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text, paddingVertical: 2 },
   timeUnit: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
   timeColon: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text },
@@ -738,7 +746,7 @@ const styles = StyleSheet.create({
   personalHint: { fontSize: fontSize.xs, color: colors.textSecondary, marginTop: 2 },
 
   saveBtn: {
-    height: buttonH,
+    minHeight: buttonH,
     backgroundColor: colors.primary,
     borderRadius: radius.md,
     alignItems: "center",
@@ -747,7 +755,7 @@ const styles = StyleSheet.create({
   },
   saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
   cancelBtn: {
-    height: buttonH,
+    minHeight: buttonH,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,

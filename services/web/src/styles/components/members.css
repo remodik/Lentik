@@ -41,3 +41,54 @@
 .member-presence-text.online {
   color: #2f9f66;
 }
+
+/* Один поток прокрутки для приглашения и списка, в том числе при увеличении текста. */
+.members-shell {
+  min-height: 0;
+  overflow-y: auto;
+}
+.members-body {
+  flex: none;
+  overflow: visible;
+}
+.members-search__input {
+  min-height: 46px;
+  padding-right: 50px;
+  font-size: 1rem;
+}
+.members-search__clear {
+  width: 44px;
+  height: 44px;
+  right: 2px;
+  color: var(--text-secondary);
+}
+.member-card__toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.member-card__main {
+  flex-basis: 10rem;
+}
+.member-name,
+.member-username,
+.member-presence-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+.member-name {
+  font-size: 1rem;
+}
+.member-card__body.open {
+  max-height: none;
+  overflow-wrap: anywhere;
+}
+.member-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { focusDialog } from "@/lib/focusDialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -114,12 +115,10 @@ export default function NotificationCenter({
       const t = setTimeout(() => {
         setShouldRender(false);
         setIsClosing(false);
-      }, 180);
+      }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180);
       return () => clearTimeout(t);
     }
   }, [open, shouldRender]);
-
-  if (!shouldRender) return null;
 
   useEffect(() => {
     if (!open) return;
@@ -189,10 +188,10 @@ export default function NotificationCenter({
     return notifications.filter((n) => n.type === filter);
   }, [notifications, filter]);
 
-  if (!open) return null;
+  if (!shouldRender) return null;
 
   return (
-    <div className={`notif-center-overlay ${isClosing ? "is-closing" : ""}`} role="presentation">
+    <div ref={focusDialog} className={`notif-center-overlay ${isClosing ? "is-closing" : ""}`} role="presentation">
       <div
         ref={drawerRef}
         className={`notif-center-drawer ${isClosing ? "is-closing" : "animate-slide-left"}`}

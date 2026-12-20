@@ -16,7 +16,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../context/AuthContext";
 import { apiErrorMessage } from "../api/errors";
 import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import PinKeypad from "../components/PinKeypad";
+import { birthdayToISO, isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Register">;
@@ -27,7 +27,8 @@ export default function RegisterScreen({ navigation }: Props) {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const [pinConfirm, setPinConfirm] = useState("");
-  const [step, setStep] = useState(1); // 1=данные, 2=PIN, 3=подтверждение PIN
+  const [birthday, setBirthday] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleNext = () => {
@@ -39,48 +40,37 @@ export default function RegisterScreen({ navigation }: Props) {
       Alert.alert("Ошибка", "Логин должен быть не менее 2 символов");
       return;
     }
-    setStep(2);
-  };
-
-  const handlePinPress = (digit: string) => {
-    if (step === 2 && pin.length < 4) {
-      const next = pin + digit;
-      setPin(next);
-      if (next.length === 4) setStep(3);
-    } else if (step === 3 && pinConfirm.length < 4) {
-      const next = pinConfirm + digit;
-      setPinConfirm(next);
-      if (next.length === 4) void handleRegister(next);
+    if (!birthdayToISO(birthday)) {
+      Alert.alert("Дата рождения", "Введите существующую дату с 1900 года по сегодняшний день, например 03051960.");
+      return;
     }
+    setShowPin(true);
   };
 
-  const handlePinDelete = () => {
-    if (step === 2) setPin((p) => p.slice(0, -1));
-    else if (step === 3) setPinConfirm((p) => p.slice(0, -1));
-  };
-
-  const handleRegister = async (confirmPin: string) => {
-    if (pin !== confirmPin) {
-      Alert.alert("Ошибка", "PIN-коды не совпадают. Попробуйте снова.");
-      setPin("");
+  const handleRegister = async () => {
+    const isoDate = birthdayToISO(birthday);
+    if (!isoDate || loading) return;
+    if (!isValidPin(pin)) {
+      Alert.alert("Ошибка", "Введите PIN-код из 4–8 цифр");
+      return;
+    }
+    if (pin !== pinConfirm) {
+      Alert.alert("Ошибка", "PIN-коды не совпадают. Повторите PIN-код.");
       setPinConfirm("");
-      setStep(2);
       return;
     }
     setLoading(true);
     try {
-      await register(username.trim().toLowerCase(), displayName.trim(), pin);
+      await register(username.trim(), displayName.trim(), pin, isoDate);
     } catch (err) {
       Alert.alert("Ошибка", apiErrorMessage(err, "Ошибка регистрации"));
       setPin("");
       setPinConfirm("");
-      setStep(2);
+      setShowPin(false);
     } finally {
       setLoading(false);
     }
   };
-
-  const currentPin = step === 2 ? pin : pinConfirm;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -95,7 +85,9 @@ export default function RegisterScreen({ navigation }: Props) {
         >
           <TouchableOpacity
             style={styles.back}
-            onPress={() => (step > 1 ? setStep(step - 1) : navigation.goBack())}
+            accessibilityRole="button"
+            disabled={loading}
+            onPress={() => (showPin ? setShowPin(false) : navigation.goBack())}
           >
             <Ionicons name="arrow-back" size={28} color={colors.primary} />
             <Text style={styles.backText}>Назад</Text>
@@ -103,11 +95,12 @@ export default function RegisterScreen({ navigation }: Props) {
 
           <Text style={styles.title}>Регистрация</Text>
 
-          {step === 1 && (
+          {!showPin && (
             <View>
               <Text style={styles.label}>Ваше имя</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Ваше имя"
                 value={displayName}
                 onChangeText={setDisplayName}
                 placeholder="Например: Бабушка Маша"
@@ -118,6 +111,7 @@ export default function RegisterScreen({ navigation }: Props) {
               <Text style={styles.label}>Придумайте логин</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Логин"
                 value={username}
                 onChangeText={setUsername}
                 placeholder="Только буквы, цифры, _"
@@ -127,36 +121,63 @@ export default function RegisterScreen({ navigation }: Props) {
                 maxLength={64}
               />
 
-              <TouchableOpacity style={styles.btn} onPress={handleNext} activeOpacity={0.8}>
+              <Text style={styles.label}>Дата рождения</Text>
+              <Text style={styles.pinHint}>Введите день, месяц и год, например 03051960. После регистрации изменить дату нельзя.</Text>
+              <TextInput
+                style={styles.input}
+                accessibilityLabel="Дата рождения, день, месяц и год, восемь цифр"
+                value={birthday}
+                onChangeText={setBirthday}
+                placeholder="ДДММГГГГ"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="number-pad"
+              />
+
+              <TouchableOpacity accessibilityRole="button" style={styles.btn} onPress={handleNext} activeOpacity={0.8}>
                 <Text style={styles.btnText}>Далее</Text>
               </TouchableOpacity>
             </View>
           )}
 
-          {(step === 2 || step === 3) && (
+          {showPin && (
             <View>
-              <Text style={styles.pinTitle}>
-                {step === 2 ? "Придумайте PIN-код" : "Повторите PIN-код"}
-              </Text>
               <Text style={styles.pinHint}>
-                {step === 2
-                  ? "PIN из 4 цифр нужен для входа"
-                  : "Введите тот же PIN ещё раз"}
+                {displayName.trim()} · {username.trim()}{"\n"}
+                Дата рождения {birthdayToISO(birthday)?.split("-").reverse().join(".")}
               </Text>
-              <View style={styles.pinDots}>
-                {[0, 1, 2, 3].map((i) => (
-                  <View
-                    key={i}
-                    style={[styles.dot, currentPin.length > i && styles.dotFilled]}
-                  />
-                ))}
-              </View>
-              <PinKeypad onPress={handlePinPress} onDelete={handlePinDelete} />
-              {loading && <Text style={styles.loading}>Регистрация...</Text>}
+              <Text style={styles.label}>Придумайте PIN-код (4–8 цифр)</Text>
+              <TextInput
+                accessibilityLabel="Новый PIN-код, от четырёх до восьми цифр"
+                style={styles.input}
+                value={pin}
+                onChangeText={setPin}
+                secureTextEntry
+                keyboardType="number-pad"
+                autoComplete="new-password"
+              />
+              <Text style={styles.label}>Повторите PIN-код</Text>
+              <TextInput
+                accessibilityLabel="Повторите PIN-код"
+                style={styles.input}
+                value={pinConfirm}
+                onChangeText={setPinConfirm}
+                secureTextEntry
+                keyboardType="number-pad"
+                autoComplete="new-password"
+              />
+              <Text style={styles.pinHint}>Для входа понадобятся логин и PIN-код.</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                disabled={loading}
+                style={styles.btn}
+                onPress={handleRegister}
+              >
+                <Text style={styles.btnText}>{loading ? "Создаём…" : "Создать аккаунт"}</Text>
+              </TouchableOpacity>
             </View>
           )}
 
-          {step === 1 && (
+          {!showPin && (
             <TouchableOpacity style={styles.loginLink} onPress={() => navigation.goBack()}>
               <Text style={styles.loginText}>Уже есть аккаунт? Войти</Text>
             </TouchableOpacity>
@@ -171,6 +192,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   scroll: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
   back: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     marginTop: spacing.md,
@@ -192,13 +214,13 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     fontSize: fontSize.base,
     color: colors.text,
   },
   btn: {
     backgroundColor: colors.primary,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -210,13 +232,6 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.white },
-  pinTitle: {
-    fontSize: fontSize.xl,
-    fontWeight: "700",
-    color: colors.text,
-    textAlign: "center",
-    marginTop: spacing.lg,
-  },
   pinHint: {
     fontSize: fontSize.sm,
     color: colors.textSecondary,
@@ -224,17 +239,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     marginBottom: spacing.md,
   },
-  pinDots: { flexDirection: "row", justifyContent: "center", gap: spacing.xl, marginVertical: spacing.md },
-  dot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2.5,
-    borderColor: colors.primary,
-    backgroundColor: "transparent",
-  },
-  dotFilled: { backgroundColor: colors.primary },
-  loading: { textAlign: "center", fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.md },
   loginLink: { marginTop: spacing.xl, alignItems: "center", paddingVertical: spacing.md },
   loginText: { fontSize: fontSize.base, color: colors.primary, fontWeight: "500" },
 });

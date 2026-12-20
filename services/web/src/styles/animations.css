@@ -166,9 +166,6 @@
         background: transparent;
     }
 }
-.page-enter {
-    animation: fadeUp 0.4s var(--ease-out-expo) forwards;
-}
 @keyframes pop-in {           from {             opacity: 0;             transform: translateY(6px) scale(0.98);             filter: var(--blur-extra-001);           }           to {             opacity: 1;             transform: translateY(0) scale(1);             filter: var(--blur-extra-002);           }         }
 @keyframes notif-pop {           from {             opacity: 0;             transform: translateY(-6px) scale(0.985);           }           to {             opacity: 1;             transform: translateY(0) scale(1);           }         }
 @keyframes notif-item-in {           from {             opacity: 0;             transform: translateY(6px);           }           to {             opacity: 1;             transform: translateY(0);           }         }
@@ -263,4 +260,15 @@
 }
 .context-menu-closing {
     animation: lentikPopoverOut 120ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0s !important;
+        transition-delay: 0s !important;
+        scroll-behavior: auto !important;
+    }
 }

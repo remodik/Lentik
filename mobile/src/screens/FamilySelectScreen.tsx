@@ -8,8 +8,8 @@ import {
   Alert,
   ActivityIndicator,
   TextInput,
-  Modal,
 } from "react-native";
+import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { getMyFamilies } from "../api/me";
@@ -74,7 +74,7 @@ export default function FamilySelectScreen() {
           <Text style={styles.title}>Выберите семью</Text>
           <Text style={styles.welcome}>Привет, {user?.display_name}!</Text>
         </View>
-        <TouchableOpacity style={styles.logoutBtn} onPress={() => void logout()}>
+        <TouchableOpacity style={styles.logoutBtn} accessibilityRole="button" accessibilityLabel="Выйти из аккаунта" onPress={() => void logout()}>
           <Ionicons name="log-out-outline" size={28} color={colors.textSecondary} />
         </TouchableOpacity>
       </View>
@@ -127,12 +127,13 @@ export default function FamilySelectScreen() {
         </TouchableOpacity>
       </View>
 
-      <Modal visible={showModal} animationType="slide" transparent>
+      <AccessibleModal visible={showModal} onRequestClose={() => setShowModal(false)} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Название семьи</Text>
             <TextInput
               style={styles.modalInput}
+              accessibilityLabel="Название семьи"
               value={newName}
               onChangeText={setNewName}
               placeholder="Например: Семья Ивановых"
@@ -160,7 +161,7 @@ export default function FamilySelectScreen() {
             </View>
           </View>
         </View>
-      </Modal>
+      </AccessibleModal>
     </SafeAreaView>
   );
 }
@@ -177,7 +178,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text },
   welcome: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
-  logoutBtn: { padding: spacing.sm },
+  logoutBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   list: { paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   card: {
     flexDirection: "row",
@@ -220,7 +221,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primary,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     gap: spacing.sm,
     elevation: 3,
@@ -245,7 +246,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     fontSize: fontSize.base,
     color: colors.text,
     marginBottom: spacing.lg,
@@ -253,7 +254,7 @@ const styles = StyleSheet.create({
   modalBtns: { flexDirection: "row", gap: spacing.md },
   modalCancel: {
     flex: 1,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -263,7 +264,7 @@ const styles = StyleSheet.create({
   modalCancelText: { fontSize: fontSize.base, fontWeight: "600", color: colors.textSecondary },
   modalOk: {
     flex: 1,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",

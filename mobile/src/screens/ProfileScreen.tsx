@@ -7,9 +7,9 @@ import {
   StyleSheet,
   Alert,
   RefreshControl,
-  Modal,
   ActivityIndicator,
 } from "react-native";
+import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { getMyFamilies } from "../api/me";
@@ -162,7 +162,7 @@ export default function ProfileScreen() {
         <Text style={styles.version}>Lentik v1.0</Text>
       </ScrollView>
 
-      <Modal visible={showFamilyModal} animationType="slide" transparent>
+      <AccessibleModal visible={showFamilyModal} onRequestClose={() => setShowFamilyModal(false)} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Выберите семью</Text>
@@ -202,7 +202,7 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </Modal>
+      </AccessibleModal>
     </SafeAreaView>
   );
 }
@@ -274,9 +274,9 @@ const styles = StyleSheet.create({
   },
   memberRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.sm, gap: spacing.sm },
   memberAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.surfaceWarm,
     alignItems: "center",
     justifyContent: "center",
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     marginBottom: spacing.sm,
     gap: spacing.md,
     elevation: 1,
@@ -326,7 +326,7 @@ const styles = StyleSheet.create({
   famName: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
   famRole: { fontSize: fontSize.sm, color: colors.textSecondary },
   modalClose: {
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",

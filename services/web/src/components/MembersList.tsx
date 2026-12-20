@@ -33,6 +33,7 @@ import UserMiniProfilePopover, {
   type UserMiniProfile,
 } from "@/components/UserMiniProfilePopover";
 import { useUserPopover } from "@/lib/useUserPopover";
+import Modal from "@/components/Modal";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useUserMode } from "@/lib/useUserMode";
 import MemberRolesModal from "@/components/MemberRolesModal";
@@ -139,13 +140,11 @@ function MemberCard({
       className={`member-card ${expanded ? "expanded" : ""}`}
       onContextMenu={onContextMenu ? (e) => onContextMenu(member, e) : undefined}
     >
-      <button
-        className="member-card__top"
-        onClick={() => setExpanded((v) => !v)}
-        type="button"
-        aria-expanded={expanded}
-      >
-        <div
+      <div className="member-card__top">
+        <button
+          type="button"
+          aria-label={`Профиль — ${member.display_name}`}
+          aria-expanded={isAvatarPopoverOpen}
           className={`member-card__avatar ${isAvatarPopoverOpen ? "ring-2 ring-white/80 rounded-full" : ""}`}
           onClick={(event) => {
             event.stopPropagation();
@@ -180,63 +179,70 @@ function MemberCard({
               <Cake className="w-3 h-3 text-pink-500" strokeWidth={2.2} />
             </div>
           )}
-        </div>
+        </button>
 
-        <div className="member-card__main">
-          <div className="member-card__line">
-            <p className="member-name" title={member.display_name}>
-              {member.display_name}
+        <button
+          className="member-card__toggle"
+          onClick={() => setExpanded((v) => !v)}
+          type="button"
+          aria-expanded={expanded}
+        >
+          <div className="member-card__main">
+            <div className="member-card__line">
+              <p className="member-name" title={member.display_name}>
+                {member.display_name}
+              </p>
+
+              {isMe && <span className="pill pill-muted">Это вы</span>}
+              {member.is_bot && (
+                <span
+                  className="pill inline-flex items-center gap-1 bg-[var(--accent-soft)] text-[color:var(--warm-700)]"
+                  title="Бот"
+                >
+                  <Bot className="w-3 h-3" strokeWidth={2.2} />
+                  Бот
+                </span>
+              )}
+              {member.is_developer && (
+                <span
+                  className="pill inline-flex items-center gap-1 bg-[var(--special-bg)] text-[color:var(--special-fg)]"
+                  title="Разработчик"
+                >
+                  <ShieldCheck className="w-3 h-3" strokeWidth={2.2} />
+                  Разработчик
+                </span>
+              )}
+              {birthdaySoon && (
+                <span className="pill pill-warm inline-flex items-center gap-1">
+                  <Cake className="w-3 h-3" strokeWidth={2.1} />
+                  скоро
+                </span>
+              )}
+            </div>
+
+            <p className="member-username" title={`@${member.username}`}>
+              @{member.username}
             </p>
-
-            {isMe && <span className="pill pill-muted">Это ты</span>}
-            {member.is_bot && (
-              <span
-                className="pill inline-flex items-center gap-1 bg-[var(--accent-soft)] text-[color:var(--warm-700)]"
-                title="Бот"
-              >
-                <Bot className="w-3 h-3" strokeWidth={2.2} />
-                Бот
-              </span>
-            )}
-            {member.is_developer && (
-              <span
-                className="pill inline-flex items-center gap-1 bg-[var(--special-bg)] text-[color:var(--special-fg)]"
-                title="Разработчик"
-              >
-                <ShieldCheck className="w-3 h-3" strokeWidth={2.2} />
-                Разработчик
-              </span>
-            )}
-            {birthdaySoon && (
-              <span className="pill pill-warm inline-flex items-center gap-1">
-                <Cake className="w-3 h-3" strokeWidth={2.1} />
-                скоро
-              </span>
-            )}
+            <p className={`member-presence-text ${isOnline ? "online" : ""}`} title={presenceLabel}>
+              {presenceLabel}
+            </p>
           </div>
 
-          <p className="member-username" title={`@${member.username}`}>
-            @{member.username}
-          </p>
-          <p className={`member-presence-text ${isOnline ? "online" : ""}`} title={presenceLabel}>
-            {presenceLabel}
-          </p>
-        </div>
+          <div className="member-card__right">
+            <span className={`pill ${isOwner ? "pill-warm-soft" : "pill-muted"}`}>
+              {isOwner ? "Создатель" : "Участник"}
+            </span>
 
-        <div className="member-card__right">
-          <span className={`pill ${isOwner ? "pill-warm-soft" : "pill-muted"}`}>
-            {isOwner ? "Создатель" : "Участник"}
-          </span>
+            <ChevronDown
+              className={`member-chevron ${expanded ? "open" : ""}`}
+              strokeWidth={2.2}
+              aria-hidden
+            />
+          </div>
+        </button>
+      </div>
 
-          <ChevronDown
-            className={`member-chevron ${expanded ? "open" : ""}`}
-            strokeWidth={2.2}
-            aria-hidden
-          />
-        </div>
-      </button>
-
-      <div className={`member-card__body ${expanded ? "open" : ""}`}>
+      <div inert={!expanded} className={`member-card__body ${expanded ? "open" : ""}`}>
         <div className="member-divider" />
 
         <div className="member-grid">
@@ -364,8 +370,8 @@ export default function MembersList({
   const [inviteLoading, setInviteLoading] = useState(false);
   const [inviteError, setInviteError] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
-  const [inviteHours, setInviteHours] = useState(72);
-  const [inviteMaxUses, setInviteMaxUses] = useState(1);
+  const [inviteHours, setInviteHours] = useState("72");
+  const [inviteMaxUses, setInviteMaxUses] = useState("1");
   const [lastInviteMaxUses, setLastInviteMaxUses] = useState<number | null>(null);
   const [transferTarget, setTransferTarget] = useState<Member | null>(null);
   const [transferringOwnership, setTransferringOwnership] = useState(false);
@@ -536,11 +542,12 @@ export default function MembersList({
   }
 
   async function handleGenerateInvite() {
+    if (inviteLoading) return;
     setInviteLoading(true);
     setInviteError("");
     setInviteCopied(false);
     try {
-      const invite = await createInvite(family.id, inviteHours, true, inviteMaxUses);
+      const invite = await createInvite(family.id, Number(inviteHours), true, Number(inviteMaxUses));
       setInviteLink(buildFamilyInviteLink(invite.token));
       setInviteExpiresAt(invite.expires_at);
       setLastInviteMaxUses(invite.max_uses);
@@ -555,6 +562,7 @@ export default function MembersList({
 
   async function handleCopyInvite() {
     if (!inviteLink) return;
+    setInviteError("");
     try {
       await navigator.clipboard.writeText(inviteLink);
       setInviteCopied(true);
@@ -589,7 +597,7 @@ export default function MembersList({
 
   return (
     <div className="members-shell">
-      <header className="members-head glass-topbar glossy overflow-y-auto max-h-[50vh] md:max-h-none md:overflow-visible">
+      <header className="members-head glass-topbar glossy">
         <div className="members-head__inner">
           <div className="members-head__row">
             <div className="min-w-0">
@@ -608,6 +616,7 @@ export default function MembersList({
             <Search className="members-search__ic" strokeWidth={2.1} aria-hidden />
 
             <input
+              aria-label="Поиск участников"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Поиск участников…"
@@ -628,93 +637,75 @@ export default function MembersList({
           </div>
 
           {canCreateInvites && (
-            <div className="mt-3 rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface)] p-3 backdrop-blur">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-xs uppercase tracking-[0.12em] text-ink-400 font-body">
-                    Приглашение
-                  </p>
-                  <p className="text-sm text-ink-700 font-body mt-0.5">
-                    Ссылка для вступления в семью
-                  </p>
+            <details className="mt-3 rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface)] px-3">
+              <summary className="min-h-11 cursor-pointer py-3 text-ink-800 font-semibold">
+                Пригласить в семью
+              </summary>
+              <form className="pb-3" onSubmit={(event) => {
+                event.preventDefault();
+                void handleGenerateInvite();
+              }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-sm text-ink-700">
+                    <span className="block mb-1">Срок действия в часах (1–720)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={720}
+                      required
+                      value={inviteHours}
+                      onChange={(event) => setInviteHours(event.target.value)}
+                      className="input-field"
+                    />
+                  </label>
+                  <label className="text-sm text-ink-700">
+                    <span className="block mb-1">Сколько раз можно войти (1–1000)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      required
+                      value={inviteMaxUses}
+                      onChange={(event) => setInviteMaxUses(event.target.value)}
+                      className="input-field"
+                    />
+                  </label>
                 </div>
+                <p className="my-3 text-sm text-ink-700 flex items-center gap-2">
+                  <Link2 className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+                  Когда вы создадите новую ссылку, предыдущая перестанет работать.
+                </p>
                 <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5 shrink-0"
-                  onClick={() => void handleGenerateInvite()}
+                  type="submit"
+                  className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
                   disabled={inviteLoading}
                 >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${inviteLoading ? "animate-spin" : ""}`}
-                    strokeWidth={2.2}
-                  />
-                  {inviteLink ? "Новая ссылка" : "Сгенерировать"}
+                  <RefreshCw className={`w-4 h-4 ${inviteLoading ? "animate-spin" : ""}`} strokeWidth={2.2} />
+                  {inviteLoading ? "Создаём…" : inviteLink ? "Создать новую ссылку" : "Создать ссылку"}
                 </button>
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <label className="text-xs text-ink-500 font-body">
-                  <span className="block mb-1">Срок действия (часы)</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={720}
-                    step={1}
-                    value={inviteHours}
-                    onChange={(event) => {
-                      const next = Number.parseInt(event.target.value, 10);
-                      if (Number.isNaN(next)) return;
-                      setInviteHours(Math.min(720, Math.max(1, next)));
-                    }}
-                    className="w-full rounded-xl border border-white/65 bg-white/70 px-2.5 py-1.5 text-sm text-ink-700 font-body"
-                  />
-                </label>
-                <label className="text-xs text-ink-500 font-body">
-                  <span className="block mb-1">Лимит использований</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1000}
-                    step={1}
-                    value={inviteMaxUses}
-                    onChange={(event) => {
-                      const next = Number.parseInt(event.target.value, 10);
-                      if (Number.isNaN(next)) return;
-                      setInviteMaxUses(Math.min(1000, Math.max(1, next)));
-                    }}
-                    className="w-full rounded-xl border border-white/65 bg-white/70 px-2.5 py-1.5 text-sm text-ink-700 font-body"
-                  />
-                </label>
-              </div>
-
-              {!inviteLink && !inviteError && (
-                <p className="mt-2 text-xs text-ink-400 font-body inline-flex items-center gap-1.5">
-                  <Link2 className="w-3.5 h-3.5" strokeWidth={2.1} />
-                  Старая ссылка будет отключена после генерации новой
-                </p>
-              )}
+              </form>
 
               {inviteError && (
-                <p className="mt-2 text-xs text-[color:var(--danger-fg-strong)] font-body">{inviteError}</p>
+                <p role="alert" className="mb-3 text-sm text-[color:var(--danger-fg-strong)]">{inviteError}</p>
               )}
 
               {inviteLink && (
                 <>
                   <button
                     type="button"
-                    className="mt-3 w-full rounded-xl border border-white/65 bg-white/68 px-3 py-2 text-left text-xs text-ink-700 font-body break-all hover:bg-white/78 transition"
+                    className="w-full rounded-xl border border-[color:var(--border-glass-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-sm text-ink-700 break-all"
                     onClick={() => void handleCopyInvite()}
-                    title="Нажми, чтобы скопировать"
+                    title="Скопировать ссылку"
                   >
                     {inviteLink}
                   </button>
 
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <p className="text-[11px] text-ink-400 font-body">
+                  <div className="my-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm text-ink-700">
                       Действует до {formatInviteExpiry(inviteExpiresAt)}
                       {lastInviteMaxUses ? ` · до ${lastInviteMaxUses} использ.` : ""}
                     </p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         className="ui-btn ui-btn-subtle !px-2.5 !py-1.5 inline-flex items-center gap-1.5"
@@ -745,7 +736,7 @@ export default function MembersList({
                   </div>
                 </>
               )}
-            </div>
+            </details>
           )}
         </div>
       </header>
@@ -875,48 +866,12 @@ export default function MembersList({
       )}
 
       {qrOpen && inviteLink && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/45 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => setQrOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="QR-код приглашения"
-        >
-          <div
-            className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 mb-4">
-              <div>
-                <p className="text-xs uppercase tracking-[0.14em] text-ink-400 font-body">
-                  Приглашение
-                </p>
-                <h3 className="font-display text-xl text-ink-900 mt-0.5">QR-код</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQrOpen(false)}
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition shrink-0"
-                aria-label="Закрыть"
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </div>
-
-            <div className="rounded-2xl bg-white p-4 grid place-items-center">
-              <img
-                src={buildInviteQrUrl(inviteLink)}
-                alt="QR-код приглашения"
-                className="w-full max-w-[320px] aspect-square object-contain"
-                loading="lazy"
-              />
-            </div>
-
-            <p className="text-[11px] text-ink-400 font-body mt-3 break-all">
-              {inviteLink}
-            </p>
-
-            <div className="flex gap-2 justify-end mt-4">
+        <Modal
+          size="sm"
+          title="QR-код приглашения"
+          onClose={() => setQrOpen(false)}
+          footer={
+            <>
               <button
                 type="button"
                 className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
@@ -941,34 +896,31 @@ export default function MembersList({
               >
                 Готово
               </button>
-            </div>
+            </>
+          }
+        >
+          <div className="rounded-2xl bg-white p-4 grid place-items-center">
+            <img
+              src={buildInviteQrUrl(inviteLink)}
+              alt="QR-код приглашения"
+              className="w-full max-w-[320px] aspect-square object-contain"
+              loading="lazy"
+            />
           </div>
-        </div>
+
+          <p className="text-sm text-ink-700 font-body mt-3 break-all">
+            {inviteLink}
+          </p>
+          {inviteError && <p role="alert" className="text-sm text-[color:var(--danger-fg-strong)]">{inviteError}</p>}
+        </Modal>
       )}
 
       {transferTarget && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !transferringOwnership && setTransferTarget(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Передача прав владельца"
-        >
-          <div
-            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="font-display text-xl text-ink-900">
-              Передать права владельца
-            </h3>
-            <p className="text-sm text-ink-500 mt-2 font-body">
-              После передачи ты станешь обычным участником. Это действие необратимо.
-            </p>
-            <p className="text-sm text-ink-700 mt-3 font-body">
-              Новый владелец: <span className="font-semibold">{transferTarget.display_name}</span>
-            </p>
-
-            <div className="flex justify-end gap-2 mt-6">
+        <Modal
+          title="Передать права владельца"
+          onClose={() => !transferringOwnership && setTransferTarget(null)}
+          footer={
+            <>
               <button
                 type="button"
                 className="ui-btn ui-btn-subtle"
@@ -985,11 +937,17 @@ export default function MembersList({
               >
                 {transferringOwnership ? "Передача…" : "Передать"}
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="text-ink-700 mt-2">
+            После передачи вы станете обычным участником. Это действие необратимо.
+          </p>
+          <p className="text-ink-700 mt-3 [overflow-wrap:anywhere]">
+            Новый владелец — <span className="font-semibold">{transferTarget.display_name}</span>
+          </p>
+        </Modal>
       )}
     </div>
   );
 }
-

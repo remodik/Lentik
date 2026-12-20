@@ -23,7 +23,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 # Важно: импортируем app.models, чтобы все модели зарегистрировались в metadata.
@@ -86,6 +86,15 @@ async def _create_test_database() -> AsyncGenerator[None, None]:
 async def engine(_create_test_database):
     eng = create_async_engine(TEST_DATABASE_URL, echo=False)
     async with eng.begin() as conn:
+        # Chat.encryption_protocol объявлен с create_type=False (тип заводит
+        # миграция 038), поэтому для create_all создаём ENUM вручную.
+        await conn.execute(
+            text(
+                "DO $$ BEGIN "
+                "CREATE TYPE encryption_protocol AS ENUM ('signal', 'mls'); "
+                "EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
+            )
+        )
         await conn.run_sync(Base.metadata.create_all)
     yield eng
     await eng.dispose()

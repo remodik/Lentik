@@ -269,8 +269,7 @@ async def toggle_done(
     r = await db.get(Reminder, reminder_id)
     if not r:
         raise HTTPException(status_code=404, detail="Reminder not found")
-    if r.family_id is not None:
-        await require_membership(r.family_id, user, db)
+    await _ensure_can_modify_reminder(r, user, db)
     if r.is_personal and r.author_id != user.id:
         raise HTTPException(status_code=403, detail="Personal reminder is not yours")
 

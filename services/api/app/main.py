@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -182,9 +184,44 @@ def _check_security_config() -> None:
         )
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    _check_security_config()
+    if settings.auto_migrate:
+        await _auto_migrate()
+    await _check_migrations()
+    await _seed_developer()
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(User)
+            .where(User.is_online == True)
+            .values(is_online=False, last_seen_at=func.now())
+        )
+        await db.commit()
+
+    try:
+        # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
+        await ws_manager.start()
+        # Планировщики можно отключить на web-инстансах (отдельный worker).
+        if settings.scheduler_enabled:
+            await start_reminder_scheduler()
+            await start_calendar_reminder_scheduler()
+            await start_capsule_scheduler()
+            await start_preset_scheduler()
+
+        yield
+    finally:
+        await stop_calendar_reminder_scheduler()
+        await stop_reminder_scheduler()
+        await stop_capsule_scheduler()
+        await stop_preset_scheduler()
+        await ws_manager.stop()
+        await close_redis()
+
+
 def create_app() -> FastAPI:
-    app_ = FastAPI(title="Lentik API", version="0.3.0")
-    
+    app_ = FastAPI(title="Lentik API", version="0.3.0", lifespan=lifespan)
+
     app_.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -250,38 +287,6 @@ def create_app() -> FastAPI:
     app_.include_router(family_tree_family_router)
     app_.include_router(family_tree_person_router)
     app_.include_router(family_tree_relation_router)
-
-    @app_.on_event("startup")
-    async def on_startup() -> None:
-        _check_security_config()
-        if settings.auto_migrate:
-            await _auto_migrate()
-        await _check_migrations()
-        await _seed_developer()
-        async with AsyncSessionLocal() as db:
-            await db.execute(
-                update(User)
-                .where(User.is_online == True)
-                .values(is_online=False, last_seen_at=func.now())
-            )
-            await db.commit()
-        # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
-        await ws_manager.start()
-        # Планировщики можно отключить на web-инстансах (отдельный worker).
-        if settings.scheduler_enabled:
-            await start_reminder_scheduler()
-            await start_calendar_reminder_scheduler()
-            await start_capsule_scheduler()
-            await start_preset_scheduler()
-
-    @app_.on_event("shutdown")
-    async def on_shutdown() -> None:
-        await stop_calendar_reminder_scheduler()
-        await stop_reminder_scheduler()
-        await stop_capsule_scheduler()
-        await stop_preset_scheduler()
-        await ws_manager.stop()
-        await close_redis()
 
     return app_
 

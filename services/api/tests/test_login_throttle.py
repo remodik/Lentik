@@ -10,7 +10,12 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 async def _register(client, username: str, pin: str):
     return await client.post(
         "/auth/register",
-        json={"username": username, "display_name": username, "pin": pin},
+        json={
+            "username": username,
+            "display_name": username,
+            "pin": pin,
+            "birthday": "1990-01-01",
+        },
     )
 
 
@@ -45,7 +50,8 @@ async def test_too_long_pin_rejected(db, client):
 
 
 async def test_account_locks_after_repeated_failures(db, client):
-    await _register(client, "lock_user", "1234")
+    registration = await _register(client, "lock_user", "1234")
+    assert registration.status_code == 201, registration.text
 
     # 4 неудачи — ещё 401.
     for _ in range(4):
@@ -63,7 +69,8 @@ async def test_account_locks_after_repeated_failures(db, client):
 
 
 async def test_successful_login_resets_failure_counter(db, client):
-    await _register(client, "reset_user", "1234")
+    registration = await _register(client, "reset_user", "1234")
+    assert registration.status_code == 201, registration.text
 
     # Пара неудач, но меньше порога.
     for _ in range(3):

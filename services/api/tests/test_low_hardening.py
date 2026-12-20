@@ -80,14 +80,17 @@ async def test_ws_origin_helper(monkeypatch):
 
 async def test_register_rate_limited(db, client):
     # register_ip_limiter = 10/час; 11-я регистрация с одного IP → 429.
-    last_status = None
     for i in range(11):
         r = await client.post(
             "/auth/register",
-            json={"username": f"rl_user_{i}", "display_name": f"u{i}", "pin": "1234"},
+            json={
+                "username": f"rl_user_{i}",
+                "display_name": f"u{i}",
+                "pin": "1234",
+                "birthday": "1990-01-01",
+            },
         )
-        last_status = r.status_code
-    assert last_status == 429
+        assert r.status_code == (201 if i < 10 else 429), r.text
 
 
 # ─── Права на семейное древо + валидация avatar_url ─────────────────────

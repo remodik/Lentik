@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -9,6 +11,7 @@ from app.core.storage import storage
 from app.core.uploads import safe_serve_params, safe_serve_params_for_name
 from app.db.deps import get_db
 from app.models.chat import Chat
+from app.models.time_capsule import TimeCapsule, TimeCapsuleEntry
 from app.models.user import User
 from app.services.family import require_membership
 
@@ -76,4 +79,19 @@ async def download_family_file(
     user: User = Depends(get_current_user),
 ):
     await require_membership(family_id, user, db)
-    return await _serve(f"/static/uploads/{family_id}/{filename}")
+    stored_url = f"/static/uploads/{family_id}/{filename}"
+    # До открытия капсулы только автор записи видит её вложения, даже по прямой ссылке.
+    sealed_attachment = (
+        select(TimeCapsuleEntry.id)
+        .join(TimeCapsule, TimeCapsule.id == TimeCapsuleEntry.capsule_id)
+        .where(
+            TimeCapsule.family_id == family_id,
+            TimeCapsule.unlock_at > datetime.now(timezone.utc),
+            TimeCapsuleEntry.author_id.is_distinct_from(user.id),
+            TimeCapsuleEntry.attachments.contains([{"url": stored_url}]),
+        )
+        .exists()
+    )
+    if await db.scalar(select(sealed_attachment)):
+        raise HTTPException(status_code=403, detail="Капсула ещё не открыта")
+    return await _serve(stored_url)

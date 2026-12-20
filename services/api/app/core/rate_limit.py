@@ -1,8 +1,23 @@
 import time
 from asyncio import Lock
 from collections import defaultdict, deque
+from uuid import uuid4
+
+from fastapi import HTTPException, status
 
 from app.core import redis_client
+
+
+# Удаление старых событий, проверка лимита и запись выполняются атомарно.
+_REDIS_ALLOW = """
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+    return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+return 1
+"""
 
 
 class SlidingWindowLimiter:
@@ -37,22 +52,29 @@ class SlidingWindowLimiter:
         pipe = r.pipeline()
         pipe.zremrangebyscore(rk, 0, now - self.window)
         # member уникален, чтобы одинаковые таймстемпы не схлопывались.
-        pipe.zadd(rk, {f"{now}:{id(object())}": now})
+        pipe.zadd(rk, {uuid4().hex: now})
         pipe.zcard(rk)
         pipe.expire(rk, int(self.window) + 1)
         res = await pipe.execute()
         return int(res[2])
 
-    # ── Публичный интерфейс (не меняется для вызывающих) ────────────────────
+    # ── Публичный интерфейс ─────────────────────────────────────────────────
 
     async def allow(self, key: str) -> bool:
         r = await redis_client.get_redis()
         if r is not None:
-            count = await self._redis_count(r, key)
-            if count >= self.limit:
-                return False
-            await self._redis_record(r, key)
-            return True
+            now = time.time()
+            allowed = await r.eval(
+                _REDIS_ALLOW,
+                1,
+                self._rkey(key),
+                now - self.window,
+                self.limit,
+                now,
+                uuid4().hex,
+                int(self.window) + 1,
+            )
+            return bool(allowed)
         async with self._lock:
             now = time.monotonic()
             dq = self._trim(key, now)
@@ -60,6 +82,13 @@ class SlidingWindowLimiter:
                 return False
             dq.append(now)
             return True
+
+    async def enforce(self, key: str) -> None:
+        if not await self.allow(key):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Слишком много запросов. Попробуйте позже.",
+            )
 
     async def record(self, key: str) -> int:
         r = await redis_client.get_redis()
@@ -115,3 +144,11 @@ register_ip_limiter = SlidingWindowLimiter(limit=10, window_seconds=3600, name="
 # засыпать чужие устройства бесконечным потоком key-exchange мусора (DoS на
 # чтение: жертва не успевает ack'ать быстрее, чем прилетает новое).
 e2ee_mailbox_limiter = SlidingWindowLimiter(limit=30, window_seconds=300, name="e2ee_mailbox")
+
+
+# Присоединение новых пользователей — по IP. Операции после входа — по
+# аккаунту независимо от семьи, чтобы общий IP не делил лимит между людьми.
+invite_ip_limiter = SlidingWindowLimiter(limit=20, window_seconds=60, name="invite_ip")
+chat_send_limiter = SlidingWindowLimiter(limit=60, window_seconds=60, name="chat_send")
+gallery_upload_limiter = SlidingWindowLimiter(limit=30, window_seconds=60, name="gallery_upload")
+expense_create_limiter = SlidingWindowLimiter(limit=30, window_seconds=60, name="expense_create")

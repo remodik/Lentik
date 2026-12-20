@@ -130,6 +130,10 @@ def _reset_inmemory_limiters():
         rl.pin_failure_ip_limiter,
         rl.check_username_limiter,
         rl.register_ip_limiter,
+        rl.invite_ip_limiter,
+        rl.chat_send_limiter,
+        rl.gallery_upload_limiter,
+        rl.expense_create_limiter,
     ):
         lim._events.clear()
     yield
@@ -165,7 +169,7 @@ async def make_user(db: AsyncSession, username: str, display: str | None = None)
     user = User(
         username=username,
         display_name=display or username,
-        password_hash=hash_pin("1234"),
+        password_hash=await hash_pin("1234"),
     )
     db.add(user)
     await db.flush()

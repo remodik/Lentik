@@ -2,8 +2,9 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, update, func
 
 from app.core.config import settings
@@ -254,6 +255,11 @@ def create_app() -> FastAPI:
                 "max-age=63072000; includeSubDomains; preload",
             )
         return response
+
+    @app_.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Необработанная ошибка API (%s)", request.method, exc_info=exc)
+        return JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
 
     app_.include_router(uploads_router)
     app_.include_router(auth_router)

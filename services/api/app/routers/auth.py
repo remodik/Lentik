@@ -3,7 +3,7 @@ import string
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -11,11 +11,12 @@ from app.core.cookies import clear_auth_cookie, set_auth_cookie
 from app.core.jwt import create_access_token
 from app.core.rate_limit import (
     check_username_limiter,
+    invite_ip_limiter,
     pin_failure_ip_limiter,
     pin_failure_limiter,
     register_ip_limiter,
 )
-from app.core.security import dummy_verify, hash_pin, verify_pin
+from app.core.security import dummy_verify, hash_pin, is_legacy_pin_hash, verify_pin
 from app.core.ws_tickets import ws_ticket_store
 from app.db.deps import get_db
 from app.models.membership import Membership, Role
@@ -112,7 +113,7 @@ async def register(
     user = User(
         username=body.username,
         display_name=body.display_name,
-        password_hash=hash_pin(body.pin),
+        password_hash=await hash_pin(body.pin),
         birthday=body.birthday,
     )
     db.add(user)
@@ -162,11 +163,14 @@ async def login_by_pin(
     # как с несуществующим аккаунтом — без утечки факта, что это бот.
     if user is not None and user.is_bot:
         user = None
-    # verify_pin (pbkdf2) дорог; чтобы несуществующий логин не отвечал заметно
+    # Проверка Argon2id дорога; чтобы несуществующий логин не отвечал заметно
     # быстрее существующего, при отсутствии пользователя гоняем фиктивную проверку.
     if user is None:
-        dummy_verify()
-    if not user or not verify_pin(body.pin, user.password_hash):
+        await dummy_verify()
+    stored_hash = user.password_hash if user is not None else ""
+    if user is None or not await verify_pin(body.pin, stored_hash):
+        if is_legacy_pin_hash(stored_hash):
+            await dummy_verify()
         await pin_failure_ip_limiter.record(ip_key)
         locked_now, retry_after = await login_throttle.record_failure(db, body.username)
         if locked_now:
@@ -183,6 +187,21 @@ async def login_by_pin(
     from app.services.bans import enforce_not_banned
 
     await enforce_not_banned(db, user)
+
+    if is_legacy_pin_hash(stored_hash):
+        upgraded_hash = await hash_pin(body.pin)
+        # Не перезаписываем PIN, который мог измениться во время проверки.
+        upgraded_id = await db.scalar(
+            update(User)
+            .where(User.id == user.id, User.password_hash == stored_hash)
+            .values(password_hash=upgraded_hash)
+            .returning(User.id)
+        )
+        if upgraded_id is None:
+            await db.refresh(user)
+            if not await verify_pin(body.pin, user.password_hash):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверные данные")
+        await db.commit()
 
     # Успех — сбрасываем счётчики. (TODO 2FA: здесь, если у пользователя включён
     # второй фактор, вход завершать отдельным шагом — см. core/two_factor.py.)
@@ -222,10 +241,12 @@ async def logout(
 @router.post("/invite", response_model=JoinByInviteResponse, status_code=status.HTTP_201_CREATED)
 async def join_by_invite(
     body: JoinByInviteRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
     x_auth_return_token: str | None = Header(default=None, alias=_TOKEN_HEADER),
 ):
+    await invite_ip_limiter.enforce(f"ip:{_client_ip(request)}")
     invite = await lock_active_invite(db, body.token)
 
     base = body.display_name.strip().lower().replace(" ", "_")
@@ -237,7 +258,7 @@ async def join_by_invite(
     user = User(
         username=username,
         display_name=body.display_name.strip(),
-        password_hash=hash_pin(body.pin),
+        password_hash=await hash_pin(body.pin),
         birthday=body.birthday,
     )
     db.add(user)

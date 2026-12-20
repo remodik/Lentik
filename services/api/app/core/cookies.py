@@ -25,9 +25,6 @@ from fastapi import Response
 from app.core.config import settings
 from app.core.jwt import COOKIE_NAME
 
-TOKEN_MAX_AGE = 30 * 24 * 3600  # 30 дней, совпадает с TTL JWT
-
-
 def set_auth_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=COOKIE_NAME,
@@ -36,7 +33,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
         secure=settings.is_production,
         # None для кросс-доменного фронта в проде; lax для локального HTTP.
         samesite="none" if settings.is_production else "lax",
-        max_age=TOKEN_MAX_AGE,
+        max_age=settings.jwt_expire_minutes * 60,
         path="/",
     )
 

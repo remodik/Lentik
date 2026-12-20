@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth.deps import get_current_user
 from app.auth.bot_deps import get_current_bot
+from app.core.rate_limit import chat_send_limiter
 from app.core.permissions import Perm, has_perm
 from app.core.uploads import (
     ALLOWED_ATTACHMENT_EXT,
@@ -874,6 +875,7 @@ async def send_message(
     user: User = Depends(get_current_user),
 ):
     membership = await _require_member(family_id, user, db)
+    await chat_send_limiter.enforce(str(user.id))
 
     chat = await db.get(Chat, chat_id)
     if not chat or chat.family_id != family_id:
@@ -943,6 +945,7 @@ async def send_message_with_attachments(
     user: User = Depends(get_current_user),
 ):
     membership = await _require_member(family_id, user, db)
+    await chat_send_limiter.enforce(str(user.id))
 
     chat = await db.get(Chat, chat_id)
     if not chat or chat.family_id != family_id:
@@ -1064,6 +1067,7 @@ async def send_voice_message(
     user: User = Depends(get_current_user),
 ):
     membership = await _require_member(family_id, user, db)
+    await chat_send_limiter.enforce(str(user.id))
 
     chat = await db.get(Chat, chat_id)
     if not chat or chat.family_id != family_id:

@@ -44,6 +44,11 @@ class FamilyTreePerson(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", name="fk_tree_person_created_by", ondelete="SET NULL"),
+        nullable=True,
+    )
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     gender: Mapped[TreeGender] = mapped_column(
@@ -65,7 +70,7 @@ class FamilyTreePerson(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    user: Mapped["User"] = relationship(lazy="joined")
+    user: Mapped["User"] = relationship(foreign_keys=[user_id], lazy="joined")
 
     def __repr__(self) -> str:
         return f"<FamilyTreePerson {self.display_name!r}>"

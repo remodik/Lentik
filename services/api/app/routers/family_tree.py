@@ -23,6 +23,7 @@ from app.schemas.family_tree import (
     TreeRelationResponse,
     TreeResponse,
 )
+from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.family import require_membership
 from app.services.roles import effective_permissions
@@ -147,6 +148,7 @@ async def create_person(
     person = FamilyTreePerson(
         family_id=family_id,
         user_id=body.user_id,
+        created_by=user.id,
         display_name=body.display_name,
         avatar_url=body.avatar_url,
         gender=TreeGender(body.gender),
@@ -157,6 +159,7 @@ async def create_person(
         pos_y=body.pos_y,
     )
     db.add(person)
+    await evaluate_achievements(db, family_id, user.id, metric="tree")
     await db.commit()
     await db.refresh(person)
     return _person_to_response(person)

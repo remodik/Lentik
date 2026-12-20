@@ -16,6 +16,7 @@ from app.models.gallery_item import GalleryItem, MediaType
 from app.models.membership import Membership
 from app.models.user import User
 from app.schemas.gallery import BulkDeleteRequest, GalleryItemResponse
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 
 router = APIRouter(prefix="/families/{family_id}/gallery", tags=["gallery"])
@@ -134,6 +135,8 @@ async def upload_to_gallery(
         caption=caption,
     )
     db.add(item)
+    if item.media_type == MediaType.IMAGE:
+        await evaluate_achievements(db, family_id, user.id, metric="photos")
     await db.commit()
 
     item = await db.scalar(

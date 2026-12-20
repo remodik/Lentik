@@ -31,6 +31,7 @@ from .time_capsule import TimeCapsule, TimeCapsuleEntry
 from .family_moderation_settings import FamilyModerationSettings
 from .login_throttle import LoginThrottle
 from .user import User
+from .user_achievement import UserAchievement
 
 __all__ = [
     "BudgetTransaction",
@@ -39,6 +40,7 @@ __all__ = [
     "CalendarEvent",
     "Family",
     "User",
+    "UserAchievement",
     "Membership",
     "Role",
     "Bot",

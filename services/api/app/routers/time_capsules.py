@@ -29,6 +29,7 @@ from app.schemas.time_capsule import (
     CapsuleEntryOut,
     CapsuleRow,
 )
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 
 router = APIRouter(prefix="/families/{family_id}/capsules", tags=["time-capsules"])
@@ -170,6 +171,7 @@ async def create_capsule(
         unlock_at=unlock_at,
     )
     db.add(capsule)
+    await evaluate_achievements(db, family_id, user.id, metric="capsules")
     await db.commit()
     await db.refresh(capsule)
     return _row(capsule, now, {}, {}, {})

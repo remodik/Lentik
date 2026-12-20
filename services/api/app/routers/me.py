@@ -13,6 +13,7 @@ from app.core.jwt import create_access_token
 from app.core.file_signatures import enforce_safe_signature
 from app.core.security import hash_pin, verify_pin
 from app.core.storage import storage
+from app.services.achievements import evaluate_achievements
 from app.services.push import is_push_enabled
 from app.ws.manager import ws_manager
 from app.db.deps import get_db
@@ -61,7 +62,15 @@ async def update_profile(
         # ровно один раз, после чего изменение запрещено.
         if user.birthday is not None and user.birthday != body.birthday:
             raise HTTPException(status_code=400, detail="День рождения изменить нельзя")
-        user.birthday = body.birthday
+        if user.birthday is None:
+            user.birthday = body.birthday
+            family_ids = await db.scalars(
+                select(Membership.family_id)
+                .where(Membership.user_id == user.id)
+                .order_by(Membership.family_id)
+            )
+            for family_id in family_ids:
+                await evaluate_achievements(db, family_id, user.id, metric="birthday")
 
     if body.ui_mode is not None:
         user.ui_mode = body.ui_mode

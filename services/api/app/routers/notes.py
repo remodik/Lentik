@@ -12,6 +12,7 @@ from app.models.membership import Membership
 from app.models.note import Note
 from app.models.user import User
 from app.schemas.notes import NoteCreate, NoteResponse, NoteUpdate
+from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.roles import effective_permissions
 
@@ -102,6 +103,8 @@ async def create_note(
         is_personal=body.is_personal,
     )
     db.add(note)
+    if not note.is_personal:
+        await evaluate_achievements(db, family_id, user.id, metric="notes")
     await db.commit()
     await db.refresh(note)
     return note
@@ -124,6 +127,7 @@ async def update_note(
         note.title = body.title
     if body.content is not None:
         note.content = body.content
+    was_personal = note.is_personal
     if body.is_personal is not None:
         note.is_personal = body.is_personal
     note.updated_at = datetime.now(timezone.utc)
@@ -144,6 +148,8 @@ async def update_note(
             },
         )
 
+    if was_personal and not note.is_personal and note.family_id and note.author_id:
+        await evaluate_achievements(db, note.family_id, note.author_id, metric="notes")
     await db.commit()
     await db.refresh(note)
     return note

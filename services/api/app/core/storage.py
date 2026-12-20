@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -36,25 +37,24 @@ def url_to_key(stored_url: str) -> str | None:
     return rel
 
 
+def _key_parts(key: str) -> list[str]:
+    """Проверяем исходные сегменты до нормализации пути на диске или в S3."""
+    if not isinstance(key, str):
+        raise ValueError("Invalid storage key")
+    parts = key.split("/")
+    for part in parts:
+        if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", part):
+            raise ValueError("Invalid storage key segment")
+    return parts
+
+
 class LocalStorage:
     """Запись/чтение с локального диска под upload-root."""
 
     def _safe_dest_for_key(self, key: str) -> Path:
-        if not isinstance(key, str) or not key:
-            raise ValueError("Invalid storage key")
-        if "\\" in key:
-            raise ValueError("Backslashes are not allowed in storage key")
-
-        key_path = Path(key)
-        if key_path.is_absolute():
-            raise ValueError("Absolute storage key is not allowed")
-
-        parts = key_path.parts
-        if not parts or any(part in ("", ".", "..") for part in parts):
-            raise ValueError("Invalid storage key path segments")
-
+        parts = _key_parts(key)
         root = get_upload_root().resolve()
-        dest = (root / key_path).resolve()
+        dest = root.joinpath(*parts).resolve()
 
         try:
             dest.relative_to(root)
@@ -116,6 +116,7 @@ class S3Storage:
         )
 
     async def save(self, key: str, data: bytes, content_type: str | None = None) -> None:
+        _key_parts(key)
         kwargs = {"Bucket": settings.s3_bucket, "Key": key, "Body": data}
         if content_type:
             kwargs["ContentType"] = content_type

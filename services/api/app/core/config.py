@@ -23,6 +23,21 @@ class Settings(BaseSettings):
     # Общий брокер для WS-fan-out (P1) и общих rate-лимитеров (P3).
     # Пусто → single-process режим (как раньше): без Redis, всё в памяти.
     redis_url: str | None = None
+    ice_servers_json: list[dict] = [{"urls": "stun:stun.l.google.com:19302"}]
+
+    @field_validator("ice_servers_json")
+    @classmethod
+    def validate_ice(cls, servers: list[dict]) -> list[dict]:
+        for server in servers:
+            urls = server.get("urls")
+            if isinstance(urls, str):
+                urls = [urls]
+            if not isinstance(urls, list) or not urls or not all(
+                isinstance(url, str) and url.startswith(("stun:", "turn:", "turns:"))
+                for url in urls
+            ):
+                raise ValueError("Некорректный адрес ICE-сервера")
+        return servers
 
     # ── Аккаунт разработчика (god-mode + админ-панель) ──────────────────────
     # Username единственного платформенного администратора. На старте этому

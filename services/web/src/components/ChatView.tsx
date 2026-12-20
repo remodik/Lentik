@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CallButton } from "./CallProvider";
 import Tooltip from "@/components/Tooltip";
 import {
   Clock as ClockIcon,
@@ -783,6 +784,7 @@ export default function ChatView({
 
   const resolveAuthorDisplayName = useCallback(
     (message: Message) => {
+      if (!message.author_id && /^(Пропущенный звонок|Голосовой звонок · )/.test(message.text)) return "Система";
       const isMine = message.author_id === me.id;
       const authorMember = message.author_id
         ? memberById.get(message.author_id)
@@ -2072,8 +2074,10 @@ export default function ChatView({
             />
             <span className="truncate">{headerPresence.label}</span>
           </p>
+          <CallButton chatId={chat.id} banner />
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <CallButton chatId={chat.id} />
           <button
             type="button"
             onClick={() => {

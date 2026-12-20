@@ -1,0 +1,310 @@
+"""Голосовые звонки. В Redis храним только состав и состояние, без SDP и ICE."""
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from time import time
+from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
+
+from fastapi import WebSocket
+from pydantic import BaseModel, TypeAdapter
+
+from app.core.config import settings
+from app.core.redis_client import get_redis
+from app.db.session import AsyncSessionLocal
+from app.models.chat import Chat
+from app.models.message import Message
+from app.services.push import _recipients_with_view_access
+from app.services.roles import effective_permissions_for_chats
+from app.ws.manager import ws_manager
+
+RING_SECONDS = 45
+GRACE_SECONDS = 12
+LIMIT = 6
+
+
+class Participant(BaseModel):
+    connection: str
+    muted: bool = False
+    disconnected: bool = False
+
+
+class Call(BaseModel):
+    call_id: UUID
+    chat_id: UUID
+    chat_name: str
+    started_at: float
+    answered_at: float | None = None
+    participants: dict[UUID, Participant] = {}
+
+    def event(self, kind: str, **extra) -> dict:
+        return {
+            "type": f"call:{kind}",
+            "call_id": str(self.call_id),
+            "chat_id": str(self.chat_id),
+            "chat_name": self.chat_name,
+            "started_at": self.answered_at or self.started_at,
+            "answered": self.answered_at is not None,
+            "participants": [
+                {"user_id": str(uid), "muted": p.muted}
+                for uid, p in self.participants.items()
+            ],
+            **extra,
+        }
+
+
+_registry = TypeAdapter(dict[UUID, Call])
+_local: dict[UUID, dict[UUID, Call]] = {}
+_locks: WeakValueDictionary = WeakValueDictionary()
+_tasks: set[asyncio.Task] = set()
+
+
+@asynccontextmanager
+async def _state(fid: UUID, *, readonly=False):
+    """Сериализуем переходы внутри семьи, включая одновременный start на разных узлах."""
+    redis = await get_redis()
+    key = f"lentik:calls:{fid}"
+    lock = (
+        redis.lock(key + ":lock", timeout=30, blocking_timeout=5)
+        if redis
+        else _locks.setdefault(fid, asyncio.Lock())
+    )
+    async with lock:
+        calls = (
+            _registry.validate_json(await redis.get(key) or "{}")
+            if redis
+            else _local.get(fid, {})
+        )
+        yield calls
+        if readonly:
+            return
+        if redis:
+            if calls:
+                await redis.set(key, _registry.dump_json(calls), ex=86400)
+            else:
+                await redis.delete(key)
+        elif calls:
+            _local[fid] = calls
+        else:
+            _local.pop(fid, None)
+
+
+async def _audience(fid: UUID, chat_id: UUID) -> tuple[str, list[UUID]]:
+    async with AsyncSessionLocal() as db:
+        chat = await db.get(Chat, chat_id)
+        if not chat or chat.family_id != fid:
+            return "", []
+        users = await _recipients_with_view_access(
+            db,
+            family_id=fid,
+            target_id=chat_id,
+            is_18plus=chat.is_18plus,
+            permissions_loader=effective_permissions_for_chats,
+        )
+        return chat.name, users
+
+
+async def active_list(fid: UUID, uid: UUID, ws: WebSocket):
+    async with _state(fid, readonly=True) as calls:
+        visible = []
+        for call in calls.values():
+            _, users = await _audience(fid, call.chat_id)
+            if uid in users:
+                visible.append(call.event("state"))
+        await ws.send_json({"type": "call:active_list", "calls": visible})
+
+
+async def _end(fid, calls, call, users, reason):
+    from app.routers.chats import _msg_to_dict
+
+    calls.pop(call.call_id)
+    if call.answered_at is None:
+        text = "Пропущенный звонок"
+    else:
+        minutes, seconds = divmod(max(0, int(time() - call.answered_at)), 60)
+        text = f"Голосовой звонок · {minutes:02}:{seconds:02}"
+    async with AsyncSessionLocal() as db:
+        if await db.get(Chat, call.chat_id):
+            msg = Message(chat_id=call.chat_id, author_id=None, text=text)
+            db.add(msg)
+            await db.flush()
+            await db.refresh(msg, ["author"])
+            payload = _msg_to_dict(msg)
+            await db.commit()
+            await ws_manager.broadcast_to_chat(
+                call.chat_id, {"type": "new_message", "message": payload}
+            )
+    await ws_manager.broadcast_to_family_users(
+        fid, users, call.event("ended", reason=reason)
+    )
+
+
+async def _leave(fid, calls, call, uid, users):
+    del call.participants[uid]
+    await ws_manager.broadcast_to_family_users(
+        fid, users, call.event("participant_left", user_id=str(uid))
+    )
+    if not call.participants:
+        await _end(fid, calls, call, users, "empty")
+
+
+async def _expire(fid, cid, uid=None, connection=None):
+    await asyncio.sleep(GRACE_SECONDS if uid else RING_SECONDS)
+    async with _state(fid) as calls:
+        call = calls.get(cid)
+        if not call:
+            return
+        if uid:
+            participant = call.participants.get(uid)
+            if (
+                participant
+                and participant.disconnected
+                and participant.connection == connection
+            ):
+                _, users = await _audience(fid, call.chat_id)
+                await _leave(fid, calls, call, uid, users)
+        elif call.answered_at is None:
+            _, users = await _audience(fid, call.chat_id)
+            await _end(fid, calls, call, users, "timeout")
+
+
+def _schedule(*args):
+    task = asyncio.create_task(_expire(*args))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+async def disconnect(fid, uid, ws):
+    if not getattr(ws.state, "call_id", None):
+        return
+    async with _state(fid) as calls:
+        call = calls.get(ws.state.call_id)
+        participant = call and call.participants.get(uid)
+        if participant and participant.connection == ws.state.call_connection:
+            participant.disconnected = True
+            _schedule(fid, call.call_id, uid, participant.connection)
+
+
+async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
+    async def error(message):
+        await ws.send_json({"type": "call:error", "message": message})
+
+    if len(raw) > 65536:
+        return await error("Слишком большое сообщение")
+    try:
+        cmd = json.loads(raw)
+        kind = cmd.get("type") if isinstance(cmd, dict) else None
+        if not isinstance(kind, str) or not kind.startswith("call:"):
+            return
+        key = UUID(str(cmd["chat_id" if kind == "call:start" else "call_id"]))
+        if kind == "call:signal":
+            target = UUID(str(cmd["target_user_id"]))
+            data = cmd.get("data")
+            if not isinstance(data, dict) or data.get("type") not in (
+                "offer",
+                "answer",
+                "ice_candidate",
+            ):
+                raise ValueError
+            if data["type"] == "ice_candidate":
+                candidate = data.get("candidate")
+                if not isinstance(candidate, dict) or not isinstance(
+                    candidate.get("candidate"), str
+                ):
+                    raise ValueError
+            elif not isinstance(data.get("sdp"), str):
+                raise ValueError
+    except (ValueError, KeyError, RecursionError):
+        return await error("Некорректная команда звонка")
+
+    connection = ws.state.call_connection
+    async with _state(fid, readonly=kind == "call:signal") as calls:
+        if kind == "call:start":
+            call = next((c for c in calls.values() if c.chat_id == key), None)
+            chat_id = key
+        else:
+            call = calls.get(key)
+            if not call:
+                return await error("Звонок недоступен")
+            chat_id = call.chat_id
+
+        participant = call and call.participants.get(uid)
+        if kind == "call:signal":
+            peer = call.participants.get(target)
+            if (
+                not participant
+                or participant.connection != connection
+                or not peer
+                or target == uid
+            ):
+                return await error("Участник недоступен")
+            return await ws_manager.broadcast_to_family_users(
+                fid,
+                [target],
+                {
+                    "type": kind,
+                    "call_id": str(key),
+                    "from_user_id": str(uid),
+                    "data": data,
+                },
+                connection_id=peer.connection,
+            )
+
+        name, users = await _audience(fid, chat_id)
+        if uid not in users and kind != "call:leave":
+            return await error("Нет доступа к чату")
+        if kind in ("call:start", "call:join"):
+            if any(uid in c.participants and c is not call for c in calls.values()):
+                return await error("Сначала завершите текущий звонок")
+            if (
+                participant
+                and participant.connection != connection
+                and not participant.disconnected
+            ):
+                return await error("Звонок уже открыт на другом устройстве")
+            created = call is None
+            if created:
+                call = Call(
+                    call_id=uuid4(), chat_id=chat_id, chat_name=name, started_at=time()
+                )
+                calls[call.call_id] = call
+                _schedule(fid, call.call_id)
+            if not participant and len(call.participants) >= LIMIT:
+                return await error("В звонке уже 6 участников")
+            call.participants[uid] = Participant(
+                connection=connection, muted=cmd.get("muted") is True
+            )
+            ws.state.call_id = call.call_id
+            if len(call.participants) > 1 and not call.answered_at:
+                call.answered_at = time()
+            await ws.send_json(
+                call.event("joined", ice_servers=settings.ice_servers_json)
+            )
+            others = [user for user in users if user != uid]
+            event = (
+                call.event("incoming", from_user_id=str(uid))
+                if created
+                else call.event("participant_joined", user_id=str(uid))
+            )
+            await ws_manager.broadcast_to_family_users(fid, others, event)
+        elif kind == "call:decline" and not participant:
+            await ws_manager.broadcast_to_family_users(
+                fid, [uid], call.event("declined", user_id=str(uid))
+            )
+        elif not participant or participant.connection != connection:
+            return await error("Вы не участвуете в звонке")
+        elif kind == "call:leave":
+            await _leave(fid, calls, call, uid, users)
+            ws.state.call_id = None
+        elif kind == "call:mute" and isinstance(cmd.get("muted"), bool):
+            participant.muted = cmd["muted"]
+            await ws_manager.broadcast_to_family_users(
+                fid,
+                users,
+                call.event(
+                    "participant_muted", user_id=str(uid), muted=participant.muted
+                ),
+            )
+        else:
+            await error("Некорректная команда звонка")

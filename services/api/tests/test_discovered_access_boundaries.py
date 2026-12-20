@@ -3,8 +3,9 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import Response
 
+from app.core.config import settings
+from app.core.storage import storage
 from app.models.reminder import Reminder, RepeatRule
 from app.models.time_capsule import TimeCapsule, TimeCapsuleEntry
 
@@ -51,9 +52,10 @@ async def test_member_cannot_toggle_another_users_shared_reminder(db, client):
     assert reminder.is_done is True
 
 
-async def test_member_cannot_download_another_users_sealed_capsule_attachment(
-    db, client, monkeypatch
+async def test_legacy_capsule_attachment_is_sealed_for_author_and_member(
+    db, client, monkeypatch, tmp_path
 ):
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
     owner = await make_user(db, "capsule_attachment_owner")
     member = await make_user(db, "capsule_attachment_member")
     family = await make_family(db, owner)
@@ -87,22 +89,14 @@ async def test_member_cannot_download_another_users_sealed_capsule_attachment(
     )
     await db.flush()
 
-    async def fake_serve(_stored_url: str):
-        return Response(content=b"secret", media_type="image/jpeg")
-
-    monkeypatch.setattr("app.routers.uploads._serve", fake_serve)
-
-    response = await client.get(
-        attachment_url,
-        headers=auth(token_for(member)),
-    )
-
-    assert response.status_code == 403, response.text
-
-    own = await client.get(attachment_url, headers=auth(token_for(owner)))
-    assert own.status_code == 200 and own.content == b"secret"
+    await storage.save(f"{family.id}/{filename}", b"secret", "image/jpeg")
+    for user in (owner, member):
+        response = await client.get(attachment_url, headers=auth(token_for(user)))
+        assert response.status_code == 403, response.text
 
     capsule.unlock_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     await db.flush()
-    opened = await client.get(attachment_url, headers=auth(token_for(member)))
-    assert opened.status_code == 200 and opened.content == b"secret"
+    for user in (owner, member):
+        opened = await client.get(attachment_url, headers=auth(token_for(user)))
+        assert opened.status_code == 200 and opened.content == b"secret"
+        assert "no-store" in opened.headers["cache-control"]

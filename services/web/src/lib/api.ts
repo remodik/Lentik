@@ -1443,14 +1443,20 @@ export type TimeCapsuleEntry = {
 
 export type TimeCapsuleDetail = TimeCapsule & {
   entries: TimeCapsuleEntry[];
+  your_sealed_entries: Pick<TimeCapsuleEntry, "id" | "created_at">[];
 };
 
 export function getCapsules(familyId: string) {
   return request<TimeCapsule[]>(`/families/${familyId}/capsules`);
 }
 
-export function getCapsule(familyId: string, capsuleId: string) {
-  return request<TimeCapsuleDetail>(`/families/${familyId}/capsules/${capsuleId}`);
+export function getCapsule(
+  familyId: string,
+  capsuleId: string,
+  { includeEntries = true, signal }: { includeEntries?: boolean; signal?: AbortSignal } = {},
+) {
+  const path = `/families/${familyId}/capsules/${capsuleId}`;
+  return request<TimeCapsuleDetail>(includeEntries ? path : `${path}?include_entries=false`, { signal });
 }
 
 export function createCapsule(

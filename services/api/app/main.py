@@ -258,8 +258,15 @@ def create_app() -> FastAPI:
 
     @app_.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("Необработанная ошибка API (%s)", request.method, exc_info=exc)
-        return JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
+        logger.error("Необработанная ошибка API (%s %s)", request.method, request.url.path, exc_info=exc)
+        # Starlette вызывает обработчик 500 за пределами CORSMiddleware.
+        response = JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
+        response.headers.add_vary_header("Origin")
+        origin = request.headers.get("origin")
+        if origin and origin in settings.cors_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+        return response
 
     app_.include_router(uploads_router)
     app_.include_router(auth_router)

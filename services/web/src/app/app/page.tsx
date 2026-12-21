@@ -39,6 +39,7 @@ import ChatView from "@/components/ChatView";
 import ChatSettingsModal from "@/components/ChatSettingsModal";
 import GalleryView from "@/components/GalleryView";
 import FilesView from "@/components/FilesView";
+import AchievementsView from "@/components/AchievementsView";
 import MembersList from "@/components/MembersList";
 import CalendarView from "@/components/CalendarView";
 import ChannelsView from "@/components/ChannelsView";
@@ -81,6 +82,7 @@ export default function AppPage() {
       "files",
       "calendar",
       "members",
+      "achievements",
       "channels",
       "notes",
       "budget",
@@ -787,6 +789,9 @@ export default function AppPage() {
       )}
       {section === "reminders" && (
         <RemindersView familyId={familyId} meId={me.id} />
+      )}
+      {section === "achievements" && (
+        <AchievementsView key={familyId} familyId={familyId} />
       )}
       {section === "members" && (
         <MembersList family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />

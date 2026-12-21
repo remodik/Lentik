@@ -39,6 +39,44 @@ async function request<T>(
   return (normalizeUrls ? normalizeApiPayload(payload) : payload) as T;
 }
 
+export type AchievementProgress = {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  current: number;
+  target: number;
+  unlocked_at: string | null;
+};
+
+export type FamilyAchievements = {
+  catalog: AchievementProgress[];
+  leaderboard: {
+    user_id: string;
+    display_name: string;
+    avatar_url: string | null;
+    badges: { achievement_id: string; unlocked_at: string }[];
+  }[];
+};
+
+export type RecentAchievementBadge = {
+  achievement_id: string;
+  unlocked_at: string;
+  name: string;
+  icon: string;
+};
+
+export function getRecentAchievements(familyId: string, userId: string, signal?: AbortSignal) {
+  return request<RecentAchievementBadge[]>(
+    `/families/${familyId}/achievements/members/${userId}/recent`,
+    { signal },
+  );
+}
+
+export function getAchievements(familyId: string, signal?: AbortSignal) {
+  return request<FamilyAchievements>(`/families/${familyId}/achievements`, { signal });
+}
+
 export function register(
   display_name: string,
   username: string,

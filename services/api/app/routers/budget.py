@@ -13,6 +13,7 @@ from app.auth.deps import get_current_user
 from app.core.rate_limit import expense_create_limiter
 from app.core.permissions import Perm, has_perm
 from app.db.deps import get_db
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 from app.models.budget_transaction import (
     BudgetTransaction,
@@ -257,6 +258,7 @@ async def create_transaction(
                 ]
             )
 
+    await evaluate_achievements(db, family_id, user.id, metric="budget")
     await db.commit()
 
     loaded = await _load_tx(db, tx.id)

@@ -29,6 +29,7 @@ from app.core.jwt import COOKIE_NAME, decode_access_token
 from app.core.ws_tickets import ws_ticket_store
 from app.db.deps import get_db
 from app.db.session import AsyncSessionLocal
+from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
 from app.services.moderation import enforce_message_content, get_settings
@@ -907,6 +908,7 @@ async def send_message(
     db.add(msg)
     await db.flush()
     await db.refresh(msg, ["author"])
+    await evaluate_achievements(db, family_id, user.id, metric="messages")
     await db.commit()
 
     msg_dict = _msg_to_dict(msg)
@@ -1029,6 +1031,7 @@ async def send_message_with_attachments(
     db.add(msg)
     await db.flush()
     await db.refresh(msg, ["author"])
+    await evaluate_achievements(db, family_id, user.id, metric="messages")
     await db.commit()
 
     msg_dict = _msg_to_dict(msg)
@@ -1130,6 +1133,7 @@ async def send_voice_message(
     db.add(msg)
     await db.flush()
     await db.refresh(msg, ["author"])
+    await evaluate_achievements(db, family_id, user.id, metric="messages")
     await db.commit()
 
     msg_dict = _msg_to_dict(msg)

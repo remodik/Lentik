@@ -1,26 +1,34 @@
-"""Отправка Web Push (VAPID) уведомлений.
-
-Включается только при заданных `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` — иначе
-все функции — no-op (приложение работает как раньше, уведомления только по WS).
-
-`pywebpush` синхронный и опциональный (ленивый импорт): без ключей пакет не
-нужен. Отправка идёт в thread-executor, чтобы не блокировать event loop.
-Просроченные подписки (404/410 от push-сервиса) удаляются.
-"""
+"""Отправка Web Push и Expo Push и проверка результатов доставки."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 from uuid import UUID
 
+import httpx
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+
+from app.models.push_subscription import ExpoPushReceipt, PushSubscription
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
+
+_EXPO_API = "https://exp.host/--/api/v2/push"
+_EXPO_CHANNEL = "lentik"
+_RECEIPT_DELAY = timedelta(minutes=15)
+_RECEIPT_RETRY = timedelta(minutes=5)
+_RECEIPT_LIFETIME = timedelta(hours=24)
+_EXPO_PREVIEWS = {
+    "chat": ("Лентик", "Новое сообщение"),
+    "reminder": ("Лентик", "Сработало напоминание"),
+    "calendar": ("Лентик", "Скоро событие в календаре"),
+}
 
 
 def is_push_enabled() -> bool:
@@ -95,6 +103,25 @@ async def _recipients_with_view_access(
     return recipients
 
 
+async def recipients_for_channel(
+    db,
+    *,
+    family_id: UUID,
+    channel_id: UUID,
+    is_18plus: bool,
+) -> list[UUID]:
+    """Получатели события канала с теми же gates, что и HTTP-чтение."""
+    from app.services.roles import effective_permissions_for_channels
+
+    return await _recipients_with_view_access(
+        db,
+        family_id=family_id,
+        target_id=channel_id,
+        is_18plus=is_18plus,
+        permissions_loader=effective_permissions_for_channels,
+    )
+
+
 def _send_one(subscription_info: dict, data: dict) -> int | None:
     """Отправляет один push (синхронно). Возвращает HTTP-статус при ошибке
     push-сервиса (для отбраковки просроченных) или None при успехе."""
@@ -116,59 +143,211 @@ def _send_one(subscription_info: dict, data: dict) -> int | None:
         return None
 
 
-async def send_push_to_users(user_ids: Iterable[UUID], payload: dict) -> None:
-    """Шлёт push всем подпискам перечисленных пользователей. Best-effort:
-    исключения не пробрасываются, просроченные подписки удаляются.
-
-    Открывает СОБСТВЕННУЮ сессию — не вмешивается в транзакцию вызывающего
-    диспетчера (там идёт SELECT ... FOR UPDATE по напоминаниям/событиям)."""
-    if not is_push_enabled():
-        return
-    ids = list(dict.fromkeys(user_ids))  # дедуп, сохраняем UUID
-    if not ids:
-        return
-
+async def _expo_post(client: httpx.AsyncClient, path: str, payload: list | dict):
     try:
-        import pywebpush  # noqa: F401
-    except Exception:  # noqa: BLE001
-        logger.warning(
-            "VAPID-ключи заданы, но пакет pywebpush не установлен — "
-            "push не отправляется. Установите: pip install pywebpush"
+        response = await client.post(f"{_EXPO_API}/{path}", json=payload)
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict) or result.get("errors"):
+            logger.warning("Expo Push %s: ошибка API", path)
+            return None
+        return result.get("data")
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Expo Push %s: HTTP %s", path, exc.response.status_code)
+    except (httpx.RequestError, ValueError) as exc:
+        logger.warning("Expo Push %s: %s", path, type(exc).__name__)
+    return None
+
+
+def _device_not_registered(result: dict) -> bool:
+    if result.get("status") != "error":
+        return False
+    details = result.get("details")
+    error = details.get("error") if isinstance(details, dict) else None
+    if error != "DeviceNotRegistered":
+        logger.warning("Expo Push: ошибка доставки (%s)", error or "неизвестная")
+    return error == "DeviceNotRegistered"
+
+
+async def _delete_expired_subscription(db, subscription_id: UUID, created_at: datetime):
+    await db.execute(
+        delete(PushSubscription).where(
+            PushSubscription.id == subscription_id,
+            PushSubscription.created_at == created_at,
         )
-        return
+    )
 
-    from sqlalchemy import delete, select
 
-    from app.models.push_subscription import PushSubscription
+async def _send_expo(subscriptions: list[PushSubscription], target: dict) -> None:
+    # Содержимое общих чатов и личных напоминаний остаётся внутри приложения.
+    title, body = _EXPO_PREVIEWS.get(target.get("type"), ("Лентик", "Новое уведомление"))
+    async with httpx.AsyncClient(timeout=10) as client:
+        for start in range(0, len(subscriptions), 100):
+            batch = subscriptions[start : start + 100]
+            tickets = await _expo_post(
+                client,
+                "send",
+                [
+                    {
+                        "to": sub.expo_push_token,
+                        "title": title,
+                        "body": body,
+                        "channelId": _EXPO_CHANNEL,
+                        "data": {**target, "userId": str(sub.user_id)},
+                    }
+                    for sub in batch
+                ],
+            )
+            if not isinstance(tickets, list) or len(tickets) != len(batch):
+                if tickets is not None:
+                    logger.warning("Expo Push: неожиданный список результатов отправки")
+                continue
+            now = datetime.now(timezone.utc)
+            async with AsyncSessionLocal() as db:
+                for sub, ticket in zip(batch, tickets, strict=True):
+                    if not isinstance(ticket, dict):
+                        continue
+                    if _device_not_registered(ticket):
+                        await _delete_expired_subscription(db, sub.id, sub.created_at)
+                    elif ticket.get("status") == "ok" and isinstance(ticket.get("id"), str):
+                        # Токен мог сменить владельца или быть удалён во время HTTP-запроса.
+                        active_id = await db.scalar(
+                            select(PushSubscription.id)
+                            .where(
+                                PushSubscription.id == sub.id,
+                                PushSubscription.created_at == sub.created_at,
+                            )
+                            .with_for_update(read=True)
+                        )
+                        if active_id is not None:
+                            await db.execute(
+                                insert(ExpoPushReceipt)
+                                .values(
+                                    id=ticket["id"],
+                                    subscription_id=active_id,
+                                    subscription_created_at=sub.created_at,
+                                    check_after=now + _RECEIPT_DELAY,
+                                    expires_at=now + _RECEIPT_LIFETIME,
+                                )
+                                .on_conflict_do_nothing()
+                            )
+                await db.commit()
 
+
+async def _check_expo_receipts() -> None:
+    now = datetime.now(timezone.utc)
     async with AsyncSessionLocal() as db:
-        subs = (
+        await db.execute(delete(ExpoPushReceipt).where(ExpoPushReceipt.expires_at <= now))
+        pending = (
             await db.scalars(
-                select(PushSubscription).where(PushSubscription.user_id.in_(ids))
+                select(ExpoPushReceipt)
+                .where(ExpoPushReceipt.check_after <= now)
+                .order_by(ExpoPushReceipt.check_after)
+                .limit(1000)
+                .with_for_update(skip_locked=True)
             )
         ).all()
-        if not subs:
-            return
-
-        loop = asyncio.get_running_loop()
-        gone: list[str] = []
-
-        async def _handle(sub: PushSubscription) -> None:
-            info = {
-                "endpoint": sub.endpoint,
-                "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
-            }
-            status = await loop.run_in_executor(None, _send_one, info, payload)
-            if status in (404, 410):
-                gone.append(sub.endpoint)
-
-        await asyncio.gather(*(_handle(s) for s in subs), return_exceptions=True)
-
-        if gone:
+        receipts = {
+            row.id: (row.subscription_id, row.subscription_created_at) for row in pending
+        }
+        if receipts:
             await db.execute(
-                delete(PushSubscription).where(PushSubscription.endpoint.in_(gone))
+                update(ExpoPushReceipt)
+                .where(ExpoPushReceipt.id.in_(receipts))
+                .values(check_after=now + _RECEIPT_RETRY)
             )
+        await db.commit()
+
+    if not receipts:
+        return
+    async with httpx.AsyncClient(timeout=10) as client:
+        results = await _expo_post(client, "getReceipts", {"ids": list(receipts)})
+    if not isinstance(results, dict):
+        return
+    async with AsyncSessionLocal() as db:
+        checked = []
+        for receipt_id, (subscription_id, created_at) in receipts.items():
+            result = results.get(receipt_id)
+            if not isinstance(result, dict) or result.get("status") not in ("ok", "error"):
+                continue
+            if _device_not_registered(result):
+                await _delete_expired_subscription(db, subscription_id, created_at)
+            checked.append(receipt_id)
+        if checked:
+            await db.execute(delete(ExpoPushReceipt).where(ExpoPushReceipt.id.in_(checked)))
+        await db.commit()
+
+
+async def run_expo_receipt_scheduler() -> None:
+    while True:
+        try:
+            await _check_expo_receipts()
+        except Exception:
+            logger.exception("Не удалось проверить результаты доставки Expo Push")
+        await asyncio.sleep(15)
+
+
+async def _send_web(subscriptions: list[PushSubscription], payload: dict) -> None:
+    try:
+        import pywebpush  # noqa: F401
+    except ImportError:
+        logger.warning("Для настроенного Web Push требуется pywebpush")
+        return
+
+    loop = asyncio.get_running_loop()
+    results = await asyncio.gather(
+        *(
+            loop.run_in_executor(
+                None,
+                _send_one,
+                {
+                    "endpoint": sub.endpoint,
+                    "keys": {"p256dh": sub.p256dh, "auth": sub.auth},
+                },
+                payload,
+            )
+            for sub in subscriptions
+        ),
+        return_exceptions=True,
+    )
+    gone = [
+        sub.endpoint
+        for sub, result in zip(subscriptions, results, strict=True)
+        if result in (404, 410)
+    ]
+    if gone:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(PushSubscription).where(PushSubscription.endpoint.in_(gone)))
             await db.commit()
+
+
+async def send_push_to_users(user_ids: Iterable[UUID], payload: dict) -> None:
+    """Отправляет уведомления вне транзакции вызывающего диспетчера."""
+    ids = list(dict.fromkeys(user_ids))
+    if not ids:
+        return
+    web_enabled = is_push_enabled()
+    mobile_target = payload.get("mobile")
+    if not web_enabled and not mobile_target:
+        return
+    query = select(PushSubscription).where(PushSubscription.user_id.in_(ids))
+    if not web_enabled:
+        query = query.where(PushSubscription.expo_push_token.is_not(None))
+    elif not mobile_target:
+        query = query.where(PushSubscription.endpoint.is_not(None))
+    async with AsyncSessionLocal() as db:
+        subscriptions = (await db.scalars(query)).all()
+
+    tasks = []
+    expo = [sub for sub in subscriptions if sub.expo_push_token is not None]
+    web = [sub for sub in subscriptions if sub.endpoint is not None]
+    if mobile_target and expo:
+        tasks.append(_send_expo(expo, mobile_target))
+    if web_enabled and web:
+        tasks.append(_send_web(web, {key: value for key, value in payload.items() if key != "mobile"}))
+    for result in await asyncio.gather(*tasks, return_exceptions=True):
+        if isinstance(result, Exception):
+            logger.error("Не удалось отправить push-уведомления", exc_info=result)
 
 
 async def notify_new_message(
@@ -190,49 +369,26 @@ async def notify_new_message(
     Получателей фильтруем по тем же правилам, что и на чтение (VIEW_CHANNEL,
     возрастной ценз 18+) — иначе push сам стал бы утечкой факта существования
     сообщения тем, кому чат не должен быть виден."""
-    if not is_push_enabled():
-        return
-
-    from sqlalchemy import select
-
-    from app.core.permissions import Perm, has_perm
-    from app.models.membership import Membership
-    from app.models.user import User
     from app.services.roles import effective_permissions_for_chats
 
     async with AsyncSessionLocal() as db:
-        rows = (
-            await db.execute(
-                select(Membership, User)
-                .join(User, User.id == Membership.user_id)
-                .where(
-                    Membership.family_id == family_id,
-                    Membership.user_id != exclude_user_id,
-                )
-            )
-        ).all()
-        if not rows:
-            return
-
-        recipients: list[UUID] = []
-        today = datetime.now(timezone.utc).date()
-        for m, u in rows:
-            is_owner = m.role.value == "owner"
-            if is_18plus and not is_owner:
-                bd = u.birthday
-                if bd is None:
-                    continue
-                age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
-                if age < 18:
-                    continue
-            if not is_owner:
-                perms = await effective_permissions_for_chats(db, m, [chat_id])
-                if not has_perm(perms.get(chat_id, 0), Perm.VIEW_CHANNEL):
-                    continue
-            recipients.append(m.user_id)
+        recipients = await _recipients_with_view_access(
+            db,
+            family_id=family_id,
+            target_id=chat_id,
+            is_18plus=is_18plus,
+            permissions_loader=effective_permissions_for_chats,
+            exclude_user_id=exclude_user_id,
+        )
 
     if recipients:
         await send_push_to_users(
             recipients,
-            {"title": title, "body": body, "tag": f"chat-{chat_id}", "url": "/"},
+            {
+                "title": title,
+                "body": body,
+                "tag": f"chat-{chat_id}",
+                "url": "/",
+                "mobile": {"type": "chat", "familyId": str(family_id), "chatId": str(chat_id)},
+            },
         )

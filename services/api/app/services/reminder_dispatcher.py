@@ -82,6 +82,7 @@ async def _push_reminder(db, r: Reminder) -> None:
                 "body": r.title,
                 "tag": f"reminder-{r.id}",
                 "url": "/",
+                "mobile": {"type": "reminder", "familyId": str(r.family_id) if r.family_id else None, "reminderId": str(r.id)},
             },
         )
     except Exception:

@@ -25,6 +25,13 @@ export interface AuthResponse {
   access_token: string | null;
 }
 
+export interface TwoFactorChallenge {
+  requires_2fa: true;
+  challenge_token: string;
+}
+
+export type PinLoginResponse = (AuthResponse & { requires_2fa?: false }) | TwoFactorChallenge;
+
 // MyFamilyResponse (app/schemas/me.py)
 export interface MyFamily {
   family_id: string;

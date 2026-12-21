@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.config import settings
+from app.core.storage import storage
 from app.models.time_capsule import TimeCapsule, TimeCapsuleEntry
 
 from .conftest import add_member, auth, make_family, make_user, token_for
@@ -115,3 +116,36 @@ async def test_capsule_contents_and_files_are_sealed_for_everyone(client, db, tm
     other_capsule.unlock_at = capsule.unlock_at
     await db.commit()
     assert (await client.get(urls[0].replace(str(capsule_id), str(other_id)), headers=owner_headers)).status_code == 404
+
+
+async def test_cleanup_failure_preserves_attachment_error(client, db, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    owner = await make_user(db, "capsule_cleanup")
+    family = await make_family(db, owner)
+    headers = auth(token_for(owner))
+    base_url = f"/families/{family.id}/capsules"
+    capsule_id = await _create_capsule(client, base_url, headers)
+    attempted = []
+    delete_by_url = storage.delete_by_url
+
+    async def fail_first_delete(url):
+        attempted.append(url)
+        if len(attempted) == 1:
+            raise OSError("Ошибка удаления")
+        await delete_by_url(url)
+
+    monkeypatch.setattr(storage, "delete_by_url", fail_first_delete)
+    response = await client.post(
+        f"{base_url}/{capsule_id}/entries",
+        headers=headers,
+        files=[
+            ("files", ("first.png", PHOTO, "image/png")),
+            ("files", ("second.png", PHOTO, "image/png")),
+            ("files", ("invalid.exe", b"invalid", "application/octet-stream")),
+        ],
+    )
+
+    assert response.status_code == 415
+    assert ".exe" in response.json()["detail"]
+    assert len(set(attempted)) == 2
+    assert "Не удалось удалить вложение" in caplog.text

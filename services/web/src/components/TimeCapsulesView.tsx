@@ -54,24 +54,44 @@ function isReady(capsule: TimeCapsule, now: number): boolean {
   return capsule.opened || now >= Date.parse(capsule.unlock_at);
 }
 
-export default function TimeCapsulesView({
-  familyId,
-  meId,
-}: {
-  familyId: string;
-  meId: string;
-}) {
+type CapsuleViewProps = { familyId: string; meId: string };
+
+export default function TimeCapsulesView(props: CapsuleViewProps) {
+  return <FamilyCapsules key={props.familyId} {...props} />;
+}
+
+function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
+  const storageKey = `lentik_opened_capsules_${familyId}`;
   const [capsules, setCapsules] = useState<TimeCapsule[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<{ id: string; reveal: boolean; animate: boolean } | null>(null);
-  const [openedIds, setOpenedIds] = useState<Set<string>>(() => new Set());
+  const [openedIds, setOpenedIds] = useState<Set<string>>(() => {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(ids)) return new Set(ids.filter((id) => typeof id === "string"));
+    } catch {
+      // Хранилище недоступно или данные повреждены.
+    }
+    return new Set<string>();
+  });
   const [showCreate, setShowCreate] = useState(false);
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
+    if (!openedIds.size) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(Array.from(openedIds)));
+    } catch {
+      // Без доступа к хранилищу отметки останутся в памяти.
+    }
+  }, [openedIds, storageKey]);
+
+  const hasPending = capsules.some((capsule) => !isReady(capsule, now));
+  useEffect(() => {
+    if (!hasPending) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [hasPending]);
 
   const markOpened = useCallback((id: string) => {
     setOpenedIds((ids) => ids.has(id) ? ids : new Set(ids).add(id));
@@ -81,6 +101,7 @@ export default function TimeCapsulesView({
     setLoading(true);
     try {
       setCapsules(await getCapsules(familyId));
+      setNow(Date.now());
     } catch {
       /* ignore */
     } finally {
@@ -90,7 +111,6 @@ export default function TimeCapsulesView({
 
   useEffect(() => {
     void load();
-    setSelected(null);
   }, [load]);
 
   if (selected) {

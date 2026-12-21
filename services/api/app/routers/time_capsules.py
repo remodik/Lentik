@@ -319,7 +319,10 @@ async def add_entry(
         await db.commit()
     except Exception:
         for item in attachments:
-            await storage.delete_by_url(item["url"])
+            try:
+                await storage.delete_by_url(item["url"])
+            except Exception:
+                logger.warning("Не удалось удалить вложение при откате записи капсулы", exc_info=True)
         raise
     return CapsuleEntryCreateResult(id=entry_id)
 

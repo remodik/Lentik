@@ -235,3 +235,11 @@ npx tsc --noEmit            # проверить типы
 
 > Рантайм-безопасность мобильного клиента обеспечена иначе: JWT хранится в `expo-secure-store`
 > (Keychain/Keystore, не в доступном из JS хранилище), а трафик идёт по HTTPS к API.
+
+## Push-уведомления на устройстве
+
+Приложение связано с проектом EAS `@remodiks-team/lentik` через `extra.eas.projectId` в `app.json`. Для Android зарегистрируйте `com.lentik.app` в Firebase и настройте ключ FCM v1 в EAS. Для облачной сборки задайте файловую переменную EAS `GOOGLE_SERVICES_JSON` с клиентской конфигурацией Firebase. Локально положите файл в `mobile/google-services.json` или передайте путь к нему через ту же переменную. Без файла можно собрать приложение, но доставка через FCM не будет настроена. Для iOS нужны учётные данные APNs.
+
+Из `mobile/` запустите `npx eas-cli@latest build --platform android --profile development`. Установите APK на физическое устройство, запустите Metro через `npx expo start --dev-client`, войдите в Лентик и разрешите уведомления.
+
+Проверьте доставку сообщением из другого аккаунта и сработавшим напоминанием. Уведомления содержат краткую подпись, а содержимое загружается после открытия приложения. [Настройка Expo Push](https://docs.expo.dev/push-notifications/push-notifications-setup/)

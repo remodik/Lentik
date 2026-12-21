@@ -14,6 +14,7 @@ import {
   register as apiRegister,
   logout as apiLogout,
 } from "../api/auth";
+import { startPushRegistration, stopPushRegistration } from "../push";
 import type { Me, TwoFactorChallenge } from "../api/types";
 
 interface AuthContextValue {
@@ -48,6 +49,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void checkAuth();
   }, []);
+
+  const signedInUserId = user?.id;
+  useEffect(() => {
+    if (signedInUserId) return startPushRegistration();
+  }, [signedInUserId]);
 
   const checkAuth = async () => {
     try {
@@ -90,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    await stopPushRegistration().catch(() => {});
     try {
       await apiLogout();
     } catch {}

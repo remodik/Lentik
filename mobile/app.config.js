@@ -1,9 +1,16 @@
+const { existsSync } = require("node:fs");
 const fs = require("node:fs/promises");
 const { isIPv4 } = require("node:net");
 const path = require("node:path");
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require("expo/config-plugins");
 
 module.exports = ({ config }) => {
+  const googleServices = process.env.GOOGLE_SERVICES_JSON ||
+    (existsSync(path.join(__dirname, "google-services.json")) ? "./google-services.json" : undefined);
+  if (googleServices) {
+    config.android = { ...config.android, googleServicesFile: googleServices };
+  }
+
   const apiBase = process.env.EXPO_PUBLIC_API_BASE_URL;
   const apiUrl = apiBase ? new URL(apiBase) : null;
   if (!apiUrl || apiUrl.protocol !== "http:") return config;

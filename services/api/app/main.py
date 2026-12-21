@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -49,6 +50,7 @@ from app.routers.reminders import (
     family_router as reminders_family_router,
     reminder_router as reminders_reminder_router,
 )
+from app.services.push import run_expo_receipt_scheduler
 from app.services.calendar_reminders import (
     start_calendar_reminder_scheduler,
     stop_calendar_reminder_scheduler,
@@ -142,7 +144,6 @@ async def _seed_developer() -> None:
 
 async def _auto_migrate() -> None:
     try:
-        import asyncio
         from alembic.config import Config
         from alembic import command
 
@@ -202,6 +203,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         )
         await db.commit()
 
+    expo_receipt_task = None
     try:
         # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
         await ws_manager.start()
@@ -211,9 +213,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await start_calendar_reminder_scheduler()
             await start_capsule_scheduler()
             await start_preset_scheduler()
+            expo_receipt_task = asyncio.create_task(run_expo_receipt_scheduler())
 
         yield
     finally:
+        if expo_receipt_task is not None:
+            expo_receipt_task.cancel()
+            await asyncio.gather(expo_receipt_task, return_exceptions=True)
         await stop_calendar_reminder_scheduler()
         await stop_reminder_scheduler()
         await stop_capsule_scheduler()

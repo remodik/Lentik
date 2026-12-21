@@ -90,6 +90,10 @@ async def dispatch_due_calendar_reminders() -> int:
                                 "body": f"{event.title} — {offset_label}",
                                 "tag": f"calendar-{event.id}",
                                 "url": "/",
+                                "mobile": {
+                                    "type": "calendar", "familyId": str(event.family_id),
+                                    "startsAt": event.starts_at.isoformat(),
+                                },
                             },
                         )
                 except Exception:

@@ -10,7 +10,8 @@ const ts = require("typescript");
 function load(file, modules) {
   const source = readFileSync(join(__dirname, "../src", file), "utf8");
   const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    fileName: file,
+    compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   });
   const result = {};
   new Function("require", "exports", outputText)((name) => {
@@ -105,7 +106,7 @@ test("холодный старт, смена семьи, фильтрация �
   let root;
   await act(async () => { root = create(React.createElement(Screen)); });
   assert.equal(routes[0][0], "Main");
-  assert.deepEqual(routes[0][1].params.params, { familyId, chatId, chatName: "Чат" });
+  assert.deepEqual(routes[0][1].params.params, { familyId, chatId, chatName: "Чат", pushKey: "1:1" });
   await act(async () => listener(initial));
   await act(async () => listener(response("2", { userId: "other", type: "reminder", reminderId })));
   await act(async () => listener(response("3", { type: "calendar", familyId, startsAt })));
@@ -113,4 +114,52 @@ test("холодный старт, смена семьи, фильтрация �
   assert.deepEqual(routes.slice(1), [["Calendar", { startsAt }], ["PushReminder", { reminderId }]]);
   await act(async () => root.unmount());
   assert.equal(listener, null);
+});
+
+test("длинный чат сразу показывает последнюю строку и обновляется при повторном push", async (t) => {
+  let socket;
+  const original = global.WebSocket;
+  global.WebSocket = class {
+    constructor() { socket = this; }
+    close() {}
+  };
+  t.after(() => { global.WebSocket = original; });
+  const history = Array.from({ length: 50 }, (_, i) => ({ id: String(i), text: "строка\n".repeat(i % 5 + 1) }));
+  const { default: Chat } = load("screens/ChatScreen.tsx", {
+    react: React,
+    "react-native": {
+      View: "View", Text: "Text", FlatList: "FlatList", TextInput: "TextInput",
+      TouchableOpacity: "TouchableOpacity", ActivityIndicator: "ActivityIndicator",
+      KeyboardAvoidingView: "KeyboardAvoidingView", Platform: { OS: "android" },
+      StyleSheet: { create: (styles) => styles },
+    },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+    "@expo/vector-icons": { Ionicons: "Ionicons" },
+    "../api/chats": { getMessages: async () => ({ data: history.slice(-50) }) },
+    "../api/auth": { getWsTicket: async () => "ticket" },
+    "../api/errors": {}, "../config": { API_BASE_URL: "https://example.test" },
+    "../context/AuthContext": { useAuth: () => ({ user: { id: "me" } }) },
+    "../components/MessageBubble": "MessageBubble",
+    "../theme": load("theme.ts", {}),
+  });
+  const screen = (pushKey) => React.createElement(Chat, {
+    route: { params: { chatId: "chat", familyId: "family", chatName: "Чат", pushKey } },
+  });
+  let root;
+  await act(async () => { root = create(screen("first")); });
+  const list = () => root.root.findByType("FlatList");
+  const first = list();
+  assert.equal(first.props.inverted, true);
+  assert.deepEqual(first.props.data, history.slice().reverse());
+  history.push({ id: "50", text: "Новое сообщение" });
+  await act(async () => { root.update(screen("second")); });
+  assert.notEqual(list(), first);
+  assert.equal(list().props.data[0].id, "50");
+  const event = { data: JSON.stringify({ type: "new_message", message: { id: "51", text: "Онлайн" } }) };
+  await act(async () => {
+    socket.onmessage(event);
+    socket.onmessage(event);
+  });
+  assert.deepEqual(list().props.data.slice(0, 3).map((item) => item.id), ["51", "50", "49"]);
+  await act(async () => root.unmount());
 });

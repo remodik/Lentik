@@ -27,29 +27,37 @@ import type { ChatStackParamList } from "../navigation/types";
 type Props = NativeStackScreenProps<ChatStackParamList, "Chat">;
 
 export default function ChatScreen({ route, navigation }: Props) {
-  const { chatId, chatName, familyId } = route.params;
+  const { chatId, chatName, familyId, pushKey } = route.params;
   const { user } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
-  const flatListRef = useRef<FlatList<Message>>(null);
+  const loadId = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Экран размонтирован, пока летел async getWsTicket(): не открываем сокет.
   const cancelledRef = useRef(false);
 
   const loadMessages = useCallback(async () => {
+    const id = ++loadId.current;
     try {
       const { data } = await getMessages(familyId, chatId);
-      setMessages(data);
+      // У инвертированного списка нулевая позиция внизу даже до измерения строк.
+      if (id === loadId.current) setMessages(data.slice().reverse());
     } catch {
       // Тихая ошибка
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   }, [familyId, chatId]);
+
+  // Навигатор переиспользует экран того же чата. При новом нажатии обновляем историю.
+  useEffect(() => {
+    void loadMessages();
+    return () => { loadId.current++; };
+  }, [loadMessages, pushKey]);
 
   // Подключение WebSocket. Бэкенд для WS принимает cookie или ?ticket= (НЕ ?token=),
   // поэтому берём одноразовый тикет по Bearer и подключаемся с ним.
@@ -88,7 +96,8 @@ export default function ChatScreen({ route, navigation }: Props) {
         try {
           const payload = JSON.parse(raw);
           if (payload.type === "new_message") {
-            setMessages((prev) => [...prev, payload.message as Message]);
+            const message = payload.message as Message;
+            setMessages((prev) => prev.some((item) => item.id === message.id) ? prev : [message, ...prev]);
           } else if (payload.type === "message_deleted") {
             setMessages((prev) => prev.filter((m) => m.id !== payload.message_id));
           } else if (payload.type === "message_edited") {
@@ -113,7 +122,6 @@ export default function ChatScreen({ route, navigation }: Props) {
 
   useEffect(() => {
     cancelledRef.current = false;
-    void loadMessages();
     void connectWs();
     return () => {
       cancelledRef.current = true;
@@ -176,17 +184,14 @@ export default function ChatScreen({ route, navigation }: Props) {
           </View>
         ) : (
           <FlatList
-            ref={flatListRef}
+            key={pushKey}
+            inverted
             data={messages}
             keyExtractor={(m) => m.id}
             renderItem={({ item }) => (
               <MessageBubble message={item} isOwn={item.author_id === user?.id} />
             )}
             contentContainerStyle={styles.messageList}
-            onContentSizeChange={() =>
-              flatListRef.current?.scrollToEnd({ animated: false })
-            }
-            onLayout={() => flatListRef.current?.scrollToEnd({ animated: false })}
             showsVerticalScrollIndicator={false}
           />
         )}

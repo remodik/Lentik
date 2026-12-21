@@ -10,7 +10,7 @@ import { supportsPush } from "../push";
 import type { RootStackParamList } from "./types";
 
 type Destination =
-  | { type: "chat"; familyId: string; chatId: string; chatName: string }
+  | { type: "chat"; familyId: string; chatId: string; chatName: string; pushKey: string }
   | { type: "calendar"; familyId: string; startsAt: string }
   | { type: "reminder"; reminderId: string };
 
@@ -56,7 +56,7 @@ export function usePushNavigation() {
           const { data: chats } = await listChats(targetFamily);
           const chat = chats.find((item) => item.id === chatId);
           if (!chat) throw new Error();
-          destination = { type: "chat", familyId: targetFamily, chatId, chatName: chat.name };
+          destination = { type: "chat", familyId: targetFamily, chatId, chatName: chat.name, pushKey: key };
         } else if (data.type === "calendar" && typeof data.startsAt === "string" &&
                    Number.isFinite(Date.parse(data.startsAt))) {
           destination = { type: "calendar", familyId: targetFamily, startsAt: data.startsAt };
@@ -95,10 +95,10 @@ export function usePushNavigation() {
     const { destination } = pending;
     if ("familyId" in destination && destination.familyId !== familyId) return;
     if (destination.type === "chat") {
-      const { chatId, chatName, familyId: chatFamilyId } = destination;
+      const { chatId, chatName, pushKey, familyId: chatFamilyId } = destination;
       navigation.navigate("Main", {
         screen: "Chats",
-        params: { screen: "Chat", params: { chatId, chatName, familyId: chatFamilyId }, initial: false },
+        params: { screen: "Chat", params: { chatId, chatName, pushKey, familyId: chatFamilyId }, initial: false },
       });
     } else if (destination.type === "calendar") {
       navigation.navigate("Calendar", { startsAt: destination.startsAt });

@@ -14,7 +14,7 @@ export type RootStackParamList = {
 
 export type ChatStackParamList = {
   ChatsList: undefined;
-  Chat: { chatId: string; chatName: string; familyId: string };
+  Chat: { chatId: string; chatName: string; familyId: string; pushKey?: string };
 };
 
 export type MainTabParamList = {

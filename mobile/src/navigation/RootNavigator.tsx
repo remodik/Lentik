@@ -21,6 +21,8 @@ import ChatScreen from "../screens/ChatScreen";
 import GalleryScreen from "../screens/GalleryScreen";
 import BudgetScreen from "../screens/BudgetScreen";
 import RemindersScreen from "../screens/RemindersScreen";
+import CalendarScreen from "../screens/CalendarScreen";
+import NotesScreen from "../screens/NotesScreen";
 import ProfileScreen from "../screens/ProfileScreen";
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -82,10 +84,10 @@ export default function RootNavigator() {
   const { user, loading } = useAuth();
   const { currentFamily, familyLoaded, clearFamily } = useFamily();
 
-  // Очищаем семью при выходе
+  // Сохраняем выбранную семью, пока восстанавливается сессия.
   useEffect(() => {
-    if (!user) void clearFamily();
-  }, [user]);
+    if (!loading && familyLoaded && !user && currentFamily) void clearFamily();
+  }, [loading, familyLoaded, user, currentFamily, clearFamily]);
 
   if (loading || !familyLoaded) {
     return (
@@ -114,7 +116,11 @@ export default function RootNavigator() {
       ) : !currentFamily ? (
         <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
       ) : (
-        <RootStack.Screen name="Main" component={MainTabs} />
+        <RootStack.Group navigationKey={currentFamily.family_id}>
+          <RootStack.Screen name="Main" component={MainTabs} />
+          <RootStack.Screen name="Calendar" component={CalendarScreen} />
+          <RootStack.Screen name="Notes" component={NotesScreen} />
+        </RootStack.Group>
       )}
     </RootStack.Navigator>
   );

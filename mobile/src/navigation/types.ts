@@ -5,6 +5,8 @@ export type RootStackParamList = {
   Register: undefined;
   FamilySelect: undefined;
   Main: undefined;
+  Calendar: { startsAt?: string } | undefined;
+  Notes: undefined;
 };
 
 export type ChatStackParamList = {

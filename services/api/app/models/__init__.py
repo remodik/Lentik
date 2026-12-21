@@ -31,6 +31,8 @@ from .time_capsule import TimeCapsule, TimeCapsuleEntry
 from .family_moderation_settings import FamilyModerationSettings
 from .login_throttle import LoginThrottle
 from .user import User
+from .shopping import ShoppingItem, ShoppingList
+from .wishlist import WishlistItem
 
 __all__ = [
     "BudgetTransaction",
@@ -75,4 +77,7 @@ __all__ = [
     "TimeCapsuleEntry",
     "FamilyModerationSettings",
     "LoginThrottle",
+    "WishlistItem",
+    "ShoppingList",
+    "ShoppingItem",
 ]

@@ -228,13 +228,13 @@ export function useNotifications(
   const [allNotifications, setAll] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
 
-  const { onShoppingRefresh } = options ?? {};
   const callHandler = useRef<((data: WsPayload) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const familyIdRef = useRef(familyId);
   const meRef = useRef(meUsername);
+  const onShoppingRefreshRef = useRef(options?.onShoppingRefresh);
   const onPresenceUpdateRef = useRef<((event: PresenceUpdateEvent) => void) | undefined>(
     undefined,
   );
@@ -246,6 +246,10 @@ export function useNotifications(
     familyIdRef.current = familyId;
     meRef.current = meUsername;
   }, [familyId, meUsername]);
+
+  useEffect(() => {
+    onShoppingRefreshRef.current = options?.onShoppingRefresh;
+  }, [options?.onShoppingRefresh]);
 
   useEffect(() => {
     onPresenceUpdateRef.current = options?.onPresenceUpdate;
@@ -305,7 +309,7 @@ export function useNotifications(
       ws.onopen = () => {
         if (!alive) return;
         startPing(ws);
-        onShoppingRefresh?.();
+        onShoppingRefreshRef.current?.();
       };
 
       ws.onmessage = (e) => {
@@ -333,7 +337,7 @@ export function useNotifications(
         }
 
         if (d.type === "shopping_lists_changed") {
-          onShoppingRefresh?.();
+          onShoppingRefreshRef.current?.();
           return;
         }
 
@@ -383,7 +387,7 @@ export function useNotifications(
       try { wsRef.current?.close(); } catch {}
       wsRef.current = null;
     };
-  }, [familyId, onShoppingRefresh]);
+  }, [familyId]);
 
   function dismiss(id: string) {
     clearToastTimeout(id);

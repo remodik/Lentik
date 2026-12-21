@@ -46,16 +46,19 @@ function useActions() {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function run(action: () => Promise<unknown>, onSuccess?: () => void) {
+  async function run(
+    action: () => Promise<unknown>,
+    { onSuccess, skipReload }: { onSuccess?: () => void; skipReload?: boolean } = {},
+  ) {
     setBusy(true);
     setError("");
     try {
       await action();
+      if (!skipReload) setRevision((value) => value + 1);
       onSuccess?.();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
-      setRevision((value) => value + 1);
       setBusy(false);
     }
   }
@@ -91,7 +94,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
         event.preventDefault();
         if (actions.busy || confirming) return;
         const data = new FormData(event.currentTarget);
-        void actions.run(() => onSubmit(data), onClose);
+        void actions.run(() => onSubmit(data), { onSuccess: onClose });
       }}>
         {children}
         <Feedback error={actions.error} />
@@ -99,7 +102,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
         <div className="flex flex-wrap gap-2">
           {confirming ? (
             <button type="button" className="ui-btn ui-btn-danger" disabled={actions.busy}
-              onClick={() => { if (onDelete) void actions.run(onDelete, onClose); }}>Подтвердить удаление</button>
+              onClick={() => { if (onDelete) void actions.run(onDelete, { onSuccess: onClose }); }}>Подтвердить удаление</button>
           ) : (
             <button className="ui-btn ui-btn-primary" disabled={actions.busy}>Сохранить</button>
           )}
@@ -254,7 +257,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
     await actions.run(async () => {
       const updated = await shoppingApi.purchase(familyId, listId, id, checked);
       setItems((current) => current?.map((item) => item.id === id ? updated : item));
-    });
+    }, { skipReload: true });
     setPendingPurchase(undefined);
   }
 

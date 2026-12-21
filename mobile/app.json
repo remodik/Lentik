@@ -2,10 +2,12 @@
   "expo": {
     "name": "Lentik",
     "slug": "lentik",
+    "owner": "remodiks-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFF8F0",
+    "splash": { "backgroundColor": "#FFF8F0" },
     "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": false,
@@ -16,14 +18,18 @@
         "backgroundColor": "#FFF8F0"
       },
       "package": "com.lentik.app",
-      "minSdkVersion": 33,
-      "targetSdkVersion": 34,
+      "versionCode": 4,
       "permissions": [
         "CAMERA",
         "INTERNET",
         "READ_MEDIA_IMAGES",
         "READ_MEDIA_VIDEO"
       ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "471899b5-7c0b-40ca-9842-7dca1c7af829"
+      }
     },
     "plugins": [
       [
@@ -32,9 +38,8 @@
           "photosPermission": "Приложению нужен доступ к вашим фотографиям для загрузки в галерею."
         }
       ],
-      [
-        "expo-secure-store"
-      ]
+      "expo-secure-store",
+      ["expo-build-properties", { "android": { "minSdkVersion": 33, "targetSdkVersion": 34 } }]
     ]
   }
 }

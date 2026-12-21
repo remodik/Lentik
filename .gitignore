@@ -49,3 +49,4 @@ memory/
 /services/api/pytest.ini
 /infra/docker-compose.override.yml
 graphify-out/
+/mobile/.expo/

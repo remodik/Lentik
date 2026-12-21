@@ -63,26 +63,25 @@ npm install -g expo-cli eas-cli
 
 ## Шаг 1 — Настройка URL сервера
 
-Откройте файл **`src/config.js`** и укажите URL вашего FastAPI backend:
+Адрес API задаётся через `EXPO_PUBLIC_API_BASE_URL` в окружении сборки и запуска Metro. По умолчанию `src/config.ts` использует `https://lentik.onrender.com` для релизной сборки и `http://192.168.1.100:8000` в режиме разработки.
 
-```js
-// Пример для локальной сети:
-export const API_BASE_URL = 'http://192.168.1.100:8000';
+Для локального API укажите частный IPv4-адрес компьютера в той же сети Wi-Fi до генерации Android-проекта.
 
-// Пример для публичного сервера:
-export const API_BASE_URL = 'https://api.your-domain.com';
+```bash
+export EXPO_PUBLIC_API_BASE_URL=http://192.168.1.100:8000
 ```
 
-> **Важно:** Если сервер работает локально на ПК, телефон должен быть в одной Wi-Fi сети.
-> Используйте IP-адрес ПК, а не `localhost`.
+При смене HTTP-адреса пересоберите приложение. Плагин `app.config.js` добавляет разрешение HTTP для указанного адреса в Android-проект при prebuild. Для публичного сервера используйте HTTPS.
 
 ---
 
 ## Шаг 2 — Установка зависимостей
 
+Из корня репозитория выполните
+
 ```bash
-cd lentik-mobile
-npm install
+cd mobile
+npm ci
 ```
 
 ---
@@ -126,27 +125,13 @@ npx expo run:android
 
 ### Облачная сборка через EAS (рекомендуется)
 
-1. Войдите в аккаунт Expo:
-   ```bash
-   eas login
-   ```
+Проект привязан к EAS через `extra.eas.projectId` в `app.json`. Профили уже описаны в [eas.json](eas.json). Войдите через `eas login` и выберите команду в каталоге `mobile/`.
 
-2. Настройте проект:
-   ```bash
-   eas build:configure
-   ```
-   Это создаст файл `eas.json`.
-
-3. Запустите сборку:
-   ```bash
-   # Preview APK (для тестирования)
-   eas build --platform android --profile preview
-   
-   # Release AAB (для Google Play)
-   eas build --platform android --profile production
-   ```
-
-4. После сборки скачайте APK по ссылке из консоли.
+| Профиль | Назначение | Команда |
+|---|---|---|
+| development | Клиент для разработки с Metro | `eas build --platform android --profile development` |
+| preview | APK для внутреннего тестирования | `npm run build:android:preview` |
+| production | Релизная сборка | `npm run build:android:release` |
 
 ### Локальная сборка (требует Android SDK)
 
@@ -169,31 +154,6 @@ cd android && ./gradlew assembleDebug
 2. Скопируйте APK на телефон (USB, облако, email)
 3. Откройте файловый менеджер и нажмите на APK
 4. Подтвердите установку
-
----
-
-## Пример конфигурации eas.json
-
-Если EAS спросит — вот готовый пример:
-
-```json
-{
-  "cli": { "version": ">= 12.0.0" },
-  "build": {
-    "preview": {
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease"
-      }
-    },
-    "production": {
-      "android": {
-        "buildType": "app-bundle"
-      }
-    }
-  }
-}
-```
 
 ---
 

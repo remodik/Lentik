@@ -95,6 +95,25 @@ async def _recipients_with_view_access(
     return recipients
 
 
+async def recipients_for_channel(
+    db,
+    *,
+    family_id: UUID,
+    channel_id: UUID,
+    is_18plus: bool,
+) -> list[UUID]:
+    """Получатели события канала с теми же gates, что и HTTP-чтение."""
+    from app.services.roles import effective_permissions_for_channels
+
+    return await _recipients_with_view_access(
+        db,
+        family_id=family_id,
+        target_id=channel_id,
+        is_18plus=is_18plus,
+        permissions_loader=effective_permissions_for_channels,
+    )
+
+
 def _send_one(subscription_info: dict, data: dict) -> int | None:
     """Отправляет один push (синхронно). Возвращает HTTP-статус при ошибке
     push-сервиса (для отбраковки просроченных) или None при успехе."""

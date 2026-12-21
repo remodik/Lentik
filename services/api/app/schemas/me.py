@@ -67,3 +67,9 @@ class PushUnsubscribeRequest(BaseModel):
 class PushPublicKeyResponse(BaseModel):
     enabled: bool
     public_key: str | None = None
+
+
+class ExpoPushSubscriptionRequest(BaseModel):
+    expo_push_token: str = Field(
+        max_length=255, pattern=r"^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]+\]$"
+    )

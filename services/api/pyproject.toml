@@ -10,6 +10,7 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "asyncpg==0.31.0",
     "fastapi==0.135.1",
+    "httpx==0.28.1",
     "passlib==1.7.4",
     "psycopg2>=2.9.11",
     "psycopg2-binary==2.9.10",

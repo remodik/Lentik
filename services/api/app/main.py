@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import FastAPI
@@ -56,6 +57,7 @@ from app.services.capsule_dispatcher import (
     start_capsule_scheduler,
     stop_capsule_scheduler,
 )
+from app.services.push import run_expo_receipt_scheduler
 from app.services.preset_dispatcher import (
     start_preset_scheduler,
     stop_preset_scheduler,
@@ -137,7 +139,6 @@ async def _seed_developer() -> None:
 
 async def _auto_migrate() -> None:
     try:
-        import asyncio
         from alembic.config import Config
         from alembic import command
 
@@ -251,8 +252,11 @@ def create_app() -> FastAPI:
     app_.include_router(family_tree_person_router)
     app_.include_router(family_tree_relation_router)
 
+    expo_receipt_task = None
+
     @app_.on_event("startup")
     async def on_startup() -> None:
+        nonlocal expo_receipt_task
         _check_security_config()
         if settings.auto_migrate:
             await _auto_migrate()
@@ -273,9 +277,13 @@ def create_app() -> FastAPI:
             await start_calendar_reminder_scheduler()
             await start_capsule_scheduler()
             await start_preset_scheduler()
+            expo_receipt_task = asyncio.create_task(run_expo_receipt_scheduler())
 
     @app_.on_event("shutdown")
     async def on_shutdown() -> None:
+        if expo_receipt_task is not None:
+            expo_receipt_task.cancel()
+            await asyncio.gather(expo_receipt_task, return_exceptions=True)
         await stop_calendar_reminder_scheduler()
         await stop_reminder_scheduler()
         await stop_capsule_scheduler()

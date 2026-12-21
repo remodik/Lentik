@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -21,7 +22,7 @@ from app.models.membership import Membership
 from app.models.push_subscription import PushSubscription
 from app.models.user import User
 from app.schemas.me import (
-    ChangePinRequest, MeResponse, MyFamilyResponse,
+    ChangePinRequest, ExpoPushSubscriptionRequest, MeResponse, MyFamilyResponse,
     PushPublicKeyResponse, PushSubscribeRequest, PushUnsubscribeRequest,
     UpdateProfileRequest,
 )
@@ -218,6 +219,39 @@ async def unsubscribe_push(
     await db.execute(
         delete(PushSubscription).where(
             PushSubscription.endpoint == body.endpoint,
+            PushSubscription.user_id == user.id,
+        )
+    )
+    await db.commit()
+
+
+@router.post("/push/expo/subscribe", status_code=status.HTTP_204_NO_CONTENT)
+async def subscribe_expo_push(
+    body: ExpoPushSubscriptionRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await db.execute(
+        insert(PushSubscription)
+        .values(expo_push_token=body.expo_push_token, user_id=user.id)
+        .on_conflict_do_update(
+            constraint="uq_push_subscriptions_expo_token",
+            set_={"user_id": user.id, "created_at": func.now()},
+            where=PushSubscription.user_id != user.id,
+        )
+    )
+    await db.commit()
+
+
+@router.post("/push/expo/unsubscribe", status_code=status.HTTP_204_NO_CONTENT)
+async def unsubscribe_expo_push(
+    body: ExpoPushSubscriptionRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await db.execute(
+        delete(PushSubscription).where(
+            PushSubscription.expo_push_token == body.expo_push_token,
             PushSubscription.user_id == user.id,
         )
     )

@@ -90,11 +90,32 @@ export function register(
 }
 
 export function loginByPin(username: string, pin: string) {
-  return request<{ user_id: string }>("/auth/pin", {
+  return request<
+    { user_id: string; requires_2fa?: false } | { requires_2fa: true; challenge_token: string }
+  >("/auth/pin", {
     method: "POST",
     body: JSON.stringify({ username, pin }),
   });
 }
+
+export const twoFactorApi = {
+  setup: () => request<{ secret: string; otpauth_uri: string }>("/auth/2fa/setup", {
+    method: "POST",
+    normalizeUrls: false,
+  }),
+  confirm: (current_pin: string, code: string) => request<{ backup_codes: string[] }>("/auth/2fa/confirm", {
+    method: "POST",
+    body: JSON.stringify({ current_pin, code }),
+  }),
+  disable: (current_pin: string, code: string) => request<void>("/auth/2fa/disable", {
+    method: "POST",
+    body: JSON.stringify({ current_pin, code }),
+  }),
+  verify: (challenge_token: string, code: string) => request<{ user_id: string }>("/auth/2fa/verify", {
+    method: "POST",
+    body: JSON.stringify({ challenge_token, code }),
+  }),
+};
 
 export async function logout() {
   // Сервер сам сдвигает password_changed_at (logout-everywhere) и удаляет
@@ -128,6 +149,7 @@ export type Me = {
   created_at: string;
   ui_mode?: UiMode;
   is_developer?: boolean;
+  two_factor_enabled?: boolean;
 };
 
 export function updateUiMode(mode: UiMode) {

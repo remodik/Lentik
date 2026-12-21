@@ -9,6 +9,7 @@ import {
   CalendarDays,
   ChevronDown,
   Hourglass,
+  Gift,
   House,
   HousePlus,
   Images,
@@ -44,7 +45,7 @@ import {
   type PresenceUpdateEvent,
 } from "@/components/NotificationSystem";
 
-export type AppSection = "chat" | "gallery" | "files" | "calendar" | "members" | "channels" | "notes" | "budget" | "reminders" | "tree" | "time-capsules" | "bots" | "achievements";
+export type AppSection = "chat" | "gallery" | "files" | "calendar" | "members" | "channels" | "notes" | "wishlists" | "budget" | "reminders" | "tree" | "time-capsules" | "bots" | "achievements";
 
 type NavCategory = "chat" | "plans" | "media" | "family";
 
@@ -86,6 +87,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Календарь",
     desc: "События и дни рождения",
   },
+  { id: "wishlists", icon: Gift, label: "Вишлисты и покупки", desc: "Подарки и общие списки покупок" },
   { id: "budget", icon: Wallet, label: "Бюджет", desc: "Семейные расходы" },
   { id: "reminders", icon: AlarmClock, label: "Напоминания", desc: "Дела и события семьи" },
   { id: "time-capsules", icon: Hourglass, label: "Капсулы времени", desc: "Послания в будущее" },
@@ -103,6 +105,7 @@ const SECTION_TO_CATEGORY: Record<AppSection, NavCategory> = {
   calendar: "plans",
   budget: "plans",
   notes: "plans",
+  wishlists: "plans",
   reminders: "plans",
   "time-capsules": "plans",
   gallery: "media",
@@ -158,6 +161,7 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
           { id: "calendar", label: "Календарь", section: "calendar" },
           { id: "notes", label: "Заметки", section: "notes" },
           { id: "budget", label: "Бюджет", section: "budget" },
+          { id: "wishlists", label: "Вишлисты и покупки", section: "wishlists" },
           { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "time-capsules", label: "Капсулы времени", section: "time-capsules" },
         ],
@@ -229,6 +233,7 @@ type Props = {
   onChatOpen?: (chatId: string) => void;
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   onFamilyDeleted?: (familyId: string) => void;
+  onShoppingRefresh?: () => void;
   chats: Chat[];
   activeChatId: string | null;
   channels: Channel[];
@@ -265,6 +270,7 @@ export default function AppLayout({
   onChatOpen,
   onPresenceUpdate,
   onFamilyDeleted,
+  onShoppingRefresh,
   chats,
   activeChatId,
   channels,
@@ -286,6 +292,7 @@ export default function AppLayout({
   } = useNotifications(family.id, me.username, {
     onPresenceUpdate,
     onFamilyDeleted,
+    onShoppingRefresh,
   });
 
   const [isCenterOpen, setCenterOpen] = useState(false);

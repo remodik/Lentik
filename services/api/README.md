@@ -9,7 +9,7 @@ FastAPI backend для семейного мессенджера Lentik.
 - **SQLAlchemy** (async) + **asyncpg** — работа с БД
 - **Alembic** — миграции
 - **PostgreSQL 16** — база данных
-- **python-jose** — JWT авторизация
+- **PyJWT** — JWT авторизация
 - **passlib** — хэширование PIN
 - **WebSocket** — чаты в реальном времени
 

@@ -44,6 +44,7 @@ import MembersList from "@/components/MembersList";
 import CalendarView from "@/components/CalendarView";
 import ChannelsView from "@/components/ChannelsView";
 import NotesView from "@/components/NotesView";
+import WishlistsView from "@/components/WishlistsView";
 import BudgetView from "@/components/BudgetView";
 import RemindersView from "@/components/RemindersView";
 import FamilyTreeView from "@/components/FamilyTreeView";
@@ -85,6 +86,7 @@ export default function AppPage() {
       "channels",
       "notes",
       "budget",
+      "wishlists",
       "reminders",
       "tree",
       "time-capsules",
@@ -102,6 +104,8 @@ export default function AppPage() {
       localStorage.setItem("lentik_section", section);
     } catch {}
   }, [section]);
+  const [shoppingRevision, setShoppingRevision] = useState(0);
+  const refreshShopping = useCallback(() => setShoppingRevision((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [showCreateFamily, setShowCreateFamily] = useState(false);
@@ -525,6 +529,7 @@ export default function AppPage() {
       onMeUpdate={(m) => setMe(m)}
       onPresenceUpdate={handlePresenceUpdate}
       onFamilyDeleted={handleFamilyDeleted}
+      onShoppingRefresh={refreshShopping}
       onChatOpen={(chatId) => {
         setSection("chat");
         setActiveChatId(chatId);
@@ -777,6 +782,10 @@ export default function AppPage() {
           meId={me.id}
           members={family.members ?? []}
         />
+      )}
+      {section === "wishlists" && (
+        <WishlistsView key={familyId} familyId={familyId} meId={me.id} members={family.members}
+          shoppingRevision={shoppingRevision} />
       )}
       {section === "reminders" && (
         <RemindersView familyId={familyId} meId={me.id} />

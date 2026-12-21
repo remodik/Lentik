@@ -233,12 +233,12 @@ async def evaluate_achievements(
         return {}
 
     if metric is not None:
-        # Два одновременных действия участника должны увидеть вклад друг друга
-        # при проверке порога. Блокировка действует до коммита самого действия.
+        # При одновременных действиях участника вторая проверка учитывает первую
+        # после её коммита. Блокировка действует до коммита самого действия.
         member_id = await db.scalar(
             select(Membership.id)
             .where(Membership.family_id == family_id, Membership.user_id == user_id)
-            .with_for_update(key_share=True)
+            .with_for_update()
         )
         if member_id is None:
             return {}

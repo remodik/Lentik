@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.deps import get_current_user
+from app.core.rate_limit import expense_create_limiter
 from app.core.permissions import Perm, has_perm
 from app.db.deps import get_db
 from app.services.achievements import evaluate_achievements
@@ -212,6 +213,7 @@ async def create_transaction(
     user: User = Depends(get_current_user),
 ):
     await require_membership(family_id, user, db)
+    await expense_create_limiter.enforce(str(user.id))
 
     family_user_ids = await _family_user_ids(family_id, db)
 

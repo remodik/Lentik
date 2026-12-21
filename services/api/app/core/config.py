@@ -1,4 +1,4 @@
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,7 @@ class Settings(BaseSettings):
 
     database_url: str
     jwt_secret: str
+    jwt_expire_minutes: int = Field(default=7 * 24 * 60, gt=0)
     upload_dir: str = "uploads"
     is_production: bool = False
     strict_migrations: bool = False

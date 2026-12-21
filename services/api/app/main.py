@@ -2,8 +2,9 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, update, func
 
 from app.core.config import settings
@@ -13,6 +14,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.user import User
 from app.ws.manager import ws_manager
 from app.routers.achievements import router as achievements_router
+from app.routers.wishlists import router as wishlists_router
 from app.routers.auth import router as auth_router
 from app.routers.budget import family_router as budget_family_router, tx_router as budget_tx_router
 from app.routers.calendar import router as calendar_router
@@ -256,6 +258,18 @@ def create_app() -> FastAPI:
             )
         return response
 
+    @app_.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Необработанная ошибка API (%s %s)", request.method, request.url.path, exc_info=exc)
+        # Starlette вызывает обработчик 500 за пределами CORSMiddleware.
+        response = JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
+        response.headers.add_vary_header("Origin")
+        origin = request.headers.get("origin")
+        if origin and origin in settings.cors_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+        return response
+
     app_.include_router(uploads_router)
     app_.include_router(auth_router)
     app_.include_router(invites_router)
@@ -280,6 +294,7 @@ def create_app() -> FastAPI:
     app_.include_router(calendar_router)
     app_.include_router(families_join_router)
     app_.include_router(notes_family_router)
+    app_.include_router(wishlists_router)
     app_.include_router(notes_note_router)
     app_.include_router(expenses_router)
     app_.include_router(budget_family_router)

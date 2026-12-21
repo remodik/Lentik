@@ -4,7 +4,10 @@ import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
 // например, структурированный бан {code, reason, expires_at}).
 export type ApiError = Error & { status?: number; detail?: unknown };
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  { normalizeUrls = true, ...options }: RequestInit & { normalizeUrls?: boolean } = {},
+): Promise<T> {
   const res = await apiFetch(path, {
     cache: "no-store",
     ...options,
@@ -33,7 +36,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (res.status === 204) return undefined as T;
   const payload = await res.json();
-  return normalizeApiPayload(payload) as T;
+  return (normalizeUrls ? normalizeApiPayload(payload) : payload) as T;
 }
 
 export type AchievementProgress = {
@@ -1481,14 +1484,20 @@ export type TimeCapsuleEntry = {
 
 export type TimeCapsuleDetail = TimeCapsule & {
   entries: TimeCapsuleEntry[];
+  your_sealed_entries: Pick<TimeCapsuleEntry, "id" | "created_at">[];
 };
 
 export function getCapsules(familyId: string) {
   return request<TimeCapsule[]>(`/families/${familyId}/capsules`);
 }
 
-export function getCapsule(familyId: string, capsuleId: string) {
-  return request<TimeCapsuleDetail>(`/families/${familyId}/capsules/${capsuleId}`);
+export function getCapsule(
+  familyId: string,
+  capsuleId: string,
+  { includeEntries = true, signal }: { includeEntries?: boolean; signal?: AbortSignal } = {},
+) {
+  const path = `/families/${familyId}/capsules/${capsuleId}`;
+  return request<TimeCapsuleDetail>(includeEntries ? path : `${path}?include_entries=false`, { signal });
 }
 
 export function createCapsule(
@@ -1548,3 +1557,73 @@ export function disableCalendarFeed(familyId: string) {
     method: "DELETE",
   });
 }
+
+export type GiftPriority = "low" | "normal" | "high";
+
+export type WishInput = {
+  title: string;
+  url: string | null;
+  price_estimate: string | null;
+  comment: string | null;
+  priority: GiftPriority;
+  is_received: boolean;
+};
+
+export type Wish = WishInput & {
+  id: string;
+  owner_id: string;
+  reserved_by_user_id: string | null;
+  is_reserved: boolean;
+};
+
+export type ShoppingList = { id: string; title: string };
+
+export type ShoppingItem = ShoppingList & {
+  added_by_user_id: string | null;
+  purchased_by_user_id: string | null;
+  is_purchased: boolean;
+};
+
+export const wishlistApi = {
+  list: (familyId: string, memberId: string, signal: AbortSignal) =>
+    request<Wish[]>(`/families/${familyId}/wishlists?member_id=${memberId}`, { signal, normalizeUrls: false }),
+  save: (familyId: string, id: string | undefined, body: WishInput) =>
+    request<Wish>(`/families/${familyId}/wishlists${id ? `/${id}` : ""}`, {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(body),
+      normalizeUrls: false,
+    }),
+  remove: (familyId: string, id: string) =>
+    request<void>(`/families/${familyId}/wishlists/${id}`, { method: "DELETE" }),
+  reserve: (familyId: string, id: string, reserve: boolean) =>
+    request<Wish>(`/families/${familyId}/wishlists/${id}/reserve`, {
+      method: reserve ? "POST" : "DELETE",
+      normalizeUrls: false,
+    }),
+};
+
+export const shoppingApi = {
+  lists: (familyId: string, signal: AbortSignal) =>
+    request<ShoppingList[]>(`/families/${familyId}/shopping-lists`, { signal }),
+  items: (familyId: string, listId: string, signal: AbortSignal) =>
+    request<ShoppingItem[]>(`/families/${familyId}/shopping-lists/${listId}/items`, { signal }),
+  saveList: (familyId: string, id: string | undefined, title: string) =>
+    request<ShoppingList>(`/families/${familyId}/shopping-lists${id ? `/${id}` : ""}`, {
+      method: id ? "PATCH" : "POST",
+      body: JSON.stringify({ title }),
+    }),
+  removeList: (familyId: string, id: string) =>
+    request<void>(`/families/${familyId}/shopping-lists/${id}`, { method: "DELETE" }),
+  saveItem: (familyId: string, listId: string, id: string | undefined, title: string) =>
+    request<ShoppingItem>(
+      `/families/${familyId}/shopping-lists/${listId}/items${id ? `/${id}` : ""}`,
+      { method: id ? "PATCH" : "POST", body: JSON.stringify({ title }) },
+    ),
+  removeItem: (familyId: string, listId: string, id: string) =>
+    request<void>(`/families/${familyId}/shopping-lists/${listId}/items/${id}`, { method: "DELETE" }),
+  purchase: (familyId: string, listId: string, id: string, isPurchased: boolean) =>
+    request<ShoppingItem>(`/families/${familyId}/shopping-lists/${listId}/items/${id}/purchase`, {
+      method: "PUT",
+      body: JSON.stringify({ is_purchased: isPurchased }),
+    }),
+};

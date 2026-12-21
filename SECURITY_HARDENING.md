@@ -20,6 +20,10 @@
 | 11 | Web Dockerfile: `USER node` (non-root в проде); override в dev на Windows/Linux | `services/web/Dockerfile` |
 | 12 | `.env.example` с placeholder'ами и командами генерации (API + infra) | `services/api/.env.example`, `infra/.env.example` |
 | 13 | `.gitignore`: fixed pattern ordering — `!.env.example` теперь работает для обоих блоков | `.gitignore` |
+| 14 | PyJWT, только HS256, срок новых access JWT и cookie по умолчанию 7 дней (`JWT_EXPIRE_MINUTES`) | `services/api/app/core/jwt.py`, `services/api/app/core/cookies.py` |
+| 15 | Argon2id для PIN, обновление PBKDF2-хэшей при успешном входе | `services/api/app/core/security.py`, `services/api/app/routers/auth.py` |
+| 16 | Скользящие лимиты на вход по инвайту, отправку сообщений, загрузку в галерею и добавление расходов | `services/api/app/core/rate_limit.py` |
+| 17 | JSON 500 для необработанных ошибок, traceback в серверном логе | `services/api/app/main.py` |
 
 ---
 
@@ -64,12 +68,7 @@ docker compose exec db psql -U lentik -c "ALTER USER lentik PASSWORD 'new_passwo
 
 | Приоритет | Что | Контекст |
 |----------|-----|----------|
-| HIGH | Заменить `python-jose==3.5.0` → `PyJWT` | python-jose не поддерживается, известные CVE-2024-33664/33663. Миграция: `pip install pyjwt[cryptography]`, заменить `decode()`/`encode()` |
-| HIGH | Сократить JWT TTL: 30 дней → часы/день + refresh-токены | Украденный cookie = 30 дней доступа. Минимум — сократить до 1-7 дней |
-| HIGH | PIN-хэширование: PBKDF2-SHA256 → argon2/bcrypt | 4–8 цифр = крошечный keyspace; PBKDF2 не резистентен к GPU. `argon2-cffi` или bcrypt через passlib |
-| MEDIUM | Общий rate-limit на не-auth роутах | Инфраструктура `SlidingWindowLimiter` есть, но подключена только к `/auth/*`. Сообщения/галерея/расходы — без лимитов |
-| MEDIUM | Глобальный exception handler | Нет `@app.exception_handler` — полагается на Starlette defaults. Добавить explicit handler с санитизированным 500 + server-side logging |
-| MEDIUM | Rate-limit на `/auth/invite` (join-by-invite) | Утеченный invite-токен можно брутфорсить без throttle |
+| HIGH | Refresh-токены и более короткий access TTL | У новых access-токенов срок по умолчанию 7 дней |
 | MEDIUM | Least-privilege DB роль | Сейчас `lentik` — суперпользователь. Создать `lentik_app` с SELECT/INSERT/UPDATE/DELETE на нужных таблицах |
 | LOW | Добавить `bandit`/`pip-audit` в CI | Автоматический скан зависимостей и кода на известные паттерны |
 | LOW | Stream file-upload size checks | Сейчас файл целиком буферизуется в память перед проверкой размера (DoS-вектор) |

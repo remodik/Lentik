@@ -87,9 +87,9 @@ async def change_pin(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not verify_pin(body.current_pin, user.password_hash):
+    if not await verify_pin(body.current_pin, user.password_hash):
         raise HTTPException(status_code=400, detail="Неверный текущий PIN")
-    user.password_hash = hash_pin(body.new_pin)
+    user.password_hash = await hash_pin(body.new_pin)
     # Отозвать все ранее выпущенные JWT этого пользователя (включая
     # потенциально украденные). Текущая сессия получит свежую cookie ниже.
     user.password_changed_at = datetime.now(timezone.utc)

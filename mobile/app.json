@@ -39,6 +39,7 @@
         }
       ],
       "expo-secure-store",
+      ["expo-notifications", { "defaultChannel": "lentik" }],
       ["expo-build-properties", { "android": { "minSdkVersion": 33, "targetSdkVersion": 34 } }]
     ]
   }

@@ -43,6 +43,7 @@ test("не очищает сохранённую семью до заверше�
     const React = { Fragment: Symbol("Fragment"), createElement: () => null };
     const useEffect = (effect) => effect();
     const useAuth = () => authState;
+    const usePushNavigation = () => {};
     const useFamily = () => familyState;
     const View = () => null;
     const ActivityIndicator = () => null;

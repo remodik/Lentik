@@ -50,3 +50,4 @@ memory/
 /infra/docker-compose.override.yml
 graphify-out/
 /mobile/.expo/
+/mobile/google-services.json

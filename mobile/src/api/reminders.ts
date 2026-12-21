@@ -21,8 +21,8 @@ export const createReminder = (familyId: string, payload: ReminderCreateInput) =
   client.post<Reminder>(`/families/${familyId}/reminders`, payload);
 
 // GET /reminders/:id
-export const getReminder = (id: string) =>
-  client.get<Reminder>(`/reminders/${id}`);
+export const getReminder = (id: string, signal?: AbortSignal) =>
+  client.get<Reminder>(`/reminders/${id}`, { signal });
 
 // PATCH /reminders/:id
 export const updateReminder = (id: string, payload: ReminderUpdateInput) =>

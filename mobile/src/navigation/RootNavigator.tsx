@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 
+import { usePushNavigation } from "./usePushNavigation";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
 import { colors, fontSize } from "../theme";
@@ -21,9 +22,10 @@ import ChatScreen from "../screens/ChatScreen";
 import GalleryScreen from "../screens/GalleryScreen";
 import BudgetScreen from "../screens/BudgetScreen";
 import RemindersScreen from "../screens/RemindersScreen";
+import ProfileScreen from "../screens/ProfileScreen";
 import CalendarScreen from "../screens/CalendarScreen";
 import NotesScreen from "../screens/NotesScreen";
-import ProfileScreen from "../screens/ProfileScreen";
+import PushReminderScreen from "../screens/PushReminderScreen";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -35,7 +37,7 @@ function ChatsStack() {
   return (
     <ChatStack.Navigator screenOptions={{ headerShown: false }}>
       <ChatStack.Screen name="ChatsList" component={ChatsListScreen} />
-      <ChatStack.Screen name="Chat" component={ChatScreen} />
+      <ChatStack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.chatId} />
     </ChatStack.Navigator>
   );
 }
@@ -82,9 +84,10 @@ function MainTabs() {
 
 export default function RootNavigator() {
   const { user, loading } = useAuth();
+  usePushNavigation();
   const { currentFamily, familyLoaded, clearFamily } = useFamily();
 
-  // Сохраняем выбранную семью, пока восстанавливается сессия.
+  // Сохранённая семья нужна при открытии пуша после холодного старта.
   useEffect(() => {
     if (!loading && familyLoaded && !user && currentFamily) void clearFamily();
   }, [loading, familyLoaded, user, currentFamily, clearFamily]);
@@ -113,14 +116,23 @@ export default function RootNavigator() {
           <RootStack.Screen name="Login" component={LoginScreen} />
           <RootStack.Screen name="Register" component={RegisterScreen} />
         </>
-      ) : !currentFamily ? (
-        <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
       ) : (
-        <RootStack.Group navigationKey={currentFamily.family_id}>
-          <RootStack.Screen name="Main" component={MainTabs} />
-          <RootStack.Screen name="Calendar" component={CalendarScreen} />
-          <RootStack.Screen name="Notes" component={NotesScreen} />
-        </RootStack.Group>
+        <>
+          {currentFamily ? (
+            <RootStack.Group navigationKey={currentFamily.family_id}>
+              <RootStack.Screen name="Main" component={MainTabs} />
+              <RootStack.Screen name="Calendar" component={CalendarScreen} />
+              <RootStack.Screen name="Notes" component={NotesScreen} />
+            </RootStack.Group>
+          ) : (
+            <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
+          )}
+          <RootStack.Screen
+            name="PushReminder"
+            component={PushReminderScreen}
+            getId={({ params }) => params.reminderId}
+          />
+        </>
       )}
     </RootStack.Navigator>
   );

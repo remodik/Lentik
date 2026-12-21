@@ -1,12 +1,15 @@
+import type { NavigatorScreenParams } from "@react-navigation/native";
+
 // Param-списки навигации (React Navigation). Держим маршруты типизированными.
 
 export type RootStackParamList = {
   Login: undefined;
   Register: undefined;
   FamilySelect: undefined;
-  Main: undefined;
+  Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Calendar: { startsAt?: string } | undefined;
   Notes: undefined;
+  PushReminder: { reminderId: string };
 };
 
 export type ChatStackParamList = {
@@ -15,7 +18,7 @@ export type ChatStackParamList = {
 };
 
 export type MainTabParamList = {
-  Chats: undefined;
+  Chats: NavigatorScreenParams<ChatStackParamList> | undefined;
   Gallery: undefined;
   Reminders: undefined;
   Budget: undefined;

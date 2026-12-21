@@ -1,16 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Hourglass,
   Lock,
   LockOpen,
   Plus,
   ArrowLeft,
+  Mic,
   Paperclip,
+  Square,
   Trash2,
   Send,
   Users,
+  X,
 } from "lucide-react";
 import {
   getCapsules,
@@ -24,41 +27,81 @@ import {
 } from "@/lib/api";
 import Modal from "@/components/Modal";
 import { useConfirm } from "@/components/ConfirmDialog";
+import MediaLightbox, { type LightboxMedia } from "@/components/MediaLightbox";
+
+const MAX_FILES = 8;
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const VOICE_FORMATS = [
+  { mime: "audio/webm", extension: "webm" },
+  { mime: "audio/ogg", extension: "ogg" },
+  { mime: "audio/mp4", extension: "m4a" },
+];
 
 function fmtDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("ru-RU");
 }
 
-function countdown(iso: string): string {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (ms <= 0) return "открывается…";
-  const min = Math.floor(ms / 60000);
-  const days = Math.floor(min / 1440);
-  const hours = Math.floor((min % 1440) / 60);
-  const mins = min % 60;
-  if (days > 0) return `через ${days} д ${hours} ч`;
-  if (hours > 0) return `через ${hours} ч ${mins} мин`;
-  return `через ${mins} мин`;
+function countdown(iso: string, now: number): string {
+  const seconds = Math.max(0, Math.ceil((Date.parse(iso) - now) / 1000));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${days} д ${hours} ч ${minutes} мин ${seconds % 60} с`;
 }
 
-export default function TimeCapsulesView({
-  familyId,
-  meId,
-}: {
-  familyId: string;
-  meId: string;
-}) {
-  const { confirm, notify } = useConfirm();
+function isReady(capsule: TimeCapsule, now: number): boolean {
+  return capsule.opened || now >= Date.parse(capsule.unlock_at);
+}
+
+type CapsuleViewProps = { familyId: string; meId: string };
+
+export default function TimeCapsulesView(props: CapsuleViewProps) {
+  return <FamilyCapsules key={props.familyId} {...props} />;
+}
+
+function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
+  const storageKey = `lentik_opened_capsules_${familyId}`;
   const [capsules, setCapsules] = useState<TimeCapsule[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ id: string; reveal: boolean; animate: boolean } | null>(null);
+  const [openedIds, setOpenedIds] = useState<Set<string>>(() => {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(ids)) return new Set(ids.filter((id) => typeof id === "string"));
+    } catch {
+      // Хранилище недоступно или данные повреждены.
+    }
+    return new Set<string>();
+  });
   const [showCreate, setShowCreate] = useState(false);
+  const [now, setNow] = useState(Date.now);
+
+  useEffect(() => {
+    if (!openedIds.size) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(Array.from(openedIds)));
+    } catch {
+      // Без доступа к хранилищу отметки останутся в памяти.
+    }
+  }, [openedIds, storageKey]);
+
+  const hasPending = capsules.some((capsule) => !isReady(capsule, now));
+  useEffect(() => {
+    if (!hasPending) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasPending]);
+
+  const markOpened = useCallback((id: string) => {
+    setOpenedIds((ids) => ids.has(id) ? ids : new Set(ids).add(id));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       setCapsules(await getCapsules(familyId));
+      setNow(Date.now());
     } catch {
       /* ignore */
     } finally {
@@ -68,21 +111,25 @@ export default function TimeCapsulesView({
 
   useEffect(() => {
     void load();
-    setSelectedId(null);
   }, [load]);
 
-  if (selectedId) {
+  if (selected) {
     return (
       <CapsuleDetail
         familyId={familyId}
         meId={meId}
-        capsuleId={selectedId}
+        key={`${familyId}:${selected.id}`}
+        capsuleId={selected.id}
+        now={now}
+        revealOnMount={selected.reveal}
+        animateOnMount={selected.animate}
+        onOpened={markOpened}
         onBack={() => {
-          setSelectedId(null);
+          setSelected(null);
           void load();
         }}
         onDeleted={() => {
-          setSelectedId(null);
+          setSelected(null);
           void load();
         }}
       />
@@ -116,38 +163,48 @@ export default function TimeCapsulesView({
           </div>
         ) : (
           <div className="space-y-3">
-            {capsules.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setSelectedId(c.id)}
-                className="w-full text-left rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface)] p-4 transition hover:translate-y-[-1px] hover:bg-[color:var(--bg-surface-strong)]"
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  {c.opened ? (
-                    <LockOpen className="w-4 h-4 text-[color:var(--success-fg-bold)]" strokeWidth={2.2} />
-                  ) : (
-                    <Lock className="w-4 h-4 text-warm-500" strokeWidth={2.2} />
-                  )}
-                  <p className="font-semibold text-ink-800 flex-1 truncate">{c.title}</p>
-                  <span
-                    className={`pill ${c.opened ? "text-[color:var(--success-fg-bold)]" : "pill-muted"}`}
+            {capsules.map((c) => {
+              const opened = openedIds.has(c.id);
+              const ready = isReady(c, now);
+              return (
+                <article
+                  key={c.id}
+                  className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface)] p-4"
+                >
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    {opened ? (
+                      <LockOpen className="w-4 h-4 text-[color:var(--success-fg-bold)]" strokeWidth={2.2} />
+                    ) : (
+                      <Lock className="w-4 h-4 text-warm-500" strokeWidth={2.2} />
+                    )}
+                    <h3 className="font-semibold text-ink-800 flex-1 min-w-0 break-words">{c.title}</h3>
+                    <span
+                      className={`pill whitespace-nowrap tabular-nums ${ready ? "text-[color:var(--success-fg-bold)]" : "pill-muted"}`}
+                      role={ready ? "status" : "timer"}
+                    >
+                      {opened ? "Открыта" : ready ? "Готова к открытию" : countdown(c.unlock_at, now)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink-400 font-body flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5" strokeWidth={2} />
+                      {c.contributors} участн. · {c.total_entries} запис.
+                    </span>
+                    {!ready && (
+                      <span>· вы добавили: {c.your_entries}</span>
+                    )}
+                    <span>{ready ? "Доступна с" : "Открытие"} {fmtDate(c.unlock_at)}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className={`ui-btn ${ready && !opened ? "ui-btn-primary" : "ui-btn-subtle"} mt-3`}
+                    onClick={() => setSelected({ id: c.id, reveal: ready, animate: ready && !opened })}
                   >
-                    {c.opened ? "Открыта" : countdown(c.unlock_at)}
-                  </span>
-                </div>
-                <p className="text-xs text-ink-400 font-body flex items-center gap-3">
-                  <span className="inline-flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5" strokeWidth={2} />
-                    {c.contributors} участн. · {c.total_entries} запис.
-                  </span>
-                  {!c.opened && (
-                    <span>· вы добавили: {c.your_entries}</span>
-                  )}
-                  <span className="ml-auto">{c.opened ? "открыта" : "до"} {fmtDate(c.unlock_at)}</span>
-                </p>
-              </button>
-            ))}
+                    {opened ? "Посмотреть записи" : ready ? "Открыть капсулу" : "К капсуле"}
+                  </button>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
@@ -218,7 +275,7 @@ function CreateCapsuleModal({
         className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body "
       />
       <p className="text-xs text-ink-400 font-body mt-2">
-        До этой даты записи каждого скрыты от остальных. В день открытия капсула раскроется всем.
+        До этой даты текст и вложения скрыты от всех участников, включая авторов записей.
       </p>
       {error && <p className="text-[color:var(--danger-fg-strong)] text-sm font-body mt-3">{error}</p>}
       <div className="flex justify-end gap-2 mt-6">
@@ -237,55 +294,74 @@ function CapsuleDetail({
   familyId,
   meId,
   capsuleId,
+  now,
+  revealOnMount,
+  animateOnMount,
+  onOpened,
   onBack,
   onDeleted,
 }: {
   familyId: string;
   meId: string;
   capsuleId: string;
+  now: number;
+  revealOnMount: boolean;
+  animateOnMount: boolean;
+  onOpened: (id: string) => void;
   onBack: () => void;
   onDeleted: () => void;
 }) {
   const { confirm, notify } = useConfirm();
   const [capsule, setCapsule] = useState<TimeCapsuleDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [text, setText] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [sending, setSending] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setCapsule(await getCapsule(familyId, capsuleId));
-    } catch {
-      /* ignore */
-    } finally {
-      setLoading(false);
-    }
-  }, [familyId, capsuleId]);
+  const [loadError, setLoadError] = useState("");
+  const [opening, setOpening] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [animate, setAnimate] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<LightboxMedia | null>(null);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    void getCapsule(familyId, capsuleId, {
+      includeEntries: revealOnMount,
+      signal: controller.signal,
+    }).then((detail) => {
+      if (controller.signal.aborted) return;
+      setCapsule(detail);
+      if (revealOnMount && detail.opened) {
+        setRevealed(true);
+        setAnimate(animateOnMount);
+        onOpened(capsuleId);
+      }
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setLoadError(error instanceof Error ? error.message : "Не удалось загрузить капсулу");
+      }
+    });
+    return () => controller.abort();
+  }, [animateOnMount, capsuleId, familyId, onOpened, revealOnMount]);
 
-  const sealed = useMemo(
-    () => (capsule ? !capsule.opened : true),
-    [capsule],
-  );
-
-  async function handleSend() {
-    if (!text.trim() && files.length === 0) return;
-    setSending(true);
+  async function handleOpen() {
+    setOpening(true);
     try {
-      await addCapsuleEntry(familyId, capsuleId, { text, files });
-      setText("");
-      setFiles([]);
-      await load();
+      const detail = await getCapsule(familyId, capsuleId);
+      setCapsule(detail);
+      if (!detail.opened) throw new Error("Срок открытия ещё не наступил");
+      setRevealed(true);
+      setAnimate(true);
+      onOpened(capsuleId);
     } catch (e) {
-      void notify({ title: e instanceof Error ? e.message : "Не удалось добавить", tone: "danger" });
+      void notify({ title: e instanceof Error ? e.message : "Не удалось открыть капсулу", tone: "danger" });
     } finally {
-      setSending(false);
+      setOpening(false);
+    }
+  }
+
+  async function handleSend(text: string, files: File[]) {
+    await addCapsuleEntry(familyId, capsuleId, { text, files });
+    try {
+      setCapsule(await getCapsule(familyId, capsuleId, { includeEntries: false }));
+    } catch {
+      void notify({ title: "Запись добавлена. Не удалось обновить список.", tone: "danger" });
     }
   }
 
@@ -294,7 +370,7 @@ function CapsuleDetail({
     if (!ok) return;
     try {
       await deleteCapsuleEntry(familyId, capsuleId, entryId);
-      await load();
+      setCapsule(await getCapsule(familyId, capsuleId, { includeEntries: false }));
     } catch (e) {
       void notify({ title: e instanceof Error ? e.message : "Ошибка", tone: "danger" });
     }
@@ -316,160 +392,367 @@ function CapsuleDetail({
     }
   }
 
+  const ready = capsule !== null && isReady(capsule, now);
+  const opened = revealed && capsule?.opened;
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-3xl mx-auto">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-sm text-ink-400 hover:text-ink-700 font-body mb-3 transition"
+          className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5 mb-3"
         >
           <ArrowLeft className="w-4 h-4" strokeWidth={2.1} />К списку
         </button>
 
-        {loading || !capsule ? (
-          <p className="text-sm text-ink-400 font-body">Загрузка…</p>
+        {!capsule ? (
+          <p role={loadError ? "alert" : "status"} className="text-sm text-ink-500 font-body">
+            {loadError || "Загрузка…"}
+          </p>
         ) : (
           <>
             <div className="flex items-start gap-2 mb-1">
-              {sealed ? (
-                <Lock className="w-5 h-5 text-warm-500 mt-0.5" strokeWidth={2.1} />
+              {opened ? (
+                <LockOpen className={`w-5 h-5 text-[color:var(--success-fg-bold)] mt-0.5 ${animate ? "animate-capsule-unlock" : ""}`} strokeWidth={2.1} />
               ) : (
-                <LockOpen className="w-5 h-5 text-[color:var(--success-fg-bold)] mt-0.5" strokeWidth={2.1} />
+                <Lock className="w-5 h-5 text-warm-500 mt-0.5" strokeWidth={2.1} />
               )}
               <h2 className="font-display text-2xl text-ink-900 flex-1">{capsule.title}</h2>
               {capsule.created_by === meId && (
                 <button
                   type="button"
                   onClick={() => void handleDeleteCapsule()}
-                  className="text-[color:var(--danger-fg-bold)] hover:text-[color:var(--danger-fg-strong)] p-1.5"
+                  className="ui-btn ui-btn-icon text-[color:var(--danger-fg-bold)]"
+                  aria-label="Удалить капсулу"
                   title="Удалить капсулу"
                 >
                   <Trash2 className="w-4 h-4" strokeWidth={2.1} />
                 </button>
               )}
             </div>
-            <p className="text-sm text-ink-400 font-body mb-5">
-              {sealed
-                ? `Запечатано · открытие ${fmtDate(capsule.unlock_at)} (${countdown(capsule.unlock_at)})`
-                : `Открыта ${fmtDate(capsule.unlock_at)}`}
+            <p className="text-sm text-ink-500 font-body mb-5">
+              {opened ? "Открыта" : ready ? "Готова к открытию" : "Запечатана"}
+              {" · "}{fmtDate(capsule.unlock_at)}
+              {!ready && <span role="timer" className="tabular-nums"> · {countdown(capsule.unlock_at, now)}</span>}
               {" · "}
               {capsule.contributors} участн. · {capsule.total_entries} запис.
             </p>
 
-            {sealed && (
-              <div className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-subtle)] p-4 mb-5">
-                <p className="text-xs uppercase tracking-wider text-ink-400 font-body mb-2">
-                  Добавить запись
-                </p>
-                <textarea
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  rows={3}
-                  maxLength={4000}
-                  placeholder="Послание себе и семье в будущее…"
-                  className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body resize-none"
-                />
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  accept="image/*,video/*"
-                  className="hidden"
-                  onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
-                />
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    <Paperclip className="w-4 h-4" strokeWidth={2.1} />
-                    Фото{files.length > 0 ? ` (${files.length})` : ""}
-                  </button>
-                  <span className="flex-1" />
-                  <button
-                    type="button"
-                    className="ui-btn ui-btn-primary inline-flex items-center gap-1.5"
-                    onClick={() => void handleSend()}
-                    disabled={sending || (!text.trim() && files.length === 0)}
-                  >
-                    <Send className="w-4 h-4" strokeWidth={2.1} />
-                    {sending ? "Добавляем…" : "Вложить"}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <p className="text-xs uppercase tracking-wider text-ink-400 font-body mb-2">
-              {sealed ? "Ваши записи" : "Записи семьи"}
-            </p>
-            {capsule.entries.length === 0 ? (
-              <p className="text-sm text-ink-400 font-body">
-                {sealed ? "Вы ещё ничего не добавили." : "Записей нет."}
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {capsule.entries.map((e) => (
-                  <div
-                    key={e.id}
-                    className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface)] p-4"
-                  >
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <span className="text-sm font-semibold text-ink-700">
-                        {e.author_display_name ?? "Участник"}
-                      </span>
-                      <span className="text-xs text-ink-400">{fmtDate(e.created_at)}</span>
-                      <span className="flex-1" />
-                      {sealed && e.author_id === meId && (
+            {!ready && (
+              <>
+                <CapsuleComposer onSend={handleSend} />
+                <h3 className="text-xs uppercase tracking-wider text-ink-500 font-body mb-2">
+                  Ваши запечатанные записи
+                </h3>
+                {capsule.your_sealed_entries.length === 0 ? (
+                  <p className="text-sm text-ink-500">Вы ещё ничего не добавили.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {capsule.your_sealed_entries.map((entry) => (
+                      <li key={entry.id} className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-3">
+                        <span className="text-sm text-ink-700">Добавлена {fmtDate(entry.created_at)}</span>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteEntry(e.id)}
-                          className="text-[color:var(--danger-fg-bold)] hover:text-[color:var(--danger-fg-strong)]"
-                          title="Удалить"
+                          className="ui-btn ui-btn-icon text-[color:var(--danger-fg-bold)]"
+                          onClick={() => void handleDeleteEntry(entry.id)}
+                          aria-label={`Удалить запись от ${fmtDate(entry.created_at)}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" strokeWidth={2.1} />
+                          <Trash2 className="w-4 h-4" strokeWidth={2.1} />
                         </button>
-                      )}
-                    </div>
-                    {e.text && (
-                      <p className="text-[15px] text-ink-800 whitespace-pre-wrap break-words leading-relaxed">
-                        {e.text}
-                      </p>
-                    )}
-                    {e.attachments.length > 0 && (
-                      <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {e.attachments.map((a, i) =>
-                          a.kind === "image" ? (
-                            <img
-                              key={i}
-                              src={a.url}
-                              alt={a.file_name}
-                              className="rounded-xl w-full h-32 object-cover border border-[color:var(--border-glass)]"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <a
-                              key={i}
-                              href={a.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="rounded-xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-subtle)] p-3 text-xs text-ink-600 font-body truncate flex items-center gap-2"
-                            >
-                              <Paperclip className="w-4 h-4 shrink-0" strokeWidth={2} />
-                              {a.file_name}
-                            </a>
-                          ),
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+
+            {ready && !opened && (
+              <button
+                type="button"
+                className="ui-btn ui-btn-primary inline-flex items-center gap-1.5"
+                onClick={() => void handleOpen()}
+                disabled={opening}
+              >
+                <LockOpen className="w-4 h-4" strokeWidth={2.1} />
+                {opening ? "Открываем…" : "Открыть капсулу"}
+              </button>
+            )}
+
+            {opened && (
+              <section className={animate ? "animate-capsule-reveal" : undefined} aria-labelledby="capsule-entries">
+                <h3 id="capsule-entries" className="text-xs uppercase tracking-wider text-ink-500 font-body mb-2">
+                  Записи семьи
+                </h3>
+                {capsule.entries.length === 0 ? (
+                  <p className="text-sm text-ink-500">Записей нет.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {capsule.entries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-2xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-4"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
+                          <span className="text-sm font-semibold text-ink-700">
+                            {entry.author_display_name ?? "Участник"}
+                          </span>
+                          <span className="text-xs text-ink-500">{fmtDate(entry.created_at)}</span>
+                        </div>
+                        {entry.text && (
+                          <p className="text-[15px] text-ink-800 whitespace-pre-wrap break-words leading-relaxed">
+                            {entry.text}
+                          </p>
+                        )}
+                        {entry.attachments.length > 0 && (
+                          <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {entry.attachments.map((file) => {
+                              if (file.kind === "image") {
+                                return (
+                                  <button
+                                    key={file.url}
+                                    type="button"
+                                    className="ui-btn ui-btn-subtle p-0 overflow-hidden"
+                                    aria-label={`Открыть фото «${file.file_name}»`}
+                                    onClick={() => setLightboxMedia({ kind: "image", url: file.url, fileName: file.file_name })}
+                                  >
+                                    <img src={file.url} alt={file.file_name} className="w-full h-32 object-cover" loading="lazy" />
+                                  </button>
+                                );
+                              }
+                              if (file.kind === "voice") {
+                                return (
+                                  <div key={file.url} className="col-span-full max-w-sm min-w-0">
+                                    <p className="text-xs text-ink-600 truncate mb-1">{file.file_name}</p>
+                                    <audio className="w-full" src={file.url} controls preload="none" aria-label={file.file_name} />
+                                  </div>
+                                );
+                              }
+                              return (
+                                <a
+                                  key={file.url}
+                                  href={file.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="ui-btn ui-btn-subtle text-xs flex items-center gap-2 min-w-0"
+                                >
+                                  <Paperclip className="w-4 h-4 shrink-0" strokeWidth={2} />
+                                  <span className="truncate">{file.file_name}</span>
+                                </a>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
-                    )}
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+              </section>
             )}
           </>
         )}
       </div>
+      <MediaLightbox media={lightboxMedia} onClose={() => setLightboxMedia(null)} />
     </div>
+  );
+}
+
+function CapsuleComposer({ onSend }: { onSend: (text: string, files: File[]) => Promise<void> }) {
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [recording, setRecording] = useState<"idle" | "requesting" | "recording" | "stopping">("idle");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const captureRef = useRef<{ stream?: MediaStream; recorder?: MediaRecorder } | null>(null);
+  const busy = sending || recording !== "idle";
+
+  useEffect(() => () => {
+    const capture = captureRef.current;
+    captureRef.current = null;
+    capture?.stream?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  function addFiles(added: File[]) {
+    if (files.length + added.length > MAX_FILES) {
+      setError(`К одной записи можно приложить до ${MAX_FILES} файлов.`);
+    } else if (added.some((file) => file.size > MAX_FILE_SIZE)) {
+      setError("Максимальный размер одного файла — 50 МБ.");
+    } else {
+      setError("");
+      setFiles([...files, ...added]);
+    }
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Запись с микрофона недоступна. Вы можете прикрепить аудиофайл.");
+      return;
+    }
+    const format = VOICE_FORMATS.find(({ mime }) => MediaRecorder.isTypeSupported(mime));
+    if (!format) {
+      setError("Браузер не поддерживает запись аудио. Вы можете прикрепить аудиофайл.");
+      return;
+    }
+    const capture: NonNullable<typeof captureRef.current> = {};
+    captureRef.current = capture;
+    setError("");
+    setRecording("requesting");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (captureRef.current !== capture) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      capture.stream = stream;
+      const recorder = new MediaRecorder(stream, { mimeType: format.mime });
+      capture.recorder = recorder;
+      const chunks: Blob[] = [];
+      let size = 0;
+      recorder.ondataavailable = ({ data }) => {
+        if (captureRef.current !== capture) return;
+        size += data.size;
+        if (size <= MAX_FILE_SIZE) {
+          chunks.push(data);
+        } else if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (captureRef.current !== capture) return;
+        captureRef.current = null;
+        setRecording("idle");
+        if (size > MAX_FILE_SIZE) {
+          setError("Запись превышает 50 МБ.");
+        } else if (size > 0) {
+          addFiles([new File(chunks, `Голосовая запись.${format.extension}`, { type: format.mime })]);
+        }
+      };
+      recorder.onerror = () => {
+        if (captureRef.current !== capture) return;
+        captureRef.current = null;
+        stream.getTracks().forEach((track) => track.stop());
+        setRecording("idle");
+        setError("Не удалось записать аудио.");
+      };
+      recorder.start(1000);
+      setRecording("recording");
+    } catch {
+      if (captureRef.current !== capture) return;
+      captureRef.current = null;
+      capture.stream?.getTracks().forEach((track) => track.stop());
+      setRecording("idle");
+      setError("Не удалось включить микрофон. Вы можете прикрепить аудиофайл.");
+    }
+  }
+
+  async function handleSend() {
+    setError("");
+    setSending(true);
+    try {
+      await onSend(text, files);
+      setText("");
+      setFiles([]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось добавить запись.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <form
+      className="rounded-2xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-subtle)] p-4 mb-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && (text.trim() || files.length > 0)) void handleSend();
+      }}
+    >
+      <label htmlFor="capsule-entry-text" className="block text-xs uppercase tracking-wider text-ink-500 font-body mb-2">
+        Добавить запись
+      </label>
+      <textarea
+        id="capsule-entry-text"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        rows={3}
+        maxLength={4000}
+        disabled={sending}
+        placeholder="Послание себе и семье в будущее…"
+        className="glass-input w-full resize-y"
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept="image/*,audio/*,video/*,.heic,.heif,.m4a,.aac,.opus"
+        hidden
+        onChange={(event) => {
+          addFiles(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
+      {files.length > 0 && (
+        <ul className="flex flex-wrap gap-2 mt-2">
+          {files.map((file, index) => (
+            <li key={index} className="ui-chip max-w-full min-w-0 gap-1">
+              <span className="truncate">{file.name}</span>
+              <button
+                type="button"
+                className="ui-btn ui-btn-icon"
+                disabled={busy}
+                onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}
+                aria-label={`Убрать «${file.name}»`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2 mt-3">
+        <button
+          type="button"
+          className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
+          onClick={() => fileRef.current?.click()}
+          disabled={busy || files.length >= MAX_FILES}
+        >
+          <Paperclip className="w-4 h-4" /> Прикрепить фото или аудио
+        </button>
+        {recording === "recording" ? (
+          <button
+            type="button"
+            className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
+            onClick={() => {
+              const recorder = captureRef.current?.recorder;
+              if (recorder?.state !== "recording") return;
+              setRecording("stopping");
+              recorder.stop();
+            }}
+          >
+            <Square className="w-4 h-4" /> Остановить запись
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
+            onClick={() => void startRecording()}
+            disabled={busy || files.length >= MAX_FILES}
+          >
+            <Mic className="w-4 h-4" />
+            {recording === "requesting" ? "Включаем микрофон…" : recording === "stopping" ? "Сохраняем…" : "Записать голос"}
+          </button>
+        )}
+        <button
+          type="submit"
+          className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 ml-auto"
+          disabled={busy || (!text.trim() && files.length === 0)}
+        >
+          <Send className="w-4 h-4" /> {sending ? "Добавляем…" : "Вложить"}
+        </button>
+      </div>
+      {error && <p role="alert" className="text-[color:var(--danger-fg-bold)] text-sm mt-2">{error}</p>}
+    </form>
   );
 }

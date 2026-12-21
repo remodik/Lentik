@@ -1,0 +1,19 @@
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/NotificationManager.java
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/NotificationManager.java
+@@ -141,12 +141,10 @@
+         }
+       }
+     } else {
+-      // Otherwise, the app has been launched from a killed state, and our listeners
+-      // haven't yet been setup. We'll add this to a list of pending notifications
+-      // for them to process once they've been initialized.
+-      if (mPendingNotificationResponsesFromExtras.isEmpty()) {
+-        mPendingNotificationResponsesFromExtras.add(extras);
+-      }
++      // При восстановлении Activity за старым Intent из onCreate приходит
++      // новое нажатие из onNewIntent. До подписки Expo нужен только последний ответ.
++      mPendingNotificationResponsesFromExtras.clear();
++      mPendingNotificationResponsesFromExtras.add(extras);
+     }
+   }
+ }

@@ -9,6 +9,7 @@ import {
   CalendarDays,
   ChevronDown,
   Hourglass,
+  Gift,
   House,
   HousePlus,
   Images,
@@ -24,6 +25,7 @@ import {
   Plus,
   Rss,
   StickyNote,
+  Trophy,
   UserMinus,
   UserPlus,
   Users,
@@ -43,7 +45,7 @@ import {
   type PresenceUpdateEvent,
 } from "@/components/NotificationSystem";
 
-export type AppSection = "chat" | "gallery" | "files" | "calendar" | "members" | "channels" | "notes" | "budget" | "reminders" | "tree" | "time-capsules" | "bots";
+export type AppSection = "chat" | "gallery" | "files" | "calendar" | "members" | "channels" | "notes" | "wishlists" | "budget" | "reminders" | "tree" | "time-capsules" | "bots" | "achievements";
 
 type NavCategory = "chat" | "plans" | "media" | "family";
 
@@ -85,11 +87,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Календарь",
     desc: "События и дни рождения",
   },
+  { id: "wishlists", icon: Gift, label: "Вишлисты и покупки", desc: "Подарки и общие списки покупок" },
   { id: "budget", icon: Wallet, label: "Бюджет", desc: "Семейные расходы" },
   { id: "reminders", icon: AlarmClock, label: "Напоминания", desc: "Дела и события семьи" },
   { id: "time-capsules", icon: Hourglass, label: "Капсулы времени", desc: "Послания в будущее" },
   { id: "notes", icon: StickyNote, label: "Заметки", desc: "Личные и семейные заметки" },
   { id: "channels", icon: Rss, label: "Каналы", desc: "Объявления семьи" },
+  { id: "achievements", icon: Trophy, label: "Достижения", desc: "Личный прогресс и награды семьи" },
   { id: "members", icon: Users, label: "Участники", desc: "Члены семьи" },
   { id: "tree", icon: Network, label: "Древо", desc: "Семейное древо" },
   { id: "bots", icon: Bot, label: "Боты", desc: "Свои боты и токены" },
@@ -101,11 +105,13 @@ const SECTION_TO_CATEGORY: Record<AppSection, NavCategory> = {
   calendar: "plans",
   budget: "plans",
   notes: "plans",
+  wishlists: "plans",
   reminders: "plans",
   "time-capsules": "plans",
   gallery: "media",
   files: "media",
   members: "family",
+  achievements: "family",
   tree: "family",
   bots: "family",
 };
@@ -155,6 +161,7 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
           { id: "calendar", label: "Календарь", section: "calendar" },
           { id: "notes", label: "Заметки", section: "notes" },
           { id: "budget", label: "Бюджет", section: "budget" },
+          { id: "wishlists", label: "Вишлисты и покупки", section: "wishlists" },
           { id: "reminders", label: "Напоминания", section: "reminders" },
           { id: "time-capsules", label: "Капсулы времени", section: "time-capsules" },
         ],
@@ -188,7 +195,7 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
           { id: "members", label: "Участники", section: "members" },
           { id: "tree", label: "Древо", section: "tree" },
           { id: "bots", label: "Боты", section: "bots" },
-          { id: "achievements", label: "Достижения", disabled: true, soon: true },
+          { id: "achievements", label: "Достижения", section: "achievements" },
         ],
       },
     ],
@@ -196,7 +203,7 @@ const SIDEBAR_CATEGORIES: SidebarCategory[] = [
 ];
 
 // Модель навигации для мобильного нижнего меню: 4 категории, в каждой — её
-// разделы (выкидываем нереализованные пункты без section, напр. «Достижения»).
+// доступные разделы.
 const MOBILE_NAV: MobileNavCategory[] = SIDEBAR_CATEGORIES.map((cat) => ({
   id: cat.id,
   label: MOBILE_CATEGORY_LABELS[cat.id],
@@ -226,6 +233,7 @@ type Props = {
   onChatOpen?: (chatId: string) => void;
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   onFamilyDeleted?: (familyId: string) => void;
+  onShoppingRefresh?: () => void;
   chats: Chat[];
   activeChatId: string | null;
   channels: Channel[];
@@ -262,6 +270,7 @@ export default function AppLayout({
   onChatOpen,
   onPresenceUpdate,
   onFamilyDeleted,
+  onShoppingRefresh,
   chats,
   activeChatId,
   channels,
@@ -283,6 +292,7 @@ export default function AppLayout({
   } = useNotifications(family.id, me.username, {
     onPresenceUpdate,
     onFamilyDeleted,
+    onShoppingRefresh,
   });
 
   const [isCenterOpen, setCenterOpen] = useState(false);
@@ -598,7 +608,7 @@ export default function AppLayout({
                 )}
               </button>
             </Tooltip>
-            <div className="glass-icon glossy w-[40px] h-[40px] rounded-[16px] flex items-center justify-center shrink-0">
+            <div aria-hidden="true" className="glass-icon glossy w-[40px] h-[40px] rounded-[16px] flex items-center justify-center shrink-0 max-[360px]:hidden">
               <CurrentIcon className="w-[19px] h-[19px] text-ink-700" strokeWidth={2.2} />
             </div>
             <div className="min-w-0">

@@ -843,6 +843,7 @@ export default function ChatView({
         (isMine ? me.username : "unknown");
 
       return {
+        user_id: message.author_id,
         display_name: resolveAuthorDisplayName(message),
         username,
         avatar_url: resolveAuthorAvatarUrl(message),
@@ -3109,6 +3110,7 @@ export default function ChatView({
       )}
 
       <UserMiniProfilePopover
+        familyId={familyId}
         user={popoverUser}
         anchorRect={popoverAnchorRect}
         popoverRef={popoverRef}

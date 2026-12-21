@@ -614,6 +614,7 @@ export default function MembersList({
   function openMemberPopover(member: Member, anchor: HTMLElement) {
     openPopover(
       {
+        user_id: member.user_id,
         display_name: member.display_name,
         username: member.username,
         avatar_url: member.avatar_url,
@@ -623,6 +624,7 @@ export default function MembersList({
         joined_at: member.joined_at,
         is_online: member.is_online,
         last_seen_at: member.last_seen_at,
+        is_bot: member.is_bot,
       },
       anchor,
       member.user_id,
@@ -877,6 +879,7 @@ export default function MembersList({
       )}
 
       <UserMiniProfilePopover
+        familyId={family.id}
         user={popoverUser}
         anchorRect={popoverAnchorRect}
         popoverRef={popoverRef}

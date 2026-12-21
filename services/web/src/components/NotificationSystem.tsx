@@ -213,6 +213,7 @@ function cap<T>(arr: T[], limit: number): T[] {
 }
 
 type UseNotificationsOptions = {
+  onShoppingRefresh?: () => void;
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   /** Семья была удалена владельцем — клиент должен сбросить активную семью. */
   onFamilyDeleted?: (familyId: string) => void;
@@ -233,6 +234,7 @@ export function useNotifications(
 
   const familyIdRef = useRef(familyId);
   const meRef = useRef(meUsername);
+  const onShoppingRefreshRef = useRef(options?.onShoppingRefresh);
   const onPresenceUpdateRef = useRef<((event: PresenceUpdateEvent) => void) | undefined>(
     undefined,
   );
@@ -244,6 +246,10 @@ export function useNotifications(
     familyIdRef.current = familyId;
     meRef.current = meUsername;
   }, [familyId, meUsername]);
+
+  useEffect(() => {
+    onShoppingRefreshRef.current = options?.onShoppingRefresh;
+  }, [options?.onShoppingRefresh]);
 
   useEffect(() => {
     onPresenceUpdateRef.current = options?.onPresenceUpdate;
@@ -303,6 +309,7 @@ export function useNotifications(
       ws.onopen = () => {
         if (!alive) return;
         startPing(ws);
+        onShoppingRefreshRef.current?.();
       };
 
       ws.onmessage = (e) => {
@@ -326,6 +333,11 @@ export function useNotifications(
 
         if (str(d.type).startsWith("call:")) {
           callHandler.current?.(d);
+          return;
+        }
+
+        if (d.type === "shopping_lists_changed") {
+          onShoppingRefreshRef.current?.();
           return;
         }
 

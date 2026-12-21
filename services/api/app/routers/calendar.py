@@ -12,6 +12,7 @@ from app.db.deps import get_db
 from app.models.calendar_event import CalendarEvent
 from app.models.membership import Membership
 from app.models.user import User
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 from app.schemas.calendar import (
     CalendarEventCreate, CalendarEventResponse, CalendarEventUpdate,
@@ -107,6 +108,7 @@ async def create_event(
     db.add(event)
     await db.flush()
     await db.refresh(event, ["creator"])
+    await evaluate_achievements(db, family_id, user.id, metric="events")
     await db.commit()
 
     resp = _to_response(event)

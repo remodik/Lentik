@@ -1,14 +1,15 @@
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID
 
-from jose import JWTError, jwt
-from typing import Any
+import jwt
+from jwt.exceptions import InvalidTokenError
+
 from app.core.config import settings
 
 SECRET_KEY = settings.jwt_secret
 ALGORITHM = "HS256"
 COOKIE_NAME = "lentik_token"
-ACCESS_TOKEN_EXPIRE_DAYS = 30
 
 
 def create_access_token(user_id: UUID, *, not_before: datetime | None = None) -> str:
@@ -23,7 +24,7 @@ def create_access_token(user_id: UUID, *, not_before: datetime | None = None) ->
     iat = now
     if not_before is not None and iat <= not_before:
         iat = not_before + timedelta(seconds=1)
-    exp = iat + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+    exp = iat + timedelta(minutes=settings.jwt_expire_minutes)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "iat": int(iat.timestamp()),
@@ -35,14 +36,15 @@ def create_access_token(user_id: UUID, *, not_before: datetime | None = None) ->
 def decode_access_token(token: str) -> tuple[UUID, datetime] | None:
     """Вернуть (user_id, iat) или None при невалидном токене."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        sub = payload.get("sub")
-        if sub is None:
-            return None
-        iat_raw = payload.get("iat")
-        if iat_raw is None:
-            return None
-        iat = datetime.fromtimestamp(int(iat_raw), tz=timezone.utc)
-        return UUID(sub), iat
-    except (JWTError, ValueError, TypeError, OSError):
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM],
+            options={"require": ["sub", "iat", "exp"]},
+            # iat может быть на секунду впереди при выдаче после смены PIN.
+            leeway=1,
+        )
+        iat = datetime.fromtimestamp(int(payload["iat"]), tz=timezone.utc)
+        return UUID(payload["sub"]), iat
+    except (InvalidTokenError, ValueError, TypeError, OSError, OverflowError):
         return None

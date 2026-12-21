@@ -10,6 +10,7 @@ from app.auth.deps import get_current_user
 from app.auth.bot_deps import get_current_bot
 from app.core.permissions import Perm, has_perm
 from app.db.deps import get_db
+from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.moderation import enforce_message_content, get_settings
 from app.services.roles import (
@@ -336,6 +337,7 @@ async def create_post(
         media_urls=json.dumps(body.media_urls) if body.media_urls else None,
     )
     db.add(post)
+    await evaluate_achievements(db, family_id, user.id, metric="posts")
     await db.commit()
     await db.refresh(post)
     await ws_manager.broadcast_to_family(family_id, _channel_post_payload(channel_id, post))

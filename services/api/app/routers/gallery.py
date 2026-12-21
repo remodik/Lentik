@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.deps import get_current_user
+from app.core.rate_limit import gallery_upload_limiter
 from app.core.file_signatures import enforce_safe_signature
 from app.core.permissions import Perm, has_perm
 from app.core.storage import storage
@@ -16,6 +17,7 @@ from app.models.gallery_item import GalleryItem, MediaType
 from app.models.membership import Membership
 from app.models.user import User
 from app.schemas.gallery import BulkDeleteRequest, GalleryItemResponse
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 
 router = APIRouter(prefix="/families/{family_id}/gallery", tags=["gallery"])
@@ -95,6 +97,7 @@ async def upload_to_gallery(
     user: User = Depends(get_current_user),
 ):
     await _require_member(family_id, user, db)
+    await gallery_upload_limiter.enforce(str(user.id))
 
     original_name = file.filename or "file"
     ext = Path(original_name).suffix.lower()
@@ -134,6 +137,8 @@ async def upload_to_gallery(
         caption=caption,
     )
     db.add(item)
+    if item.media_type == MediaType.IMAGE:
+        await evaluate_achievements(db, family_id, user.id, metric="photos")
     await db.commit()
 
     item = await db.scalar(

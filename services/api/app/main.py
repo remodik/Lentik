@@ -2,8 +2,9 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, update, func
 
 from app.core.config import settings
@@ -254,6 +255,18 @@ def create_app() -> FastAPI:
                 "Strict-Transport-Security",
                 "max-age=63072000; includeSubDomains; preload",
             )
+        return response
+
+    @app_.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Необработанная ошибка API (%s %s)", request.method, request.url.path, exc_info=exc)
+        # Starlette вызывает обработчик 500 за пределами CORSMiddleware.
+        response = JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
+        response.headers.add_vary_header("Origin")
+        origin = request.headers.get("origin")
+        if origin and origin in settings.cors_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
         return response
 
     app_.include_router(uploads_router)

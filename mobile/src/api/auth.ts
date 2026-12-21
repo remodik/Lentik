@@ -1,3 +1,4 @@
+import { registrationBody } from "./authFields";
 import client from "./client";
 import type { AuthResponse, PinLoginResponse } from "./types";
 
@@ -10,8 +11,8 @@ export const verifyLogin = (challenge_token: string, code: string) =>
   client.post<AuthResponse>("/auth/2fa/verify", { challenge_token, code });
 
 // POST /auth/register — регистрация
-export const register = (username: string, display_name: string, pin: string) =>
-  client.post<AuthResponse>("/auth/register", { username, display_name, pin });
+export const register = (username: string, display_name: string, pin: string, birthday: string) =>
+  client.post<AuthResponse>("/auth/register", registrationBody(username, display_name, pin, birthday));
 
 // POST /auth/logout
 export const logout = () => client.post("/auth/logout");

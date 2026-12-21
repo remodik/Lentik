@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { focusDialog } from "@/lib/focusDialog";
+import { useState } from "react";
 import {
   Check,
   Crown,
@@ -49,18 +50,15 @@ export default function MobileProfileSheet({
   const [showSettings, setShowSettings] = useState(false);
   const initial = me.display_name?.[0]?.toUpperCase() ?? "?";
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  if (showSettings) {
+    return <SettingsModal me={me} onClose={() => setShowSettings(false)} onUpdate={onMeUpdate} />;
+  }
 
   return (
-    <>
       <div
-        className="md:hidden fixed inset-0 z-[120] flex flex-col justify-end"
+        ref={focusDialog}
+        onKeyDown={e => { if (e.key === "Escape") onClose(); }}
+        className="fixed inset-0 z-[120] flex flex-col justify-end"
         role="dialog"
         aria-modal="true"
         aria-label="Профиль и семьи"
@@ -70,7 +68,7 @@ export default function MobileProfileSheet({
           onClick={onClose}
         />
 
-        <div className="cal-sheet-panel relative z-10 max-h-[85vh] flex flex-col overflow-hidden rounded-t-3xl border-t border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] shadow-[0_-20px_60px_var(--scrim-4)]">
+        <div className="cal-sheet-panel relative z-10 max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl border-t border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] shadow-[0_-20px_60px_var(--scrim-4)]">
           {/* Шапка с профилем */}
           <div className="shrink-0 flex items-center gap-3 px-5 pt-5 pb-4 border-b border-[color:var(--border-warm-dim)]">
             <div className="w-12 h-12 rounded-full overflow-hidden grid place-items-center bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white font-display text-lg shrink-0">
@@ -232,14 +230,5 @@ export default function MobileProfileSheet({
           </div>
         </div>
       </div>
-
-      {showSettings && (
-        <SettingsModal
-          me={me}
-          onClose={() => setShowSettings(false)}
-          onUpdate={(m) => onMeUpdate(m)}
-        />
-      )}
-    </>
   );
 }

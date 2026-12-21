@@ -3,24 +3,24 @@ export const colors = {
   background: "#FFF8F0", // Тёплый белый / бежевый фон
   surface: "#FFFFFF",
   surfaceWarm: "#FEF0E0",
-  primary: "#b07d52", // Единый акцент Web ↔ Mobile (был #C8693A)
+  primary: "#845437",
   primaryLight: "#F5D5B8",
   primaryDark: "#8B4520",
   text: "#2D1B0E", // Тёмно-коричневый (хороший контраст)
   textSecondary: "#7A5C4A",
-  textMuted: "#B09080",
+  textMuted: "#735948",
   border: "#E8D5C0",
   inputBg: "#FDF4EC",
   error: "#C0392B",
-  success: "#27AE60",
+  success: "#186C3D",
   white: "#FFFFFF",
-  online: "#27AE60",
+  online: "#186C3D",
   offline: "#BDC3C7",
-  bubbleMine: "#c4956a", // Мои сообщения — насыщенный терракот
+  bubbleMine: "#845437", // Мои сообщения — насыщенный терракот
   bubbleTheirs: "#f0e8da", // Чужие сообщения — тёплый светлый
 } as const;
 
-// Минимум 18px согласно требованиям
+// Основной текст — 18, вспомогательные подписи — 14–16
 export const fontSize = {
   xs: 14,
   sm: 16,
@@ -47,6 +47,6 @@ export const radius = {
   full: 9999,
 } as const;
 
-// Минимум 56dp для кнопок и touch-targets
+// Размер основных кнопок
 export const buttonH = 58;
 export const touchMin = 56;

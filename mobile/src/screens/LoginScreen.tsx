@@ -16,7 +16,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../context/AuthContext";
 import { apiErrorMessage } from "../api/errors";
 import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import PinKeypad from "../components/PinKeypad";
+import { isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Login">;
@@ -30,14 +30,6 @@ export default function LoginScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
   const submitDisabled = loading || (challengeToken !== null && !code.trim());
-
-  const handlePinPress = (digit: string) => {
-    if (!submitting.current) setPin((p) => (p.length < 8 ? p + digit : p));
-  };
-
-  const handlePinDelete = () => {
-    if (!submitting.current) setPin((p) => p.slice(0, -1));
-  };
 
   const backToPin = () => {
     setCode("");
@@ -54,7 +46,7 @@ export default function LoginScreen({ navigation }: Props) {
         Alert.alert("Ошибка", "Введите логин");
         return;
       }
-      if (!/^\d{4,8}$/.test(pin)) {
+      if (!isValidPin(pin)) {
         Alert.alert("Ошибка", "Введите PIN-код от 4 до 8 цифр");
         return;
       }
@@ -134,28 +126,34 @@ export default function LoginScreen({ navigation }: Props) {
               <Text style={styles.label}>Логин</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Логин"
+                editable={!loading}
                 value={username}
                 onChangeText={setUsername}
                 placeholder="Введите логин"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
-                editable={!loading}
                 returnKeyType="done"
               />
 
-              <Text style={styles.label}>PIN-код</Text>
-              <View style={styles.pinDots}>
-                {Array.from({ length: Math.max(4, pin.length) }, (_, i) => (
-                  <View key={i} style={[styles.dot, pin.length > i && styles.dotFilled]} />
-                ))}
-              </View>
+              <Text style={styles.label}>PIN-код (4–8 цифр)</Text>
+              <TextInput
+                accessibilityLabel="PIN-код, от четырёх до восьми цифр"
+                style={styles.input}
+                editable={!loading}
+                value={pin}
+                onChangeText={setPin}
+                secureTextEntry
+                keyboardType="number-pad"
+                autoComplete="current-password"
+              />
 
-              <PinKeypad onPress={handlePinPress} onDelete={handlePinDelete} />
             </>
           )}
 
           <TouchableOpacity
+            accessibilityRole="button"
             style={[styles.btn, submitDisabled && styles.btnDisabled]}
             onPress={handleSubmit}
             disabled={submitDisabled}
@@ -167,6 +165,7 @@ export default function LoginScreen({ navigation }: Props) {
           </TouchableOpacity>
 
           <TouchableOpacity
+            accessibilityRole="button"
             style={styles.registerLink}
             disabled={loading}
             onPress={challengeToken ? backToPin : () => navigation.navigate("Register")}
@@ -215,28 +214,13 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     fontSize: fontSize.base,
     color: colors.text,
   },
-  pinDots: {
-    flexDirection: "row",
-    justifyContent: "center",
-    gap: spacing.sm,
-    marginVertical: spacing.md,
-  },
-  dot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2.5,
-    borderColor: colors.primary,
-    backgroundColor: "transparent",
-  },
-  dotFilled: { backgroundColor: colors.primary },
   btn: {
     backgroundColor: colors.primary,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",

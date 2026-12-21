@@ -9,8 +9,8 @@ import { colors } from "./src/theme";
 
 export default function App() {
   return (
-    <SafeAreaProvider>
-      <StatusBar style="dark" backgroundColor={colors.background} />
+    <SafeAreaProvider style={{ backgroundColor: colors.background }}>
+      <StatusBar style="dark" />
       <AuthProvider>
         <FamilyProvider>
           <NavigationContainer>

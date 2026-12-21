@@ -40,11 +40,12 @@ def decode_access_token(token: str) -> tuple[UUID, datetime] | None:
             token,
             SECRET_KEY,
             algorithms=[ALGORITHM],
-            options={"require": ["sub", "iat", "exp"]},
-            # iat может быть на секунду впереди при выдаче после смены PIN.
-            leeway=1,
+            options={"require": ["sub", "iat", "exp"], "verify_iat": False},
         )
         iat = datetime.fromtimestamp(int(payload["iat"]), tz=timezone.utc)
+        # Допускаем небольшой сдвиг часов после смены PIN, не продлевая exp.
+        if iat > datetime.now(timezone.utc) + timedelta(seconds=6):
+            return None
         return UUID(payload["sub"]), iat
     except (InvalidTokenError, ValueError, TypeError, OSError, OverflowError):
         return None

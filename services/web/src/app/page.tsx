@@ -99,7 +99,7 @@ export default function Home() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
             <EnterAppButton className="btn-primary px-8 py-4 rounded-2xl text-lg w-full sm:w-auto" />
             <Link
-              href="/onboarding"
+              href="/onboarding?step=join"
               className="glass-button px-8 py-4 rounded-2xl text-base font-body text-ink-700 w-full sm:w-auto text-center"
               data-testid="join-by-invite-btn"
             >
@@ -107,13 +107,13 @@ export default function Home() {
             </Link>
           </div>
           <p className="text-sm text-ink-300 font-body mt-5">
-            Нет аккаунта?{" "}
+            Впервые в Lentik?{" "}
             <Link
               href="/register"
-              className="text-warm-500 hover:text-warm-600 font-medium transition-colors"
+              className="text-ink-800 underline hover:text-ink-900 font-medium transition-colors"
               data-testid="register-link"
             >
-              Создать
+              Создать аккаунт
             </Link>
           </p>
         </section>

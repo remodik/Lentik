@@ -1,5 +1,7 @@
 "use client";
 
+import Modal from "@/components/Modal";
+import { useConfirm } from "@/components/ConfirmDialog";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlarmClock,
@@ -11,7 +13,6 @@ import {
   Repeat,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import {
   createReminder,
@@ -156,7 +157,7 @@ function ReminderCard({
         <button
           type="button"
           onClick={() => onToggle(reminder)}
-          className={`shrink-0 w-7 h-7 rounded-full grid place-items-center border-2 transition ${
+          className={`shrink-0 w-11 h-11 rounded-full grid place-items-center border-2 transition ${
             reminder.is_done
               ? "bg-[var(--success-solid)] border-[color:var(--success-solid)] text-white"
               : "border-ink-300 hover:border-ink-500"
@@ -176,18 +177,18 @@ function ReminderCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <h3
-              className={`font-semibold text-ink-900 text-[0.97rem] leading-snug truncate flex-1 ${
+              className={`font-semibold text-ink-900 text-[0.97rem] leading-snug break-words min-w-0 flex-1 ${
                 reminder.is_done ? "line-through text-ink-400" : ""
               }`}
             >
               {reminder.title}
             </h3>
             {canModify && (
-              <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 max-md:opacity-100 transition">
+              <div className="flex items-center gap-1 shrink-0 transition">
                 <button
                   type="button"
                   onClick={() => onEdit(reminder)}
-                  className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
+                  className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
                   title="Редактировать"
                   data-testid={`reminder-edit-${reminder.id}`}
                 >
@@ -196,7 +197,7 @@ function ReminderCard({
                 <button
                   type="button"
                   onClick={() => onDelete(reminder.id)}
-                  className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
+                  className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
                   title="Удалить"
                   data-testid={`reminder-delete-${reminder.id}`}
                 >
@@ -258,6 +259,7 @@ export default function RemindersView({
   familyId: string;
   meId: string;
 }) {
+  const { confirm, notify } = useConfirm();
   const { perms } = usePermissions();
   const canManageOthers =
     !!perms &&
@@ -372,6 +374,7 @@ export default function RemindersView({
             ),
         );
       }
+      if (modalMode === "create" && filter === "done") setFilter("upcoming");
       closeModal();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : "Ошибка сохранения");
@@ -390,29 +393,37 @@ export default function RemindersView({
   }
 
   async function handleDelete(id: string) {
+    const ok = await confirm({
+      title: "Удалить напоминание?",
+      description: reminders.find((item) => item.id === id)?.title,
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await deleteReminder(id);
       setReminders((prev) => prev.filter((r) => r.id !== id));
-    } catch (e) {
-      console.error("deleteReminder failed", e);
+    } catch {
+      void notify({ title: "Не удалось удалить напоминание", tone: "danger" });
     }
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full overflow-y-auto">
       <div className="shrink-0 px-5 pt-5 pb-3 flex flex-wrap items-center justify-between gap-2">
         <div
-          className="flex items-center gap-1 p-1 rounded-xl border max-w-full overflow-x-auto sidebar-scroll"
+          className="flex items-center gap-1 p-1 rounded-xl border max-w-full flex-wrap"
           style={{ background: "var(--bg-surface-subtle)", borderColor: "var(--border-warm-dim)" }}
         >
           {(Object.keys(FILTER_LABELS) as Filter[]).map((f) => (
             <button
               key={f}
               type="button"
+              aria-pressed={filter === f}
               onClick={() => setFilter(f)}
-              className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold font-body transition ${
+              className={`px-2.5 min-h-11 rounded-lg text-sm font-semibold font-body transition ${
                 filter === f
-                  ? "bg-white text-ink-900 shadow-sm"
+                  ? "bg-[var(--bg-elevated)] text-ink-900 shadow-sm underline underline-offset-4"
                   : "text-ink-500 hover:text-ink-700"
               }`}
               data-testid={`reminders-tab-${f}`}
@@ -427,14 +438,13 @@ export default function RemindersView({
           onClick={openCreate}
           className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 shrink-0"
           data-testid="reminder-create-btn"
-          aria-label="Создать напоминание"
         >
           <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
-          <span className="hidden sm:inline">Напоминание</span>
+          Напомнить
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto sidebar-scroll px-5 pb-5">
+      <div className="px-5 pb-5">
         {loading ? (
           <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
         ) : displayed.length === 0 ? (
@@ -450,7 +460,7 @@ export default function RemindersView({
             <p className="text-ink-400 text-sm font-body">
               {filter === "done"
                 ? "Здесь появятся выполненные пункты"
-                : "Нажмите «Напоминание», чтобы создать первое"}
+                : "Нажмите «Напомнить», чтобы выбрать дату и время"}
             </p>
           </div>
         ) : (
@@ -471,142 +481,118 @@ export default function RemindersView({
       </div>
 
       {modalOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => !saving && closeModal()}
-          role="dialog"
-          aria-modal="true"
-          aria-label={modalMode === "create" ? "Создать напоминание" : "Редактировать напоминание"}
-        >
-          <div
-            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-display text-xl text-ink-900">
-                {modalMode === "create" ? "Новое напоминание" : "Редактировать"}
-              </h2>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-                disabled={saving}
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <input
-                className="input-field"
-                placeholder="Что напомнить (например: принять таблетки)"
-                value={formTitle}
-                onChange={(e) => setFormTitle(e.target.value)}
-                maxLength={200}
-                autoFocus
-                data-testid="reminder-form-title"
-              />
-
-              <textarea
-                className="input-field min-h-[88px] resize-none"
-                placeholder="Заметка (необязательно)"
-                value={formNotes}
-                onChange={(e) => setFormNotes(e.target.value)}
-                maxLength={2000}
-                data-testid="reminder-form-notes"
-              />
-
-              <div>
-                <label className="block text-[12px] text-ink-500 font-body mb-1">
-                  Дата и время
-                </label>
-                <input
-                  type="datetime-local"
-                  className="input-field"
-                  value={formWhen}
-                  onChange={(e) => setFormWhen(e.target.value)}
-                  data-testid="reminder-form-when"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[12px] text-ink-500 font-body mb-1">
-                  Повторение
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {(Object.keys(REPEAT_LABELS) as ReminderRepeatRule[]).map((rule) => (
-                    <button
-                      key={rule}
-                      type="button"
-                      onClick={() => setFormRepeat(rule)}
-                      className={`px-3 py-1.5 rounded-lg text-[13px] font-semibold font-body border transition ${
-                        formRepeat === rule
-                          ? "bg-ink-900 text-white border-ink-900"
-                          : "bg-white text-ink-700 border-ink-200 hover:border-ink-400"
-                      }`}
-                    >
-                      {REPEAT_LABELS[rule]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                className="flex items-center gap-3 p-3 rounded-xl border"
-                style={{ background: "var(--bg-surface-subtle)", borderColor: "var(--border-warm-dim)" }}
-              >
-                <span className="text-sm text-ink-600 font-body flex-1">
-                  {formPersonal
-                    ? "Только для меня"
-                    : "Видно всем участникам семьи"}
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={formPersonal}
-                  onClick={() => setFormPersonal((v) => !v)}
-                  className={`relative w-11 h-6 rounded-full border transition ${
-                    formPersonal
-                      ? "bg-ink-900 border-ink-900"
-                      : "bg-ink-200 border-ink-200"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-                      formPersonal ? "translate-x-5" : ""
-                    }`}
-                  />
-                </button>
-              </div>
-
+        <Modal
+          size="lg"
+          title={modalMode === "create" ? "Новое напоминание" : "Редактировать напоминание"}
+          onClose={() => !saving && closeModal()}
+          footer={
+            <>
               {formError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body" data-testid="reminder-form-error">
+                <p role="alert" className="w-full text-sm text-[color:var(--danger-fg-strong)]" data-testid="reminder-form-error">
                   {formError}
                 </p>
               )}
+              <button type="button" className="ui-btn ui-btn-subtle" onClick={closeModal} disabled={saving}>
+                Отмена
+              </button>
+              <button
+                type="submit"
+                form="reminder-form"
+                className="ui-btn ui-btn-primary"
+                disabled={saving}
+                data-testid="reminder-form-save"
+              >
+                {saving ? "Сохраняем…" : modalMode === "create" ? "Создать" : "Сохранить"}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="reminder-form"
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!saving) void handleSave();
+            }}
+          >
+            <label className="block text-sm font-semibold" htmlFor="reminder-title">Что напомнить</label>
+            <input
+              id="reminder-title"
+              required
+              className="input-field"
+              placeholder="Например, позвонить маме"
+              value={formTitle}
+              onChange={(e) => setFormTitle(e.target.value)}
+              maxLength={200}
+              data-autofocus
+              data-testid="reminder-form-title"
+            />
 
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="ui-btn ui-btn-ghost"
-                  disabled={saving}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  className="ui-btn ui-btn-primary"
-                  disabled={saving}
-                  data-testid="reminder-form-save"
-                >
-                  {saving ? "Сохраняем…" : modalMode === "create" ? "Создать" : "Сохранить"}
-                </button>
+            <label className="block text-sm font-semibold" htmlFor="reminder-content">Заметка (необязательно)</label>
+            <textarea
+              id="reminder-content"
+              className="input-field min-h-[88px] resize-none"
+              value={formNotes}
+              onChange={(e) => setFormNotes(e.target.value)}
+              maxLength={2000}
+              data-testid="reminder-form-notes"
+            />
+
+            <div>
+              <label htmlFor="reminder-when" className="block text-sm font-semibold mb-1">
+                Дата и время
+              </label>
+              <input
+                type="datetime-local"
+                id="reminder-when"
+                required
+                className="input-field"
+                value={formWhen}
+                onChange={(e) => setFormWhen(e.target.value)}
+                data-testid="reminder-form-when"
+              />
+            </div>
+
+            <div>
+              <p className="text-sm font-semibold mb-1">Повторение</p>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Повторение">
+                {(Object.keys(REPEAT_LABELS) as ReminderRepeatRule[]).map((rule) => (
+                  <button
+                    key={rule}
+                    type="button"
+                    aria-pressed={formRepeat === rule}
+                    onClick={() => setFormRepeat(rule)}
+                    className={`px-3 min-h-11 rounded-lg text-sm font-semibold font-body border transition ${
+                      formRepeat === rule
+                        ? "bg-[var(--accent)] text-[color:var(--text-on-dark)] border-[color:var(--accent)] underline"
+                        : "bg-[var(--bg-surface)] text-ink-700 border-ink-200 hover:border-ink-400"
+                    }`}
+                  >
+                    {REPEAT_LABELS[rule]}
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
-        </div>
+
+            <fieldset>
+              <legend className="text-sm font-semibold">Кому видно</legend>
+              <div className="flex flex-wrap gap-x-4">
+                {[true, false].map((personal) => (
+                  <label className="flex items-center gap-2 min-h-11 cursor-pointer" key={String(personal)}>
+                    <input
+                      type="radio"
+                      name="visibility"
+                      checked={formPersonal === personal}
+                      onChange={() => setFormPersonal(personal)}
+                      className="h-5 w-5 accent-ink-900"
+                    />
+                    {personal ? "Только мне" : "Всей семье"}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </form>
+        </Modal>
       )}
     </div>
   );

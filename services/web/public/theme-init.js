@@ -2,6 +2,7 @@
 // Вынесено из inline-скрипта layout.tsx ради CSP (script-src без 'unsafe-inline').
 (function () {
     try {
+        document.documentElement.toggleAttribute("data-large-text", localStorage.getItem("lentik-large-text") === "true");
         var key = "lentik-theme";
         var stored = localStorage.getItem(key);
         var allowed = { warm: 1, dark: 1, cyberpunk: 1, retro: 1, sakura: 1 };

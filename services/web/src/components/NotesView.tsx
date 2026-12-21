@@ -1,7 +1,9 @@
 "use client";
 
+import Modal from "@/components/Modal";
+import { useConfirm } from "@/components/ConfirmDialog";
 import React, { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import {
   createNote,
   deleteNote,
@@ -51,6 +53,7 @@ function NoteCard({
       tabIndex={0}
       onClick={() => onOpen(note)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpen(note);
@@ -59,18 +62,18 @@ function NoteCard({
       aria-label={`Открыть заметку «${note.title}»`}
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="font-semibold text-ink-900 text-[0.97rem] leading-snug truncate flex-1">
+        <h3 className="font-semibold text-ink-900 text-[0.97rem] leading-snug break-words min-w-0 flex-1">
           {note.title}
         </h3>
         {canModify && (
-          <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 max-md:opacity-100 transition">
+          <div className="flex items-center gap-1 shrink-0 transition">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onEdit(note);
               }}
-              className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
+              className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
               title="Редактировать"
               data-testid={`note-edit-${note.id}`}
             >
@@ -82,7 +85,7 @@ function NoteCard({
                 e.stopPropagation();
                 onDelete(note.id);
               }}
-              className="w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
+              className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
               title="Удалить"
               data-testid={`note-delete-${note.id}`}
             >
@@ -114,6 +117,7 @@ export default function NotesView({
   familyId: string;
   meId: string;
 }) {
+  const { confirm, notify } = useConfirm();
   const { perms } = usePermissions();
   const canManageOthers =
     !!perms &&
@@ -205,6 +209,7 @@ export default function NotesView({
         });
         setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
       }
+      setTab(formIsPersonal ? "personal" : "family");
       closeModal();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : "Ошибка сохранения");
@@ -214,25 +219,33 @@ export default function NotesView({
   }
 
   async function handleDelete(id: string) {
+    const ok = await confirm({
+      title: "Удалить заметку?",
+      description: notes.find((item) => item.id === id)?.title,
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await deleteNote(id);
       setNotes((prev) => prev.filter((n) => n.id !== id));
-    } catch (e) {
-      console.error("deleteNote failed", e);
+    } catch {
+      void notify({ title: "Не удалось удалить заметку", tone: "danger" });
     }
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full overflow-y-auto">
       <div className="shrink-0 px-5 pt-5 pb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 p-1 rounded-xl border max-w-full overflow-x-auto sidebar-scroll"
+        <div className="flex items-center gap-1 p-1 rounded-xl border max-w-full flex-wrap"
           style={{ background: "var(--bg-surface-subtle)", borderColor: "var(--border-warm-dim)" }}>
           <button
             type="button"
+            aria-pressed={tab === "personal"}
             onClick={() => setTab("personal")}
-            className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold font-body transition ${
+            className={`px-2.5 min-h-11 rounded-lg text-sm font-semibold font-body transition ${
               tab === "personal"
-                ? "bg-white text-ink-900 shadow-sm"
+                ? "bg-[var(--bg-elevated)] text-ink-900 shadow-sm underline underline-offset-4"
                 : "text-ink-500 hover:text-ink-700"
             }`}
             data-testid="notes-tab-personal"
@@ -241,10 +254,11 @@ export default function NotesView({
           </button>
           <button
             type="button"
+            aria-pressed={tab === "family"}
             onClick={() => setTab("family")}
-            className={`px-3.5 py-1.5 rounded-lg text-[13px] font-semibold font-body transition ${
+            className={`px-2.5 min-h-11 rounded-lg text-sm font-semibold font-body transition ${
               tab === "family"
-                ? "bg-white text-ink-900 shadow-sm"
+                ? "bg-[var(--bg-elevated)] text-ink-900 shadow-sm underline underline-offset-4"
                 : "text-ink-500 hover:text-ink-700"
             }`}
             data-testid="notes-tab-family"
@@ -258,14 +272,13 @@ export default function NotesView({
           onClick={openCreate}
           className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 shrink-0"
           data-testid="note-create-btn"
-          aria-label="Создать заметку"
         >
           <Plus className="w-3.5 h-3.5" strokeWidth={2.4} />
-          <span className="hidden sm:inline">Заметка</span>
+          Новая заметка
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto sidebar-scroll px-5 pb-5">
+      <div className="px-5 pb-5">
         {loading ? (
           <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
         ) : displayed.length === 0 ? (
@@ -274,7 +287,7 @@ export default function NotesView({
               {tab === "personal" ? "Личных заметок нет" : "Семейных заметок нет"}
             </p>
             <p className="text-ink-400 text-sm font-body">
-              Нажмите «Заметка», чтобы создать первую
+              Нажмите «Новая заметка», чтобы сделать запись
             </p>
           </div>
         ) : (
@@ -295,32 +308,8 @@ export default function NotesView({
       </div>
 
       {viewingNote && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setViewingNote(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Заметка «${viewingNote.title}»`}
-        >
-          <div
-            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-            data-testid="note-view"
-          >
-            <div className="flex items-start justify-between gap-3 mb-4">
-              <h2 className="font-display text-xl text-ink-900 leading-snug break-words">
-                {viewingNote.title}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setViewingNote(null)}
-                className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-                aria-label="Закрыть"
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </div>
-
+        <Modal size="lg" title={viewingNote.title} onClose={() => setViewingNote(null)}>
+          <div data-testid="note-view">
             {viewingNote.content.trim() ? (
               <div className="md-body" data-testid="note-view-content">
                 {renderMarkdown(viewingNote.content)}
@@ -346,109 +335,86 @@ export default function NotesView({
               )}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {modalOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => !saving && closeModal()}
-          role="dialog"
-          aria-modal="true"
-          aria-label={modalMode === "create" ? "Создать заметку" : "Редактировать заметку"}
-        >
-          <div
-            className="w-full max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-display text-xl text-ink-900">
-                {modalMode === "create" ? "Новая заметка" : "Редактировать"}
-              </h2>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-                disabled={saving}
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <input
-                className="input-field"
-                placeholder="Заголовок"
-                value={formTitle}
-                onChange={(e) => setFormTitle(e.target.value)}
-                maxLength={200}
-                autoFocus
-                data-testid="note-form-title"
-              />
-
-              <textarea
-                className="input-field min-h-[160px] resize-none"
-                placeholder="Содержание (поддерживается Markdown)"
-                value={formContent}
-                onChange={(e) => setFormContent(e.target.value)}
-                maxLength={50000}
-                data-testid="note-form-content"
-              />
-
-              <div className="flex items-center gap-3 p-3 rounded-xl border"
-                style={{ background: "var(--bg-surface-subtle)", borderColor: "var(--border-warm-dim)" }}>
-                <span className="text-sm text-ink-600 font-body flex-1">
-                  {formIsPersonal ? "Личная заметка" : "Семейная заметка"}
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!formIsPersonal}
-                  onClick={() => setFormIsPersonal((v) => !v)}
-                  className={`relative w-11 h-6 rounded-full border transition ${
-                    !formIsPersonal
-                      ? "bg-ink-900 border-ink-900"
-                      : "bg-ink-200 border-ink-200"
-                  }`}
-                  data-testid="note-form-toggle"
-                >
-                  <span
-                    className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
-                      !formIsPersonal ? "left-[22px]" : "left-0.5"
-                    }`}
-                  />
-                </button>
-                <span className="text-[11px] text-ink-400 font-body">
-                  {formIsPersonal ? "Видна только вам" : "Видна всей семье"}
-                </span>
-              </div>
-
+        <Modal
+          size="lg"
+          title={modalMode === "create" ? "Новая заметка" : "Редактировать заметку"}
+          onClose={() => !saving && closeModal()}
+          footer={
+            <>
               {formError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{formError}</p>
+                <p role="alert" className="w-full text-sm text-[color:var(--danger-fg-strong)]" data-testid="note-form-error">
+                  {formError}
+                </p>
               )}
+              <button type="button" className="ui-btn ui-btn-subtle" onClick={closeModal} disabled={saving}>
+                Отмена
+              </button>
+              <button
+                type="submit"
+                form="note-form"
+                className="ui-btn ui-btn-primary"
+                disabled={saving}
+                data-testid="note-form-save"
+              >
+                {saving ? "Сохраняем…" : "Сохранить"}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="note-form"
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!saving) void handleSave();
+            }}
+          >
+            <label className="block text-sm font-semibold" htmlFor="note-title">Заголовок</label>
+            <input
+              id="note-title"
+              required
+              className="input-field"
+              placeholder="Например, Список покупок"
+              value={formTitle}
+              onChange={(e) => setFormTitle(e.target.value)}
+              maxLength={200}
+              data-autofocus
+              data-testid="note-form-title"
+            />
 
-              <div className="flex gap-2 justify-end pt-1">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={closeModal}
-                  disabled={saving}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-primary"
-                  onClick={() => void handleSave()}
-                  disabled={saving || !formTitle.trim()}
-                  data-testid="note-form-save"
-                >
-                  {saving ? "Сохранение…" : "Сохранить"}
-                </button>
+            <label className="block text-sm font-semibold" htmlFor="note-content">Содержание (необязательно)</label>
+            <textarea
+              id="note-content"
+              className="input-field min-h-[160px] resize-none"
+              value={formContent}
+              onChange={(e) => setFormContent(e.target.value)}
+              maxLength={50000}
+              data-testid="note-form-content"
+            />
+
+            <fieldset>
+              <legend className="text-sm font-semibold">Кому видно</legend>
+              <div className="flex flex-wrap gap-x-4">
+                {[true, false].map((personal) => (
+                  <label className="flex items-center gap-2 min-h-11 cursor-pointer" key={String(personal)}>
+                    <input
+                      type="radio"
+                      name="visibility"
+                      checked={formIsPersonal === personal}
+                      onChange={() => setFormIsPersonal(personal)}
+                      className="h-5 w-5 accent-ink-900"
+                    />
+                    {personal ? "Только мне" : "Всей семье"}
+                  </label>
+                ))}
               </div>
-            </div>
-          </div>
-        </div>
+            </fieldset>
+          </form>
+        </Modal>
       )}
     </div>
   );

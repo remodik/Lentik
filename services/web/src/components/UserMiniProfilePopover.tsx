@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { createPortal } from "react-dom";
 import { Bot, Crown } from "lucide-react";
 import { getRecentAchievements, type RecentAchievementBadge } from "@/lib/api";
-import { toAbsoluteApiUrl } from "@/lib/api-base";
+import { resolveUploadedAvatarUrl } from "@/lib/api-base";
 import { getPresenceLabel } from "@/lib/presence";
 
 export type UserMiniProfile = {
@@ -55,7 +55,7 @@ function ProfileAvatar({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const initial = displayName.trim().charAt(0).toUpperCase() || "?";
-  const resolvedAvatarUrl = avatarUrl ? toAbsoluteApiUrl(avatarUrl) : null;
+  const resolvedAvatarUrl = resolveUploadedAvatarUrl(avatarUrl);
   const showImage = Boolean(resolvedAvatarUrl) && !imageFailed;
 
   useEffect(() => {

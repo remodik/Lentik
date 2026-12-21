@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { focusDialog } from "@/lib/focusDialog";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Info } from "lucide-react";
 
@@ -62,34 +63,28 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [closing, setClosing] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setMounted(true);
     return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
     };
   }, []);
 
   const close = useCallback((result: boolean) => {
-    setDialog((current) => {
-      if (!current || closing) return current;
-      // Запускаем exit-анимацию, resolve пробрасываем после её завершения.
-      setClosing(true);
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = setTimeout(() => {
-        if (current.kind === "confirm") {
-          current.resolve(result);
-        } else {
-          current.resolve();
-        }
-        setDialog(null);
-        setClosing(false);
-      }, DIALOG_CLOSE_ANIM_MS);
-      return current;
-    });
-  }, [closing]);
+    if (!dialog || closeTimerRef.current !== null) return;
+    setClosing(true);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setDialog(null);
+      setClosing(false);
+      if (dialog.kind === "confirm") dialog.resolve(result);
+      else dialog.resolve();
+    }, reduced ? 0 : DIALOG_CLOSE_ANIM_MS);
+  }, [dialog]);
 
   const confirm = useCallback(
     (options: ConfirmOptions) =>
@@ -106,30 +101,6 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
       }),
     [],
   );
-
-  useEffect(() => {
-    if (!dialog) return;
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close(false);
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        close(true);
-      }
-    };
-
-    document.addEventListener("keydown", onKey);
-    const raf = requestAnimationFrame(() => {
-      confirmButtonRef.current?.focus();
-    });
-
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      cancelAnimationFrame(raf);
-    };
-  }, [close, dialog]);
 
   const value = useMemo<ConfirmContextValue>(
     () => ({ confirm, notify }),
@@ -153,12 +124,20 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
+        ref={focusDialog}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            close(false);
+          }
+        }}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) close(false);
         }}
       >
         <div
-          className={`lentik-dialog-anim ${closing ? "is-closing" : ""} glass-modal-panel w-full max-w-sm p-6`}
+          className={`lentik-dialog-anim ${closing ? "is-closing" : ""} glass-modal-panel w-full max-w-sm max-h-[90dvh] overflow-y-auto p-5`}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-start gap-3">
@@ -191,7 +170,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="flex flex-wrap justify-end gap-2 mt-6">
             {cancelLabel && (
               <button
                 type="button"
@@ -203,7 +182,6 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             )}
             <button
               type="button"
-              ref={confirmButtonRef}
               className={`ui-btn ${tone === "danger" ? "ui-btn-danger" : "ui-btn-primary"}`}
               onClick={() => close(true)}
             >

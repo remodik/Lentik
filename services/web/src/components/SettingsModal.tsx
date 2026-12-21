@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { focusDialog } from "@/lib/focusDialog";
+import PinInput from "@/components/PinInput";
+import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { useAuthError } from "@/app/login/useAuthError";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { Check, Download, Loader2, Palette, Shield, Sparkles, Terminal, User, X } from "lucide-react";
@@ -27,10 +31,12 @@ const CATEGORIES: { id: Category; icon: LucideIcon; label: string }[] = [
 ];
 
 function Field({
+  id,
   label,
   hint,
   children,
 }: {
+  id: string;
   label: string;
   hint?: string;
   children: React.ReactNode;
@@ -38,7 +44,7 @@ function Field({
   return (
     <div>
       <div className="flex items-baseline justify-between mb-1.5">
-        <label className="settings-field-label">
+        <label htmlFor={id} className="settings-field-label">
           {label}
         </label>
         {hint && (
@@ -220,19 +226,19 @@ function ProfileSection({
       </div>
 
       <div className="space-y-5">
-        <Field label="Имя" hint="Видно всем в семье">
+        <Field id="profile-displayName" label="Имя" hint="Видно всем в семье">
           <input
-            value={displayName}
+            id="profile-displayName" value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             className="input-field"
             placeholder="Никита"
           />
         </Field>
 
-        <Field label="Логин" hint="Только для входа">
+        <Field id="profile-username" label="Логин" hint="Только для входа">
           <div className="relative">
             <input
-              value={username}
+              id="profile-username" value={username}
               onChange={(e) => handleUsernameChange(e.target.value)}
               className={`input-field pr-10 ${usernameTaken ? "!border-[color:var(--danger-border)]" : ""}`}
               placeholder="nikita_325"
@@ -255,7 +261,7 @@ function ProfileSection({
           {usernameTaken && (
             <div className="mt-2">
               <p className="text-xs text-[color:var(--danger-fg-strong)] mb-1.5 font-body">
-                Логин занят. Попробуй:
+                Логин занят. Попробуйте другой логин
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {suggestions.map((s) => (
@@ -277,13 +283,13 @@ function ProfileSection({
           )}
         </Field>
 
-        <Field label="О себе" hint="до 300 символов">
+        <Field id="profile-bio" label="О себе" hint="до 300 символов">
           <textarea
-            value={bio}
+            id="profile-bio" value={bio}
             onChange={(e) => setBio(e.target.value)}
             maxLength={300}
             rows={3}
-            placeholder="Расскажи о себе…"
+            placeholder="Расскажите о себе…"
             className="input-field resize-none"
           />
           <p className="text-[11px] text-ink-300 text-right mt-1 font-body">
@@ -291,10 +297,10 @@ function ProfileSection({
           </p>
         </Field>
 
-        <Field label="День рождения">
+        <Field id="profile-birthday" label="День рождения">
           <input
             type="date"
-            value={birthday}
+            id="profile-birthday" value={birthday}
             onChange={(e) => setBirthday(e.target.value)}
             max={new Date().toISOString().slice(0, 10)}
             min="1900-01-01"
@@ -349,11 +355,12 @@ function SecuritySection({ me, onUpdate }: Pick<Props, "me" | "onUpdate">) {
   const [confirm, setConfirm] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [error, setError] = useState("");
+  const { error, setError, errorId, fieldProps } = useAuthError();
 
   async function handleSave() {
-    if (!/^\d{4,8}$/.test(next)) return setError("PIN — от 4 до 8 цифр");
-    if (next !== confirm) return setError("PIN-коды не совпадают");
+    if (!isValidPin(current)) return setError(PIN_ERROR, "current");
+    if (!isValidPin(next)) return setError(PIN_ERROR, "next");
+    if (next !== confirm) return setError("PIN-коды не совпадают", "confirm");
 
     setSaving(true);
     setError("");
@@ -383,9 +390,9 @@ function SecuritySection({ me, onUpdate }: Pick<Props, "me" | "onUpdate">) {
   }
 
   const fields = [
-    { label: "Текущий PIN", value: current, set: setCurrent },
-    { label: "Новый PIN", value: next, set: setNext },
-    { label: "Повторить PIN", value: confirm, set: setConfirm },
+    { id: "current", label: "Текущий PIN", value: current, set: setCurrent },
+    { id: "next", label: "Новый PIN", value: next, set: setNext },
+    { id: "confirm", label: "Повторить PIN", value: confirm, set: setConfirm },
   ] as const;
 
   return (
@@ -397,59 +404,40 @@ function SecuritySection({ me, onUpdate }: Pick<Props, "me" | "onUpdate">) {
         Смена PIN-кода для входа
       </p>
 
-      <div className="space-y-4 max-w-xs">
-        {fields.map(({ label, value, set }) => (
-          <Field key={label} label={label}>
-            <input
-              type="password"
-              inputMode="numeric"
-              maxLength={8}
-              value={value}
-              onChange={(e) =>
-                set(e.target.value.replace(/\D/g, "").slice(0, 8))
-              }
-              placeholder="4–8 цифр"
-              className="input-field tracking-[0.4em] text-center w-36 text-lg font-semibold"
-            />
-          </Field>
-        ))}
-      </div>
+      <form onSubmit={(event) => { event.preventDefault(); void handleSave(); }} onInput={() => error && setError("")}>
+        <div className="space-y-4 max-w-xs">
+          {fields.map(({ id, label, value, set }) => (
+            <PinInput key={id} {...fieldProps(id)} label={label} value={value}
+              onChange={set} current={id === "current"} />
+          ))}
+        </div>
 
-      {error && (
-        <p className="text-[color:var(--danger-fg-strong)] text-sm mt-4 font-body animate-fade-in">
-          {error}
-        </p>
-      )}
-
-      <div className="mt-6 flex items-center gap-3">
-        <button
-          onClick={handleSave}
-          disabled={
-            saving ||
-            current.length !== 4 ||
-            next.length !== 4 ||
-            confirm.length !== 4
-          }
-          className="ui-btn ui-btn-primary"
-          type="button"
-        >
-          {saving ? (
-            <span className="flex items-center gap-2">
-              <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              Смена…
-            </span>
-          ) : (
-            "Сменить PIN"
-          )}
-        </button>
-
-        {saved && (
-          <span className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
-            <Check className="w-4 h-4" strokeWidth={2.5} />
-            PIN изменён
-          </span>
+        {error && (
+          <p role="alert" id={errorId} className="text-[color:var(--danger-fg-strong)] text-sm mt-4 font-body">
+            {error}
+          </p>
         )}
-      </div>
+
+        <div className="mt-6 flex items-center gap-3">
+          <button disabled={saving} className="ui-btn ui-btn-primary" type="submit">
+            {saving ? (
+              <span className="flex items-center gap-2">
+                <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                Смена…
+              </span>
+            ) : (
+              "Сменить PIN"
+            )}
+          </button>
+
+          {saved && (
+            <span className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
+              <Check className="w-4 h-4" strokeWidth={2.5} />
+              PIN изменён
+            </span>
+          )}
+        </div>
+      </form>
 
       <TwoFactorSettings
         enabled={me.two_factor_enabled ?? false}
@@ -733,13 +721,13 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
       aria-modal="true"
       aria-label="Настройки"
     >
-      <div className="settings-modal-panel">
+      <div ref={focusDialog} className="settings-modal-panel">
         <header className="settings-modal-head">
           <div className="min-w-0">
             <p className="font-display text-lg text-ink-900 leading-tight">
               Настройки
             </p>
-            <p className="text-[11px] text-ink-400 font-body mt-0.5">
+            <p className="text-sm text-ink-400 font-body mt-0.5">
               Семейный профиль
             </p>
           </div>

@@ -69,7 +69,7 @@ cp .env.example .env
 # Отредактируй .env
 
 # Применить миграции
-uv run alembic upgrade head
+uv run alembic upgrade heads
 
 # Запустить сервер
 uv run uvicorn app.main:app --reload
@@ -245,9 +245,19 @@ cp .env.example .env
 
 ## Миграции
 
+Перед обновлением сделайте резервную копию БД. У ревизии `042_expo_push`
+были две истории. В `master` она следовала за 038, в `dev` — за 041.
+Примените миграции обычной командой ниже без ручного `stamp`.
+Ревизия `043_reconcile_expo_history` добавляет недостающие объекты 039–041
+на базе из `master` и сохраняет существующие данные на базе из `dev`.
+Если часть объектов уже есть, а часть отсутствует, обновление остановится.
+В этом случае сравните схему с миграциями 039–041 до повторного запуска.
+После обновления сверьте `uv run alembic current` с `uv run alembic heads`.
+Откат 043 оставляет объекты 039–041 на месте.
+
 ```bash
 # Применить все
-uv run alembic upgrade head
+uv run alembic upgrade heads
 
 # Откатить последнюю
 uv run alembic downgrade -1

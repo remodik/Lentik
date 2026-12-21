@@ -13,7 +13,7 @@
     "@vercel/analytics": "^2.0.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.577.0",
-    "next": "15.5.19",
+    "next": "15.5.29",
     "qrcode.react": "4.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -25,8 +25,20 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "autoprefixer": "^10.0.1",
-    "postcss": "^8",
+    "postcss": "^8.5.23",
     "tailwindcss": "^3.4.1",
     "typescript": "^5"
+  },
+  "overrides": {
+    "baseline-browser-mapping": "2.11.0",
+    "brace-expansion@1": "1.1.21",
+    "browserslist": "4.28.7",
+    "compression": "1.8.2",
+    "cross-spawn": "7.1.1",
+    "fast-uri": "3.1.9",
+    "nanoid@3": "3.3.18",
+    "postcss": "$postcss",
+    "postcss-selector-parser@6": "6.1.5",
+    "sharp": "0.35.5"
   }
 }

@@ -1,10 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { Check } from "lucide-react";
 import { THEMES, useTheme } from "@/components/ThemeProvider";
 
 export function ThemeSelector() {
   const { theme, setTheme } = useTheme();
+  const [large, setLarge] = useState(() => typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-large-text"));
 
   return (
     <section className="space-y-4">
@@ -13,7 +16,16 @@ export function ThemeSelector() {
         <p className="text-sm text-ink-400 font-body mt-1">Выберите тему интерфейса приложения</p>
       </div>
 
-      <div className="theme-grid" role="radiogroup" aria-label="Тема интерфейса">
+      <label className="flex items-center gap-3 min-h-12 cursor-pointer">
+        <input type="checkbox" className="h-6 w-6" checked={large} onChange={(event) => {
+          const enabled = event.target.checked;
+          setLarge(enabled);
+          document.documentElement.toggleAttribute("data-large-text", enabled);
+          try { localStorage.setItem("lentik-large-text", String(enabled)); } catch {}
+        }} />
+        Крупный текст
+      </label>
+      <div className="theme-grid" role="group" aria-label="Тема интерфейса">
         {THEMES.map((item) => {
           const active = item.id === theme;
 
@@ -21,8 +33,7 @@ export function ThemeSelector() {
             <button
               key={item.id}
               type="button"
-              role="radio"
-              aria-checked={active}
+              aria-pressed={active}
               onClick={() => setTheme(item.id)}
               className={`theme-option ${active ? "active" : ""}`}
               title={item.label}

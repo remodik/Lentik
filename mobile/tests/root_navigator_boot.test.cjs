@@ -44,6 +44,7 @@ test("не очищает сохранённую семью до заверше�
     const useEffect = (effect) => effect();
     const useAuth = () => authState;
     const usePushNavigation = () => {};
+    const useReducedMotion = () => false;
     const useFamily = () => familyState;
     const View = () => null;
     const ActivityIndicator = () => null;

@@ -168,6 +168,7 @@ export default function Select<T extends string = string>({
       return;
     }
     if (e.key === "Escape") {
+      e.stopPropagation();
       e.preventDefault();
       closePopover();
     } else if (e.key === "ArrowDown") {

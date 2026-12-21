@@ -124,7 +124,8 @@ test("длинный чат сразу показывает последнюю �
     close() {}
   };
   t.after(() => { global.WebSocket = original; });
-  const history = Array.from({ length: 50 }, (_, i) => ({ id: String(i), text: "строка\n".repeat(i % 5 + 1) }));
+  const draft = new (load("context/chatDrafts.ts", {}).ChatDraft)();
+  const history = Array.from({ length: 50 }, (_, i) => ({ id: String(i), chat_id: "chat", text: "строка\n".repeat(i % 5 + 1) }));
   const { default: Chat } = load("screens/ChatScreen.tsx", {
     react: React,
     "react-native": {
@@ -143,7 +144,7 @@ test("длинный чат сразу показывает последнюю �
     "../theme": load("theme.ts", {}),
   });
   const screen = (pushKey) => React.createElement(Chat, {
-    route: { params: { chatId: "chat", familyId: "family", chatName: "Чат", pushKey } },
+    draft, route: { params: { chatId: "chat", familyId: "family", chatName: "Чат", pushKey } },
   });
   let root;
   await act(async () => { root = create(screen("first")); });
@@ -151,11 +152,11 @@ test("длинный чат сразу показывает последнюю �
   const first = list();
   assert.equal(first.props.inverted, true);
   assert.deepEqual(first.props.data, history.slice().reverse());
-  history.push({ id: "50", text: "Новое сообщение" });
+  history.push({ id: "50", chat_id: "chat", text: "Новое сообщение" });
   await act(async () => { root.update(screen("second")); });
   assert.notEqual(list(), first);
   assert.equal(list().props.data[0].id, "50");
-  const event = { data: JSON.stringify({ type: "new_message", message: { id: "51", text: "Онлайн" } }) };
+  const event = { data: JSON.stringify({ type: "new_message", message: { id: "51", chat_id: "chat", text: "Онлайн" } }) };
   await act(async () => {
     socket.onmessage(event);
     socket.onmessage(event);

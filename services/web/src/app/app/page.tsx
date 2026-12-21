@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Lock, MessageCircle, Pencil, Plus, RefreshCw, Timer, Trash2 } from "lucide-react";
 import {
@@ -24,7 +24,9 @@ import {
 
 import { initPushNotifications, disablePushNotifications } from "@/lib/push";
 
-import AppLayout, { type AppSection } from "@/components/AppLayout";
+import { useSection } from "@/lib/useSection";
+import { focusDialog } from "@/lib/focusDialog";
+import AppLayout from "@/components/AppLayout";
 import { useConfirm } from "@/components/ConfirmDialog";
 import FamilySettingsModal from "@/components/FamilySettingsModal";
 import { UserModeProvider } from "@/lib/useUserMode";
@@ -35,7 +37,7 @@ import FamilyContextMenuRoot from "@/components/FamilyContextMenuRoot";
 import { Copy as CopyIcon, Settings as SettingsIcon, Hash as HashIcon, Trash2 as TrashIcon2 } from "lucide-react";
 import { ExpertIdRow } from "@/components/CopyIdButton";
 import { useCtrlResize } from "@/lib/useCtrlResize";
-import ChatView from "@/components/ChatView";
+import ChatView, { type ChatDraft } from "@/components/ChatView";
 import ChatSettingsModal from "@/components/ChatSettingsModal";
 import GalleryView from "@/components/GalleryView";
 import FilesView from "@/components/FilesView";
@@ -57,6 +59,7 @@ import type { PresenceUpdateEvent } from "@/components/NotificationSystem";
 
 export default function AppPage() {
   const router = useRouter();
+  const drafts = useRef(new Map<string, ChatDraft>());
   const { confirm, notify } = useConfirm();
   const { openContextMenu } = useContextMenu();
   const chatSidebarResize = useCtrlResize({
@@ -74,36 +77,14 @@ export default function AppPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
-  const [section, setSection] = useState<AppSection>(() => {
-    if (typeof window === "undefined") return "chat";
-    const allowed: AppSection[] = [
-      "chat",
-      "gallery",
-      "files",
-      "calendar",
-      "members",
-      "achievements",
-      "channels",
-      "notes",
-      "budget",
-      "wishlists",
-      "reminders",
-      "tree",
-      "time-capsules",
-    ];
-    try {
-      const saved = localStorage.getItem("lentik_section") as AppSection | null;
-      return saved && allowed.includes(saved) ? saved : "chat";
-    } catch {
-      return "chat";
-    }
-  });
+  const [section, setSection] = useSection();
+  const [showChats, setShowChats] = useState(false);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem("lentik_section", section);
-    } catch {}
-  }, [section]);
+  function chooseChat(id: string) {
+    setActiveChatId(id);
+    setShowChats(false);
+  }
+
   const [shoppingRevision, setShoppingRevision] = useState(0);
   const refreshShopping = useCallback(() => setShoppingRevision((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
@@ -190,6 +171,7 @@ export default function AppPage() {
         chatsData[0]?.id ??
         null;
       setActiveChatId(nextChatId);
+      setShowChats(false);
     } catch (err: unknown) {
       const status = (err as { status?: number })?.status;
       if (status === 401) {
@@ -325,7 +307,7 @@ export default function AppPage() {
       if (!res.ok) throw new Error("create_chat_failed");
       const chat: Chat = await res.json();
       setChats((p) => [...p, chat]);
-      setActiveChatId(chat.id);
+      chooseChat(chat.id);
       setSection("chat");
       setNewChatName("");
       setShowNewChat(false);
@@ -336,17 +318,15 @@ export default function AppPage() {
     }
   }
 
-  async function handleDeleteChat(chat: Chat, skipConfirm: boolean) {
+  async function handleDeleteChat(chat: Chat) {
     if (!familyId) return;
-    if (!skipConfirm) {
-      const ok = await confirm({
-        title: "Удалить чат",
-        description: `Вы уверены, что хотите удалить #${chat.name}?`,
-        confirmLabel: "Удалить",
-        tone: "danger",
-      });
-      if (!ok) return;
-    }
+    const ok = await confirm({
+      title: "Удалить чат",
+      description: `Вы уверены, что хотите удалить #${chat.name}?`,
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await deleteChat(familyId, chat.id);
       setChats((prev) => prev.filter((c) => c.id !== chat.id));
@@ -505,7 +485,7 @@ export default function AppPage() {
     );
   }
 
-  const initialMode = me.ui_mode === "advanced" ? "advanced" : "simple";
+  const initialMode = me.ui_mode ?? "simple";
 
   return (
     <UserModeProvider initialMode={initialMode}>
@@ -517,7 +497,7 @@ export default function AppPage() {
       myFamilies={myFamilies}
       isOwner={isOwner}
       section={section}
-      onSection={(s) => setSection(s)}
+      onSection={setSection}
       onFamilySwitch={(nextFamilyId) => {
         void switchFamily(nextFamilyId);
       }}
@@ -532,7 +512,7 @@ export default function AppPage() {
       onShoppingRefresh={refreshShopping}
       onChatOpen={(chatId) => {
         setSection("chat");
-        setActiveChatId(chatId);
+        chooseChat(chatId);
       }}
       chats={chats}
       activeChatId={activeChatId}
@@ -540,7 +520,7 @@ export default function AppPage() {
       selectedChannelId={selectedChannelId}
       onChatSelect={(chatId) => {
         setSection("chat");
-        setActiveChatId(chatId);
+        chooseChat(chatId);
       }}
       onChannelSelect={(channelId) => {
         setSelectedChannelId(channelId);
@@ -549,7 +529,15 @@ export default function AppPage() {
       onCreateChat={isOwner ? () => setShowNewChat(true) : undefined}
     >
       {section === "chat" && (
-        <div className="h-full min-h-0 flex flex-col md:flex-row">
+        <div className="chat-viewport h-full min-h-0">
+        <div className="chat-workspace h-full min-h-0 flex"
+          data-list={showChats || !activeChat}>
+          <button type="button" className="chat-list-toggle ui-btn ui-btn-subtle"
+            aria-expanded={showChats || !activeChat}
+            disabled={!activeChat}
+            onClick={() => setShowChats(value => !value)}>
+            {showChats && activeChat ? "Вернуться в чат" : "Все чаты"}
+          </button>
           <aside
             className="relative w-full md:shrink-0 md:w-[var(--lentik-sidebar-w)] md:min-w-[var(--lentik-sidebar-w)] border-b md:border-b-0 md:border-r p-3 md:p-4"
             style={{
@@ -576,7 +564,7 @@ export default function AppPage() {
               )}
             </div>
 
-            <div className="mt-3 md:mt-4 space-y-1.5 max-h-[220px] md:max-h-none md:h-[calc(100%-88px)] overflow-y-auto sidebar-scroll pr-1">
+            <div className="mt-3 md:mt-4 space-y-1.5 h-[calc(100%-66px)] overflow-y-auto sidebar-scroll pr-1">
               {chats.length === 0 ? (
                 <div
                   className="rounded-2xl border p-4 text-sm text-ink-400 font-body"
@@ -600,19 +588,9 @@ export default function AppPage() {
                   return (
                     <div
                       key={chat.id}
-                      role="button"
-                      tabIndex={0}
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setActiveChatId(chat.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setActiveChatId(chat.id);
-                        }
-                      }}
                       onContextMenu={(e) => {
                         const entries: ContextMenuEntry[] = [
-                          { label: "Открыть", icon: MessageCircle, onClick: () => setActiveChatId(chat.id) },
+                          { label: "Открыть", icon: MessageCircle, onClick: () => chooseChat(chat.id) },
                         ];
                         if (isOwner) {
                           entries.push({
@@ -634,21 +612,25 @@ export default function AppPage() {
                             label: "Удалить чат",
                             icon: TrashIcon2,
                             danger: true,
-                            onClick: () => void handleDeleteChat(chat, false),
+                            onClick: () => void handleDeleteChat(chat),
                           });
                         }
                         openContextMenu(e, entries);
                       }}
                       className={`group relative w-full text-left rounded-xl border px-3 py-2.5 transition cursor-pointer ${
-                        isOwner ? "pr-16" : ""
+                        isOwner ? "pr-[108px]" : ""
                       } ${active ? "shadow-sm" : "hover:translate-y-[-1px]"}`}
                       style={{
                         borderColor: active ? "var(--accent-border)" : "var(--border-glass)",
                         background: active ? "var(--accent-soft)" : "var(--bg-surface)",
                       }}
                     >
+                      <button type="button" className={`absolute inset-y-0 left-0 rounded-xl ${isOwner ? "right-[104px]" : "right-0"}`}
+                        aria-label={`Открыть чат «${chat.name}»`}
+                        aria-current={active ? "page" : undefined}
+                        onClick={() => chooseChat(chat.id)} />
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="text-sm font-semibold text-ink-800 truncate flex-1"># {chat.name}</p>
+                        <p className="text-base font-semibold text-ink-800 break-words min-w-0 flex-1">{chat.name}</p>
                         {chat.is_18plus && (
                           <span
                             className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-[color:var(--danger-border)] bg-[var(--danger-bg-soft)] text-[color:var(--danger-fg-bold)]"
@@ -665,7 +647,7 @@ export default function AppPage() {
                           />
                         )}
                       </div>
-                      <p className="text-xs text-ink-400 font-body mt-1 line-clamp-2">
+                      <p className="text-sm text-ink-400 font-body mt-1 line-clamp-2">
                         {subtitle}
                       </p>
 
@@ -683,7 +665,7 @@ export default function AppPage() {
                               e.stopPropagation();
                               setChatSettingsTarget(chat);
                             }}
-                            className="absolute top-2 right-9 w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/70 transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
+                            className="absolute top-2 right-[56px] w-[44px] h-[44px] rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/70 transition"
                             title="Настройки чата"
                             aria-label="Настройки чата"
                             data-testid={`chat-settings-${chat.id}`}
@@ -694,9 +676,9 @@ export default function AppPage() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              void handleDeleteChat(chat, e.shiftKey);
+                              void handleDeleteChat(chat);
                             }}
-                            className="absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)] transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
+                            className="absolute top-2 right-2 w-[44px] h-[44px] rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)] transition"
                             title="Удалить чат"
                             aria-label="Удалить чат"
                             data-testid={`chat-delete-${chat.id}`}
@@ -725,6 +707,8 @@ export default function AppPage() {
           <section className="flex-1 min-h-0 min-w-0">
             {activeChat ? (
               <ChatView
+                key={`${me.id}:${familyId}:${activeChat.id}`}
+                drafts={drafts.current}
                 familyId={familyId}
                 chat={activeChat}
                 me={me}
@@ -749,6 +733,7 @@ export default function AppPage() {
               </div>
             )}
           </section>
+        </div>
         </div>
       )}
 
@@ -809,6 +794,8 @@ export default function AppPage() {
         <div
           className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
           onClick={() => !creatingChat && setShowNewChat(false)}
+          onKeyDown={e => { if (e.key === "Escape") !creatingChat && setShowNewChat(false); }}
+          ref={focusDialog}
           role="dialog"
           aria-modal="true"
           aria-label="Создать чат"
@@ -831,8 +818,8 @@ export default function AppPage() {
                 value={newChatName}
                 onChange={(e) => setNewChatName(e.target.value)}
                 placeholder="Название чата"
+                data-autofocus
                 maxLength={32}
-                autoFocus
                 data-testid="new-chat-name-input"
               />
 
@@ -867,6 +854,8 @@ export default function AppPage() {
         <div
           className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
           onClick={() => !creatingFamily && setShowCreateFamily(false)}
+          onKeyDown={e => { if (e.key === "Escape") !creatingFamily && setShowCreateFamily(false); }}
+          ref={focusDialog}
           role="dialog"
           aria-modal="true"
           aria-label="Создать семью"
@@ -891,8 +880,8 @@ export default function AppPage() {
                 value={newFamilyName}
                 onChange={(e) => setNewFamilyName(e.target.value)}
                 placeholder="Например: Семья Смирновых"
+                data-autofocus
                 maxLength={32}
-                autoFocus
               />
 
               {createFamilyError && (
@@ -944,6 +933,8 @@ export default function AppPage() {
         <div
           className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
           onClick={() => !renaming && setRenameTarget(null)}
+          onKeyDown={e => { if (e.key === "Escape") !renaming && setRenameTarget(null); }}
+          ref={focusDialog}
           role="dialog"
           aria-modal="true"
           aria-label="Переименовать семью"
@@ -964,7 +955,7 @@ export default function AppPage() {
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
                 placeholder="Новое название"
-                autoFocus
+                data-autofocus
                 maxLength={32}
               />
               {renameError && (
@@ -996,6 +987,8 @@ export default function AppPage() {
         <div
           className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
           onClick={() => !joining && setJoinOpen(false)}
+          onKeyDown={e => { if (e.key === "Escape") !joining && setJoinOpen(false); }}
+          ref={focusDialog}
           role="dialog"
           aria-modal="true"
           aria-label="Вступить в семью"
@@ -1019,7 +1012,7 @@ export default function AppPage() {
                 value={joinValue}
                 onChange={(e) => setJoinValue(e.target.value)}
                 placeholder="https://… или токен"
-                autoFocus
+                data-autofocus
               />
               {joinError && (
                 <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{joinError}</p>

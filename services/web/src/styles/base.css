@@ -19,31 +19,16 @@ body {
     -moz-osx-font-smoothing: grayscale;
     margin: 0;
 }
-/* Полностью гасим стандартный браузерный outline на ВСЕХ элементах.
-   Для клавиатурной навигации показываем плавный фокус-ring через box-shadow,
-   который повторяет border-radius элемента. */
-*:focus,
-*:focus-visible {
-    outline: none !important;
-    outline-offset: 0 !important;
+/* Двухцветная рамка остаётся видимой и поверх фотографий. */
+:focus-visible {
+    outline: 3px solid var(--text-primary) !important;
+    outline-offset: -3px;
+    box-shadow: inset 0 0 0 5px var(--bg-page) !important;
 }
-input:focus,
-textarea:focus,
-select:focus,
-button:focus,
-[contenteditable]:focus {
-    outline: none !important;
+html[data-large-text] {
+    font-size: 125%;
 }
-*:focus-visible {
-    box-shadow: var(--focus-ring);
-}
-/* Поля и кнопки внутри сообщения / чата — без фокус-кольца совсем. */
-.msg-row :focus-visible,
-.msg-row :focus,
-.glass-compose :focus-visible,
-.glass-compose :focus {
-    box-shadow: none !important;
-}
+
 .chat-scroll,
 .sidebar-scroll,
 nav {

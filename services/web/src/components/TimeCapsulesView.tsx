@@ -139,7 +139,7 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-3xl mx-auto">
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex flex-wrap gap-3 items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
             <Hourglass className="w-6 h-6 text-warm-500" strokeWidth={2} />
             <h2 className="font-display text-2xl text-ink-900">Капсулы времени</h2>
@@ -237,7 +237,9 @@ function CreateCapsuleModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleCreate() {
+  async function handleCreate(event: React.FormEvent) {
+    event.preventDefault();
+    if (loading) return;
     if (!title.trim()) return setError("Введите название");
     if (!when) return setError("Выберите дату открытия");
     const unlock = new Date(when);
@@ -257,35 +259,49 @@ function CreateCapsuleModal({
   }
 
   return (
-    <Modal onClose={onClose} eyebrow="Капсула времени" title="Новая капсула" closeOnBackdrop={!loading}>
-      <label className="text-xs text-ink-500 font-body block mb-1.5">Название</label>
-      <input
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        maxLength={200}
-        placeholder="Например: Новый год 2027"
-        className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body "
-        autoFocus
-      />
-      <label className="text-xs text-ink-500 font-body block mt-4 mb-1.5">Дата открытия</label>
-      <input
-        type="datetime-local"
-        value={when}
-        onChange={(e) => setWhen(e.target.value)}
-        className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body "
-      />
-      <p className="text-xs text-ink-400 font-body mt-2">
-        До этой даты текст и вложения скрыты от всех участников, включая авторов записей.
-      </p>
-      {error && <p className="text-[color:var(--danger-fg-strong)] text-sm font-body mt-3">{error}</p>}
-      <div className="flex justify-end gap-2 mt-6">
-        <button type="button" className="ui-btn ui-btn-subtle" onClick={onClose} disabled={loading}>
-          Отмена
-        </button>
-        <button type="button" className="ui-btn ui-btn-primary" onClick={() => void handleCreate()} disabled={loading}>
-          {loading ? "Создаём…" : "Создать"}
-        </button>
-      </div>
+    <Modal
+      onClose={() => !loading && onClose()}
+      eyebrow="Капсула времени"
+      title="Новая капсула"
+      footer={
+        <>
+          {error && <p role="alert" className="w-full text-[color:var(--danger-fg-strong)] text-sm">{error}</p>}
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={onClose} disabled={loading}>
+            Отмена
+          </button>
+          <button type="submit" form="capsule-form" className="ui-btn ui-btn-primary" disabled={loading}>
+            {loading ? "Создаём…" : "Создать"}
+          </button>
+        </>
+      }
+    >
+      <form id="capsule-form" onSubmit={handleCreate}>
+        <label htmlFor="capsule-title" className="text-sm font-semibold text-ink-700 block mb-1.5">Название</label>
+        <input
+          id="capsule-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={200}
+          placeholder="Например, Новый год"
+          className="input-field"
+          required
+          data-autofocus
+        />
+        <label htmlFor="capsule-date" className="text-sm font-semibold text-ink-700 block mt-4 mb-1.5">
+          Дата и время открытия
+        </label>
+        <input
+          id="capsule-date"
+          type="datetime-local"
+          value={when}
+          onChange={(e) => setWhen(e.target.value)}
+          className="input-field"
+          required
+        />
+        <p className="text-sm text-ink-600 mt-2">
+          До открытия текст и вложения скрыты от всех, включая авторов записей.
+        </p>
+      </form>
     </Modal>
   );
 }

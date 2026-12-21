@@ -1,10 +1,12 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { View, ActivityIndicator } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 
 import { usePushNavigation } from "./usePushNavigation";
+import { ChatDrafts } from "../context/chatDrafts";
+import { useReducedMotion } from "../components/AccessibleModal";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
 import { colors, fontSize } from "../theme";
@@ -34,10 +36,20 @@ const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 function ChatsStack() {
+  const [drafts] = useState(() => new ChatDrafts());
+  const reduceMotion = useReducedMotion();
+  const { user } = useAuth();
   return (
-    <ChatStack.Navigator screenOptions={{ headerShown: false }}>
+    <ChatStack.Navigator screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "default" }}>
       <ChatStack.Screen name="ChatsList" component={ChatsListScreen} />
-      <ChatStack.Screen name="Chat" component={ChatScreen} getId={({ params }) => params.chatId} />
+      <ChatStack.Screen name="Chat" getId={({ params }) => params.chatId}>
+        {props => {
+          const { familyId, chatId } = props.route.params;
+          const owner = user?.id ?? "";
+          return <ChatScreen {...props} key={JSON.stringify([owner, familyId, chatId])}
+            draft={drafts.get(owner, familyId, chatId)} />;
+        }}
+      </ChatStack.Screen>
     </ChatStack.Navigator>
   );
 }
@@ -85,6 +97,7 @@ function MainTabs() {
 export default function RootNavigator() {
   const { user, loading } = useAuth();
   usePushNavigation();
+  const reduceMotion = useReducedMotion();
   const { currentFamily, familyLoaded, clearFamily } = useFamily();
 
   // Сохранённая семья нужна при открытии пуша после холодного старта.
@@ -109,7 +122,7 @@ export default function RootNavigator() {
 
   return (
     <RootStack.Navigator
-      screenOptions={{ headerShown: false, animation: "slide_from_right" }}
+      screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "slide_from_right" }}
     >
       {!user ? (
         <>

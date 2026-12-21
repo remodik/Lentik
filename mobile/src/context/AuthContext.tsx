@@ -23,7 +23,7 @@ interface AuthContextValue {
   loading: boolean;
   login: (username: string, pin: string) => Promise<TwoFactorChallenge | null>;
   verifyLogin: (challengeToken: string, code: string) => Promise<void>;
-  register: (username: string, display_name: string, pin: string) => Promise<void>;
+  register: (username: string, display_name: string, pin: string, birthday: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<Me | null>>;
 }
@@ -90,8 +90,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await finishSignIn(data.access_token);
   };
 
-  const register = async (username: string, display_name: string, pin: string) => {
-    const { data } = await apiRegister(username, display_name, pin);
+  const register = async (username: string, display_name: string, pin: string, birthday: string) => {
+    const { data } = await apiRegister(username, display_name, pin, birthday);
     await finishSignIn(data.access_token);
   };
 

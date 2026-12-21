@@ -24,6 +24,22 @@ _SAFE_HEADERS = {
 }
 
 
+def _validate_path_segment(value: str, field_name: str) -> str:
+    """Разрешаем только одиночный сегмент пути (без traversal/разделителей)."""
+    if (
+        not value
+        or value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or any(ord(ch) < 32 for ch in value)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid {field_name}",
+        )
+    return value
+
+
 async def _serve(
     stored_url: str, *, no_store: bool = False, audio_webm: bool = False
 ):
@@ -57,7 +73,8 @@ async def download_avatar(
     filename: str,
     _user: User = Depends(get_current_user),
 ):
-    return await _serve(f"/static/uploads/avatars/{filename}")
+    safe_filename = _validate_path_segment(filename, "filename")
+    return await _serve(f"/static/uploads/avatars/{safe_filename}")
 
 
 @router.get("/chat_files/{chat_id}/{filename}")
@@ -71,7 +88,8 @@ async def download_chat_file(
     if not chat:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     await require_membership(chat.family_id, user, db)
-    return await _serve(f"/static/uploads/chat_files/{chat_id}/{filename}")
+    safe_filename = _validate_path_segment(filename, "filename")
+    return await _serve(f"/static/uploads/chat_files/{chat_id}/{safe_filename}")
 
 
 @router.get("/capsules/{family_id}/{capsule_id}/{filename}")
@@ -89,7 +107,8 @@ async def download_capsule_file(
     if datetime.now(timezone.utc) < capsule.unlock_at:
         raise HTTPException(status_code=403, detail="Капсула ещё не открыта")
 
-    stored_url = f"/static/uploads/capsules/{family_id}/{capsule_id}/{filename}"
+    safe_filename = _validate_path_segment(filename, "filename")
+    stored_url = f"/static/uploads/capsules/{family_id}/{capsule_id}/{safe_filename}"
     attachments = await db.scalar(
         select(TimeCapsuleEntry.attachments).where(
             TimeCapsuleEntry.capsule_id == capsule_id,
@@ -113,7 +132,8 @@ async def download_family_file(
     user: User = Depends(get_current_user),
 ):
     await require_membership(family_id, user, db)
-    stored_url = f"/static/uploads/{family_id}/{filename}"
+    safe_filename = _validate_path_segment(filename, "filename")
+    stored_url = f"/static/uploads/{family_id}/{safe_filename}"
     # Старые капсулы хранят файлы по общему адресу семьи.
     unlock_at = await db.scalar(
         select(func.max(TimeCapsule.unlock_at))

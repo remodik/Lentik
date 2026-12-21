@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Modal,
   TextInput,
   RefreshControl,
   Alert,
   ScrollView,
   Switch,
 } from "react-native";
+import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -332,14 +332,14 @@ export default function BudgetScreen() {
   const renderHeader = () => (
     <View>
       <View style={styles.monthNav}>
-        <TouchableOpacity onPress={goPrev} style={styles.monthBtn} activeOpacity={0.7}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Предыдущий месяц" onPress={goPrev} style={styles.monthBtn} activeOpacity={0.7}>
           <Ionicons name="chevron-back" size={28} color={colors.primary} />
         </TouchableOpacity>
         <View style={{ alignItems: "center" }}>
           <Text style={styles.monthName}>{MONTH_NAMES[month - 1]}</Text>
           <Text style={styles.monthYear}>{year}</Text>
         </View>
-        <TouchableOpacity onPress={goNext} style={styles.monthBtn} activeOpacity={0.7}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Следующий месяц" onPress={goNext} style={styles.monthBtn} activeOpacity={0.7}>
           <Ionicons name="chevron-forward" size={28} color={colors.primary} />
         </TouchableOpacity>
       </View>
@@ -538,7 +538,7 @@ export default function BudgetScreen() {
         />
       )}
 
-      <Modal visible={showAdd} animationType="slide" transparent>
+      <AccessibleModal visible={showAdd} onRequestClose={() => setShowAdd(false)} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <ScrollView showsVerticalScrollIndicator={false}>
@@ -588,6 +588,7 @@ export default function BudgetScreen() {
               <Text style={styles.fieldLabel}>Сумма, ₽</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Сумма в рублях"
                 value={formAmount}
                 onChangeText={setFormAmount}
                 placeholder="0,00"
@@ -619,6 +620,7 @@ export default function BudgetScreen() {
               <Text style={styles.fieldLabel}>Комментарий (необязательно)</Text>
               <TextInput
                 style={styles.input}
+                accessibilityLabel="Комментарий"
                 value={formDescription}
                 onChangeText={setFormDescription}
                 placeholder="Например: молоко и хлеб"
@@ -630,7 +632,7 @@ export default function BudgetScreen() {
               <View style={styles.dateRow}>
                 <TouchableOpacity
                   style={styles.dateBtn}
-                  onPress={() => setFormDate(shiftDate(formDate, -1))}
+                  accessibilityRole="button" accessibilityLabel="Предыдущий день" onPress={() => setFormDate(shiftDate(formDate, -1))}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="chevron-back" size={24} color={colors.primary} />
@@ -638,7 +640,7 @@ export default function BudgetScreen() {
                 <Text style={styles.dateText}>{formatDate(formDate)}</Text>
                 <TouchableOpacity
                   style={styles.dateBtn}
-                  onPress={() => setFormDate(shiftDate(formDate, 1))}
+                  accessibilityRole="button" accessibilityLabel="Следующий день" onPress={() => setFormDate(shiftDate(formDate, 1))}
                   activeOpacity={0.7}
                 >
                   <Ionicons name="chevron-forward" size={24} color={colors.primary} />
@@ -656,6 +658,7 @@ export default function BudgetScreen() {
                       <Text style={styles.sharedHint}>Учтётся в балансах семьи</Text>
                     </View>
                     <Switch
+                      accessibilityLabel="Разделить между участниками"
                       value={formShared}
                       onValueChange={setFormShared}
                       trackColor={{ false: colors.border, true: colors.primaryLight }}
@@ -696,6 +699,7 @@ export default function BudgetScreen() {
                         return (
                           <View key={m.user_id} style={styles.participantRow}>
                             <Switch
+                              accessibilityLabel={`Участвует в расходе, ${m.display_name}`}
                               value={on}
                               onValueChange={(v) =>
                                 setFormParticipants((p) => ({ ...p, [m.user_id]: v }))
@@ -711,6 +715,7 @@ export default function BudgetScreen() {
                             {on && !formEqual ? (
                               <TextInput
                                 style={styles.shareInput}
+                                accessibilityLabel={`Доля в рублях, ${m.display_name}`}
                                 value={formCustomShares[m.user_id] || ""}
                                 onChangeText={(v) =>
                                   setFormCustomShares((p) => ({ ...p, [m.user_id]: v }))
@@ -731,6 +736,7 @@ export default function BudgetScreen() {
                           Поровну
                         </Text>
                         <Switch
+                          accessibilityLabel="Разделить поровну"
                           value={formEqual}
                           onValueChange={setFormEqual}
                           trackColor={{ false: colors.border, true: colors.primaryLight }}
@@ -783,9 +789,9 @@ export default function BudgetScreen() {
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      </AccessibleModal>
 
-      <Modal visible={showBalances} animationType="slide" transparent>
+      <AccessibleModal visible={showBalances} onRequestClose={() => setShowBalances(false)} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Балансы участников</Text>
@@ -826,7 +832,7 @@ export default function BudgetScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </Modal>
+      </AccessibleModal>
     </SafeAreaView>
   );
 }
@@ -851,7 +857,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
   },
-  monthBtn: { padding: spacing.sm },
+  monthBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   monthName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   monthYear: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
 
@@ -891,7 +897,7 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.md,
     marginTop: spacing.md,
     paddingHorizontal: spacing.md,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     borderWidth: 1.5,
     borderColor: colors.primary + "55",
@@ -910,7 +916,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: spacing.xs,
-    height: buttonH,
+    minHeight: buttonH,
     borderRadius: radius.md,
     elevation: 2,
     shadowColor: "#000",
@@ -929,7 +935,7 @@ const styles = StyleSheet.create({
   },
   filterChip: {
     flex: 1,
-    height: 42,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.md,
@@ -1012,7 +1018,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   input: {
-    height: buttonH,
+    minHeight: buttonH,
     backgroundColor: colors.inputBg,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
@@ -1045,10 +1051,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    height: buttonH,
+    minHeight: buttonH,
     paddingHorizontal: spacing.sm,
   },
-  dateBtn: { padding: spacing.sm },
+  dateBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   dateText: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
   todayLink: {
     fontSize: fontSize.sm,
@@ -1117,7 +1123,7 @@ const styles = StyleSheet.create({
   sharesSumHint: { fontSize: fontSize.sm, fontWeight: "600", marginTop: spacing.xs, textAlign: "right" },
 
   saveBtn: {
-    height: buttonH,
+    minHeight: buttonH,
     backgroundColor: colors.primary,
     borderRadius: radius.md,
     alignItems: "center",
@@ -1126,7 +1132,7 @@ const styles = StyleSheet.create({
   },
   saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
   cancelBtn: {
-    height: buttonH,
+    minHeight: buttonH,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,
@@ -1152,7 +1158,7 @@ const styles = StyleSheet.create({
   },
   balanceAvatar: {
     width: 42,
-    height: 42,
+    minHeight: 48,
     borderRadius: 21,
     backgroundColor: colors.surfaceWarm,
     alignItems: "center",

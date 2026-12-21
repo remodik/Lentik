@@ -6,13 +6,18 @@ asyncpg==0.31.0
 psycopg2-binary==2.9.10
 alembic==1.18.4
 pydantic==2.12.5
-python-multipart==0.0.22
+python-multipart==0.0.31
 argon2-cffi==25.1.0
 passlib==1.7.4
 PyJWT[crypto]==2.15.1
 pyotp==2.12.5
 aiofiles==25.1.0
-pydantic-settings==2.13.1
+pydantic-settings==2.14.2
+
+# Исправленные версии транзитивных зависимостей Alembic и сетевого стека.
+Mako>=1.4.2,<2
+idna>=3.15,<4
+python-dotenv>=1.2.2,<2
 
 # ── Масштабирование (опционально, нужны только при включении функции) ─────────
 # Redis: общий WS fan-out и общие rate-лимитеры. Нужен, если задан
@@ -25,5 +30,5 @@ aioboto3==13.2.0
 # pywebpush==2.0.3
 
 # ── Тесты (dev) ──────────────────────────────────────────────────────────────
-pytest==8.3.4
-pytest-asyncio==0.25.2
+pytest==9.0.3
+pytest-asyncio==1.5.0

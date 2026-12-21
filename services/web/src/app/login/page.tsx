@@ -13,15 +13,16 @@ import {
   type ApiError,
 } from "@/lib/api";
 import PinInput from "@/components/PinInput";
-import { PIN_BOXES, emptyPin, isValidPin, joinPin } from "@/lib/pin";
+import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { useAuthError } from "@/app/login/useAuthError";
 
 export default function LoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState("");
-  const [pin, setPin] = useState(emptyPin());
+  const [pin, setPin] = useState("");
+  const { error, setError, errorId, fieldProps } = useAuthError();
   const [challenge, setChallenge] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   // Если нас сюда привёл force_logout (бан) — сразу показываем подсказку.
@@ -36,12 +37,11 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (loading) return;
-    const pinStr = joinPin(pin);
     if (challenge) {
-      if (!code.trim()) return setError("Введи код подтверждения");
+      if (!code.trim()) return setError("Введите код подтверждения", "second-factor-code");
     } else {
-      if (!username.trim()) return setError("Введи имя пользователя");
-      if (!isValidPin(pinStr)) return setError("PIN — от 4 до 8 цифр");
+      if (!username.trim()) return setError("Введите логин", "username");
+      if (!isValidPin(pin)) return setError(PIN_ERROR, "pin");
     }
 
     setError("");
@@ -52,10 +52,10 @@ export default function LoginPage() {
         setChallenge("");
         setCode("");
       } else {
-        const result = await loginByPin(username.trim(), pinStr);
+        const result = await loginByPin(username.trim(), pin);
         if (result.requires_2fa) {
           setChallenge(result.challenge_token);
-          setPin(emptyPin());
+          setPin("");
           return;
         }
       }
@@ -71,11 +71,11 @@ export default function LoginPage() {
       if (ban) {
         setError(formatBanMessage(ban));
       } else {
-        setError(err instanceof Error ? err.message : "Неверные данные");
+        setError(err instanceof Error ? err.message : "Неверные данные", challenge ? "second-factor-code" : "pin");
       }
       if ((err as ApiError)?.status === 410) setChallenge("");
       setCode("");
-      setPin(emptyPin());
+      setPin("");
     } finally {
       setLoading(false);
     }
@@ -102,25 +102,25 @@ export default function LoginPage() {
               Lentik
             </h1>
           </Link>
-          <p className="text-ink-400 mt-2 text-sm font-body">
+          <p className="text-ink-600 mt-2 text-sm font-body">
             семейный мессенджер
           </p>
         </div>
 
-        <div className="glass-page-card glossy p-8">
+        <div className="glass-page-card glossy p-5 sm:p-8">
           <h2 className="font-display text-[1.625rem] text-ink-900 mb-1 leading-tight">
             {challenge ? "Подтверди вход" : "Добро пожаловать"}
           </h2>
-          <p className="text-ink-400 text-sm mb-7 font-body">
-            {challenge ? "Введи код из приложения или резервный код" : "Введи свой логин и PIN-код"}
+          <p className="text-ink-600 text-sm mb-7 font-body">
+            {challenge ? "Введите код из приложения или резервный код" : "Введите логин и PIN-код"}
           </p>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} onInput={() => error && setError("")} className="space-y-6">
             {challenge ? (
               <div>
                 <label htmlFor="second-factor-code" className="field-label">Код подтверждения</label>
                 <input
-                  id="second-factor-code"
+                  {...fieldProps("second-factor-code")}
                   type="text"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
@@ -136,29 +136,26 @@ export default function LoginPage() {
             ) : (
               <>
                 <div>
-                  <label className="field-label">Имя пользователя</label>
+                  <label htmlFor="username" className="field-label">Имя пользователя</label>
                   <input
                     type="text"
+                    {...fieldProps("username")}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Введи логин"
+                    placeholder="Введите логин"
                     className="glass-input mt-1.5"
                     autoFocus
                     autoComplete="username"
                   />
                 </div>
 
-                <div>
-                  <label className="field-label">PIN-код</label>
-                  <div className="mt-3">
-                    <PinInput value={pin} onChange={setPin} length={PIN_BOXES} />
-                  </div>
-                </div>
+                <PinInput {...fieldProps("pin")} label="PIN-код" current value={pin} onChange={setPin} />
+
               </>
             )}
 
             {error && (
-              <p role="alert" className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
+              <p id={errorId} role="alert" className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
                 {error}
               </p>
             )}
@@ -194,11 +191,11 @@ export default function LoginPage() {
           </form>
         </div>
 
-        <p className="text-center mt-5 text-sm text-ink-400 font-body">
+        <p className="text-center mt-5 text-sm text-ink-600 font-body">
           Нет аккаунта?{" "}
           <Link
             href="/register"
-            className="text-warm-500 hover:text-warm-600 font-medium transition-colors"
+            className="text-ink-800 underline hover:text-ink-900 font-medium transition-colors"
           >
             Создать
           </Link>
@@ -208,11 +205,9 @@ export default function LoginPage() {
       <style jsx global>{`
         .field-label {
           display: block;
-          font-size: 11px;
+          font-size: 1rem;
           font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-          color: var(--text-tertiary);
+          color: var(--text-primary);
           font-family: "DM Sans", sans-serif;
         }
       `}</style>

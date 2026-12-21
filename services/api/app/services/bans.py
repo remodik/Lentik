@@ -36,11 +36,13 @@ def is_banned_now(user: User) -> bool:
     return exp is None or exp > datetime.now(timezone.utc)
 
 
-async def enforce_not_banned(db: AsyncSession, user: User) -> None:
+async def enforce_not_banned(
+    db: AsyncSession, user: User, *, commit_expiry: bool = True
+) -> None:
     """Кидает 403 со структурированным detail, если пользователь забанен.
 
     Если срок бана истёк — лениво снимает бан (is_banned=False) и пропускает.
-    Commit делает сам (снятие бана не должно зависеть от вызывающего кода).
+    При commit_expiry=False снятие бана фиксируется транзакцией вызывающего кода.
     """
     if not user.is_banned:
         return
@@ -51,7 +53,8 @@ async def enforce_not_banned(db: AsyncSession, user: User) -> None:
         user.is_banned = False
         user.ban_reason = None
         user.ban_expires_at = None
-        await db.commit()
+        if commit_expiry:
+            await db.commit()
         return
 
     raise HTTPException(

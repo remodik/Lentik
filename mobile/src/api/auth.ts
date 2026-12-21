@@ -1,9 +1,13 @@
 import client from "./client";
-import type { AuthResponse } from "./types";
+import type { AuthResponse, PinLoginResponse } from "./types";
 
 // POST /auth/pin — вход по логину и PIN-коду
 export const login = (username: string, pin: string) =>
-  client.post<AuthResponse>("/auth/pin", { username, pin });
+  client.post<PinLoginResponse>("/auth/pin", { username, pin });
+
+// POST /auth/2fa/verify — завершение входа по коду из приложения или резервному коду
+export const verifyLogin = (challenge_token: string, code: string) =>
+  client.post<AuthResponse>("/auth/2fa/verify", { challenge_token, code });
 
 // POST /auth/register — регистрация
 export const register = (username: string, display_name: string, pin: string) =>

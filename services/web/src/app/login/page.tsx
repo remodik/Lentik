@@ -6,6 +6,7 @@ import Link from "next/link";
 import { House } from "lucide-react";
 import {
   loginByPin,
+  twoFactorApi,
   getMyFamilies,
   parseBanDetail,
   formatBanMessage,
@@ -18,6 +19,8 @@ export default function LoginPage() {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState(emptyPin());
+  const [challenge, setChallenge] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -32,14 +35,30 @@ export default function LoginPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!username.trim()) return setError("Введи имя пользователя");
+    if (loading) return;
     const pinStr = joinPin(pin);
-    if (!isValidPin(pinStr)) return setError("PIN — от 4 до 8 цифр");
+    if (challenge) {
+      if (!code.trim()) return setError("Введи код подтверждения");
+    } else {
+      if (!username.trim()) return setError("Введи имя пользователя");
+      if (!isValidPin(pinStr)) return setError("PIN — от 4 до 8 цифр");
+    }
 
     setError("");
     setLoading(true);
     try {
-      await loginByPin(username.trim(), pinStr);
+      if (challenge) {
+        await twoFactorApi.verify(challenge, code.trim());
+        setChallenge("");
+        setCode("");
+      } else {
+        const result = await loginByPin(username.trim(), pinStr);
+        if (result.requires_2fa) {
+          setChallenge(result.challenge_token);
+          setPin(emptyPin());
+          return;
+        }
+      }
       const families = await getMyFamilies();
       if (families.length === 0) {
         router.push("/onboarding");
@@ -54,6 +73,8 @@ export default function LoginPage() {
       } else {
         setError(err instanceof Error ? err.message : "Неверные данные");
       }
+      if ((err as ApiError)?.status === 410) setChallenge("");
+      setCode("");
       setPin(emptyPin());
     } finally {
       setLoading(false);
@@ -88,35 +109,56 @@ export default function LoginPage() {
 
         <div className="glass-page-card glossy p-8">
           <h2 className="font-display text-[1.625rem] text-ink-900 mb-1 leading-tight">
-            Добро пожаловать
+            {challenge ? "Подтверди вход" : "Добро пожаловать"}
           </h2>
           <p className="text-ink-400 text-sm mb-7 font-body">
-            Введи свой логин и PIN-код
+            {challenge ? "Введи код из приложения или резервный код" : "Введи свой логин и PIN-код"}
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label className="field-label">Имя пользователя</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Введи логин"
-                className="glass-input mt-1.5"
-                autoFocus
-                autoComplete="username"
-              />
-            </div>
-
-            <div>
-              <label className="field-label">PIN-код</label>
-              <div className="mt-3">
-                <PinInput value={pin} onChange={setPin} length={PIN_BOXES} />
+            {challenge ? (
+              <div>
+                <label htmlFor="second-factor-code" className="field-label">Код подтверждения</label>
+                <input
+                  id="second-factor-code"
+                  type="text"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className="glass-input mt-1.5"
+                  autoFocus
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={64}
+                  required
+                />
               </div>
-            </div>
+            ) : (
+              <>
+                <div>
+                  <label className="field-label">Имя пользователя</label>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Введи логин"
+                    className="glass-input mt-1.5"
+                    autoFocus
+                    autoComplete="username"
+                  />
+                </div>
+
+                <div>
+                  <label className="field-label">PIN-код</label>
+                  <div className="mt-3">
+                    <PinInput value={pin} onChange={setPin} length={PIN_BOXES} />
+                  </div>
+                </div>
+              </>
+            )}
 
             {error && (
-              <p className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
+              <p role="alert" className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
                 {error}
               </p>
             )}
@@ -124,7 +166,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary w-full py-[14px] rounded-2xl text-[0.9375rem]"
+              className="ui-btn ui-btn-primary w-full"
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">
@@ -132,9 +174,23 @@ export default function LoginPage() {
                   Входим…
                 </span>
               ) : (
-                "Войти"
+                challenge ? "Подтвердить" : "Войти"
               )}
             </button>
+            {challenge && (
+              <button
+                type="button"
+                disabled={loading}
+                className="ui-btn ui-btn-subtle w-full"
+                onClick={() => {
+                  setChallenge("");
+                  setCode("");
+                  setError("");
+                }}
+              >
+                Назад к вводу PIN
+              </button>
+            )}
           </form>
         </div>
 

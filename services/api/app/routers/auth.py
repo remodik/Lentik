@@ -1,12 +1,15 @@
 import random
 import string
 from datetime import datetime, timezone
+from typing import NoReturn
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
+from app.core import two_factor
 from app.core.cookies import clear_auth_cookie, set_auth_cookie
 from app.core.jwt import create_access_token
 from app.core.rate_limit import (
@@ -22,8 +25,16 @@ from app.db.deps import get_db
 from app.models.membership import Membership, Role
 from app.models.user import User
 from app.schemas.auth import JoinByInviteRequest, JoinByInviteResponse, RegisterRequest
-from app.schemas.auth_pin import AuthPinRequest, AuthResponse
+from app.schemas.auth_pin import (
+    AuthPinRequest,
+    AuthResponse,
+    TwoFactorChallenge,
+    TwoFactorConfirmRequest,
+    TwoFactorDisableRequest,
+    TwoFactorVerifyRequest,
+)
 from app.services import login_throttle
+from app.services.bans import enforce_not_banned
 from app.services.invites import consume_invite, lock_active_invite
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -127,7 +138,54 @@ async def register(
     )
 
 
-@router.post("/pin", response_model=AuthResponse)
+def _account_locked(retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Аккаунт временно заблокирован из-за неудачных попыток входа.",
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+async def _check_login_limits(db: AsyncSession, request: Request, username: str) -> None:
+    locked_for = await login_throttle.check_locked(db, username)
+    if locked_for is not None:
+        raise _account_locked(locked_for)
+    ip_key = f"ip:{_client_ip(request)}"
+    if await pin_failure_ip_limiter.count(ip_key) >= pin_failure_ip_limiter.limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Слишком много неудачных попыток. Попробуйте позже.",
+        )
+
+
+async def _reject_login_attempt(
+    db: AsyncSession, request: Request, username: str, detail: str
+) -> NoReturn:
+    await pin_failure_ip_limiter.record(f"ip:{_client_ip(request)}")
+    locked_now, retry_after = await login_throttle.record_failure(db, username)
+    if locked_now:
+        raise _account_locked(retry_after)
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+
+
+async def _complete_login(
+    db: AsyncSession, response: Response, user: User, return_token: str | None
+) -> AuthResponse:
+    await login_throttle.reset(db, user.username)
+    await db.commit()
+    await pin_failure_limiter.reset(f"user:{user.username.lower()}")
+    token = _set_jwt_cookie(response, user)
+    return AuthResponse(
+        user_id=str(user.id),
+        access_token=token if _wants_token_in_body(return_token) else None,
+    )
+
+
+async def _lock_user(db: AsyncSession, user_id: UUID) -> User | None:
+    return await db.get(User, user_id, with_for_update=True, populate_existing=True)
+
+
+@router.post("/pin", response_model=AuthResponse | TwoFactorChallenge)
 async def login_by_pin(
     request: Request,
     body: AuthPinRequest,
@@ -135,83 +193,131 @@ async def login_by_pin(
     db: AsyncSession = Depends(get_db),
     x_auth_return_token: str | None = Header(default=None, alias=_TOKEN_HEADER),
 ):
-    user_key = f"user:{body.username.lower()}"
-    ip_key = f"ip:{_client_ip(request)}"
+    user = await db.scalar(select(User).where(User.username == body.username).with_for_update())
+    await _check_login_limits(db, request, body.username)
 
-    # Персистентный лок-аут аккаунта (переживает рестарт, общий между воркерами).
-    locked_for = await login_throttle.check_locked(db, body.username)
-    if locked_for is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Аккаунт временно заблокирован из-за неудачных попыток входа.",
-            headers={"Retry-After": str(locked_for)},
-        )
-
-    # Дополнительный per-IP «пол» (in-memory, против распылённого перебора).
-    # Намеренно НЕ сбрасывается при успешном входе (L15): иначе перебор по
-    # многим username с одного IP, прерываемый редкими успехами, обходил бы лимит.
-    # Минус для общих IP (NAT/семья за роутером) считаем приемлемым; основная
-    # защита аккаунта — персистентный per-username лок-аут выше.
-    if await pin_failure_ip_limiter.count(ip_key) >= pin_failure_ip_limiter.limit:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Слишком много неудачных попыток. Попробуйте позже.",
-        )
-
-    user = await db.scalar(select(User).where(User.username == body.username))
-    # Боты не логинятся паролем (аутентификация только bot-токеном). Обращаемся
-    # как с несуществующим аккаунтом — без утечки факта, что это бот.
-    if user is not None and user.is_bot:
-        user = None
-    # Проверка Argon2id дорога; чтобы несуществующий логин не отвечал заметно
-    # быстрее существующего, при отсутствии пользователя гоняем фиктивную проверку.
-    if user is None:
+    if user is None or user.is_bot:
         await dummy_verify()
-    stored_hash = user.password_hash if user is not None else ""
-    if user is None or not await verify_pin(body.pin, stored_hash):
-        if is_legacy_pin_hash(stored_hash):
+        await _reject_login_attempt(db, request, body.username, "Неверные данные")
+    if not await verify_pin(body.pin, user.password_hash):
+        if is_legacy_pin_hash(user.password_hash):
             await dummy_verify()
-        await pin_failure_ip_limiter.record(ip_key)
-        locked_now, retry_after = await login_throttle.record_failure(db, body.username)
-        if locked_now:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Аккаунт временно заблокирован из-за неудачных попыток входа.",
-                headers={"Retry-After": str(retry_after)},
-            )
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверные данные")
+        await _reject_login_attempt(db, request, body.username, "Неверные данные")
 
-    # Глобальный бан: не пускаем даже при верном PIN. Структурированный 403
-    # (причина + срок) — отдельно от "неверные данные". Ленивое автоснятие
-    # внутри enforce_not_banned.
-    from app.services.bans import enforce_not_banned
-
-    await enforce_not_banned(db, user)
-
-    if is_legacy_pin_hash(stored_hash):
-        upgraded_hash = await hash_pin(body.pin)
-        # Не перезаписываем PIN, который мог измениться во время проверки.
-        upgraded_id = await db.scalar(
-            update(User)
-            .where(User.id == user.id, User.password_hash == stored_hash)
-            .values(password_hash=upgraded_hash)
-            .returning(User.id)
-        )
-        if upgraded_id is None:
-            await db.refresh(user)
-            if not await verify_pin(body.pin, user.password_hash):
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверные данные")
+    await enforce_not_banned(db, user, commit_expiry=False)
+    # Строка пользователя заблокирована до коммита входа или выдачи запроса 2FA.
+    if is_legacy_pin_hash(user.password_hash):
+        user.password_hash = await hash_pin(body.pin)
+    if user.two_factor_enabled:
+        challenge_token = two_factor.create_challenge(user)
         await db.commit()
+        response.headers["Cache-Control"] = "no-store"
+        return TwoFactorChallenge(challenge_token=challenge_token)
 
-    # Успех — сбрасываем счётчики. (TODO 2FA: здесь, если у пользователя включён
-    # второй фактор, вход завершать отдельным шагом — см. core/two_factor.py.)
-    await login_throttle.reset(db, body.username)
-    await pin_failure_limiter.reset(user_key)
-    token = _set_jwt_cookie(response, user)
-    return AuthResponse(
-        user_id=str(user.id),
-        access_token=token if _wants_token_in_body(x_auth_return_token) else None,
-    )
+    return await _complete_login(db, response, user, x_auth_return_token)
+
+
+@router.post("/2fa/setup")
+async def setup_two_factor(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    user = await _lock_user(db, user.id)
+    if user is None or user.is_bot:
+        raise HTTPException(status_code=401, detail="Пользователь не найден")
+    if user.two_factor_enabled:
+        raise HTTPException(status_code=409, detail="Двухфакторная защита уже включена")
+    secret, otpauth_uri = two_factor.start_setup(user)
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"secret": secret, "otpauth_uri": otpauth_uri}
+
+
+@router.post("/2fa/confirm")
+async def confirm_two_factor(
+    body: TwoFactorConfirmRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    user = await _lock_user(db, user.id)
+    if user is None or user.is_bot:
+        raise HTTPException(status_code=401, detail="Пользователь не найден")
+    if user.two_factor_enabled:
+        raise HTTPException(status_code=409, detail="Двухфакторная защита уже включена")
+    secret = two_factor.read_secret(user, pending=True)
+    if secret is None:
+        raise HTTPException(status_code=409, detail="Начните настройку двухфакторной защиты заново")
+
+    await _check_login_limits(db, request, user.username)
+    if not await verify_pin(body.current_pin, user.password_hash):
+        await _reject_login_attempt(db, request, user.username, "Неверный текущий PIN")
+    timecode = two_factor.verify_totp(secret, body.code)
+    if timecode is None:
+        await _reject_login_attempt(db, request, user.username, "Неверный код подтверждения")
+
+    user.two_factor_enabled = True
+    user.two_factor_last_timecode = timecode
+    backup_codes = two_factor.generate_backup_codes(user)
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"backup_codes": backup_codes}
+
+
+@router.post("/2fa/disable", status_code=status.HTTP_204_NO_CONTENT)
+async def disable_two_factor(
+    body: TwoFactorDisableRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    user = await _lock_user(db, user.id)
+    if user is None or user.is_bot:
+        raise HTTPException(status_code=401, detail="Пользователь не найден")
+    if not user.two_factor_enabled:
+        raise HTTPException(status_code=409, detail="Двухфакторная защита уже выключена")
+
+    await _check_login_limits(db, request, user.username)
+    if not await verify_pin(body.current_pin, user.password_hash):
+        await _reject_login_attempt(db, request, user.username, "Неверный текущий PIN")
+    if not two_factor.verify_second_factor(user, body.code):
+        await _reject_login_attempt(db, request, user.username, "Неверный или использованный код")
+
+    user.two_factor_enabled = False
+    user.two_factor_secret_encrypted = None
+    user.two_factor_backup_codes_hash = []
+    user.two_factor_last_timecode = None
+    await db.commit()
+
+
+@router.post("/2fa/verify", response_model=AuthResponse)
+async def verify_two_factor_login(
+    body: TwoFactorVerifyRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    x_auth_return_token: str | None = Header(default=None, alias=_TOKEN_HEADER),
+):
+    expired = HTTPException(status_code=410, detail="Срок подтверждения истёк. Войдите заново.")
+    decoded = two_factor.decode_challenge(body.challenge_token)
+    if decoded is None:
+        raise expired
+    user_id, version = decoded
+    user = await _lock_user(db, user_id)
+    if user is None or user.is_bot or not user.two_factor_enabled:
+        raise expired
+    if two_factor.challenge_version(user) != version:
+        raise expired
+
+    await enforce_not_banned(db, user, commit_expiry=False)
+    await _check_login_limits(db, request, user.username)
+    if not two_factor.verify_second_factor(user, body.code):
+        await _reject_login_attempt(db, request, user.username, "Неверный или использованный код")
+
+    response.headers["Cache-Control"] = "no-store"
+    return await _complete_login(db, response, user, x_auth_return_token)
 
 
 @router.post("/ws-ticket")

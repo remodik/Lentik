@@ -2,8 +2,8 @@ import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, String, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, String, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -38,6 +38,13 @@ class User(Base):
         server_default=func.now(),
         nullable=False,
     )
+    two_factor_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    two_factor_secret_encrypted: Mapped[str | None] = mapped_column(Text)
+    two_factor_backup_codes_hash: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    two_factor_last_timecode: Mapped[int | None] = mapped_column(BigInteger)
+
     ui_mode: Mapped[str] = mapped_column(
         String(16),
         nullable=False,

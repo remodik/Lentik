@@ -6,6 +6,7 @@ import type { LucideIcon } from "lucide-react";
 import { Check, Download, Loader2, Palette, Shield, Sparkles, Terminal, User, X } from "lucide-react";
 import { getFamily, type Me, type UiMode } from "@/lib/api";
 import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
+import TwoFactorSettings from "@/components/TwoFactorSettings";
 import { ThemeSelector } from "@/components/ThemeSelector";
 import { useUserMode } from "@/lib/useUserMode";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -342,7 +343,7 @@ function ProfileSection({
   );
 }
 
-function SecuritySection() {
+function SecuritySection({ me, onUpdate }: Pick<Props, "me" | "onUpdate">) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -449,6 +450,11 @@ function SecuritySection() {
           </span>
         )}
       </div>
+
+      <TwoFactorSettings
+        enabled={me.two_factor_enabled ?? false}
+        onChange={(enabled) => onUpdate({ ...me, two_factor_enabled: enabled })}
+      />
     </div>
   );
 }
@@ -802,7 +808,9 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
             {category === "profile" && (
               <ProfileSection me={me} onUpdate={onUpdate} />
             )}
-            {category === "security" && <SecuritySection />}
+            <div className={category === "security" ? "h-full" : "hidden"}>
+              <SecuritySection me={me} onUpdate={onUpdate} />
+            </div>
             {category === "appearance" && <AppearanceSection />}
             {category === "advanced" && <AdvancedSection />}
           </main>

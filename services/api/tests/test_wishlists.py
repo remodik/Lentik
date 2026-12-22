@@ -195,6 +195,7 @@ async def test_shared_shopping_crud_purchase_and_family_events(
         items, json={"title": "Мандарины"}, headers=headers(buyer)
     )
     assert added.status_code == 201
+    assert added.json()["version"] == 1
     assert added.json()["added_by_user_id"] == str(buyer.id)
     item_id = added.json()["id"]
     item = f"{items}/{item_id}"
@@ -205,12 +206,14 @@ async def test_shared_shopping_crud_purchase_and_family_events(
     checked = await client.put(
         f"{item}/purchase", json={"is_purchased": True}, headers=headers(owner)
     )
+    assert checked.json()["version"] == 3
     assert checked.status_code == 200
     assert checked.json()["is_purchased"] is True
     assert checked.json()["purchased_by_user_id"] == str(owner.id)
     repeated = await client.put(
         f"{item}/purchase", json={"is_purchased": True}, headers=headers(other)
     )
+    assert repeated.json()["version"] == 3
     assert repeated.json()["purchased_by_user_id"] == str(owner.id)
     visible = await client.get(items, headers=headers(buyer))
     assert visible.json() == [checked.json()]
@@ -244,6 +247,7 @@ async def test_shared_shopping_crud_purchase_and_family_events(
     unchecked = await client.put(
         f"{item}/purchase", json={"is_purchased": False}, headers=headers(buyer)
     )
+    assert unchecked.json()["version"] == 4
     assert unchecked.status_code == 200
     assert unchecked.json()["is_purchased"] is False
     assert unchecked.json()["purchased_by_user_id"] is None

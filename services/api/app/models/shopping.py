@@ -40,4 +40,5 @@ class ShoppingItem(Base):
     purchased_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    version: Mapped[int] = mapped_column(server_default="1")
     is_purchased: Mapped[bool] = mapped_column(server_default="false")

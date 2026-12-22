@@ -1602,6 +1602,7 @@ export type Wish = WishInput & {
 export type ShoppingList = { id: string; title: string };
 
 export type ShoppingItem = ShoppingList & {
+  version: number;
   added_by_user_id: string | null;
   purchased_by_user_id: string | null;
   is_purchased: boolean;

@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { applyPurchase } from "@/lib/shopping";
+import { applyPurchase, mergeShoppingList } from "@/lib/shopping";
 import Modal from "@/components/Modal";
 import {
   shoppingApi, wishlistApi, type FamilyMember, type GiftPriority,
-  type ShoppingItem, type ShoppingList, type Wish, type WishInput,
+  type ShoppingList, type Wish, type WishInput,
 } from "@/lib/api";
 
 const card = "glass rounded-[var(--radius-xl)] p-4";
@@ -26,20 +26,24 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить запрос";
 }
 
-function useResource<T>(load: (signal: AbortSignal) => Promise<T>, revision: number) {
+function useResource<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  revision: number,
+  merge?: (current: T | undefined, incoming: T) => T,
+) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     load(controller.signal).then((value) => {
       if (controller.signal.aborted) return;
-      setData(value);
+      setData(current => merge ? merge(current, value) : value);
       setError("");
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [load, revision]);
+  }, [load, revision, merge]);
   return { data, setData, error };
 }
 
@@ -245,7 +249,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
   const [pendingPurchase, setPendingPurchase] = useState<{ id: string; checked: boolean }>();
   const load = useCallback((signal: AbortSignal) =>
     shoppingApi.items(familyId, listId, signal), [familyId, listId]);
-  const { data: items, setData: setItems, error } = useResource(load, revision + actions.revision);
+  const { data: items, setData: setItems, error } = useResource(load, revision + actions.revision, mergeShoppingList);
   const edited = editor?.entry;
 
   function openEditor(entry?: ShoppingList) {
@@ -253,12 +257,11 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
     setEditor({ entry });
   }
 
-  async function changePurchase(original: ShoppingItem, checked: boolean) {
-    const { id } = original;
+  async function changePurchase(id: string, checked: boolean) {
     setPendingPurchase({ id, checked });
     await actions.run(async () => {
       const updated = await shoppingApi.purchase(familyId, listId, id, checked);
-      setItems((current) => applyPurchase(current, original, updated));
+      setItems((current) => applyPurchase(current, updated));
     }, { skipReload: true });
     setPendingPurchase(undefined);
   }
@@ -278,7 +281,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="accent-[var(--accent)]" checked={checked}
                       disabled={actions.busy} onChange={(event) => {
-                        void changePurchase(item, event.currentTarget.checked);
+                        void changePurchase(item.id, event.currentTarget.checked);
                       }} />
                     <span className={checked ? "line-through" : undefined}>{item.title}</span>
                   </label>

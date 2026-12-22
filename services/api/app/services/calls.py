@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager
 from time import time
 from uuid import UUID, uuid4
@@ -9,15 +10,17 @@ from weakref import WeakValueDictionary
 
 from fastapi import WebSocket
 from pydantic import BaseModel, TypeAdapter
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.redis_client import get_redis
 from app.db.session import AsyncSessionLocal
 from app.models.chat import Chat
 from app.models.message import Message
-from app.services.push import _recipients_with_view_access
-from app.services.roles import effective_permissions_for_chats
+from app.services.push import recipients_for_chat
 from app.ws.manager import ws_manager
+
+logger = logging.getLogger(__name__)
 
 RING_SECONDS = 45
 GRACE_SECONDS = 12
@@ -37,6 +40,7 @@ class Call(BaseModel):
     started_at: float
     answered_at: float | None = None
     participants: dict[UUID, Participant] = {}
+    invited: set[UUID] = set()
 
     def event(self, kind: str, **extra) -> dict:
         return {
@@ -61,12 +65,12 @@ _tasks: set[asyncio.Task] = set()
 
 
 @asynccontextmanager
-async def _state(fid: UUID):
+async def _state(fid: UUID, *, wait: float = 5):
     """Сериализуем переходы внутри семьи, включая одновременный start на разных узлах."""
     redis = await get_redis()
     key = f"lentik:calls:{fid}"
     lock = (
-        redis.lock(key + ":lock", timeout=30, blocking_timeout=5)
+        redis.lock(key + ":lock", timeout=30, blocking_timeout=wait)
         if redis
         else _locks.setdefault(fid, asyncio.Lock())
     )
@@ -100,14 +104,7 @@ async def _audience(
         chat = await db.get(Chat, chat_id)
         if not chat or chat.family_id != fid:
             return "", []
-        users = await _recipients_with_view_access(
-            db,
-            family_id=fid,
-            target_id=chat_id,
-            is_18plus=chat.is_18plus,
-            permissions_loader=effective_permissions_for_chats,
-            candidate_ids=candidate_ids,
-        )
+        users = await recipients_for_chat(db, chat, candidate_ids)
         return chat.name, users
 
 
@@ -125,6 +122,7 @@ async def active_list(fid: UUID, uid: UUID, ws: WebSocket):
 async def _end(fid, calls, call, users, reason):
     from app.routers.chats import _msg_to_dict
 
+    await _cancel_invitations(fid, call, users)
     calls.pop(call.call_id)
     if call.answered_at is None:
         text = "Пропущенный звонок"
@@ -163,8 +161,20 @@ async def _leave(fid, calls, call, uid, users):
         await _end(fid, calls, call, users, "empty")
 
 
+async def _cancel_invitations(fid, call, users):
+    # Приглашённые ещё не входят в participants. Им нужен только идентификатор
+    # для остановки звонка, без нового состава и других данных закрытого чата.
+    revoked = call.invited.difference(users)
+    if revoked:
+        await ws_manager.broadcast_to_family_users(
+            fid, list(revoked), {"type": "call:ended", "call_id": str(call.call_id)}
+        )
+        call.invited.difference_update(revoked)
+
+
 async def _remove_revoked(fid, calls, call, users):
     """Исключаем всех сразу, чтобы в уведомлениях остался только актуальный состав."""
+    await _cancel_invitations(fid, call, users)
     removed = call.participants.keys() - set(users)
     if not removed:
         return
@@ -182,13 +192,31 @@ async def _remove_revoked(fid, calls, call, users):
         )
 
 
-async def refresh_access(fid: UUID, chat_id: UUID | None = None):
+async def refresh_access(fid: UUID):
     """После коммита смены прав закрываем соединения, даже если WebRTC уже настроен."""
-    async with _state(fid) as calls:
+    # Долгую блокировку повторно обработает очередь, не задерживая HTTP-запрос.
+    async with _state(fid, wait=0.2) as calls:
         for call in list(calls.values()):
-            if chat_id is None or chat_id == call.chat_id:
+            _, users = await _audience(fid, call.chat_id)
+            await _remove_revoked(fid, calls, call, users)
+
+
+async def check_connection(fid: UUID, uid: UUID, ws: WebSocket) -> None:
+    """Резервная сверка активного звонка при изменениях вне обработчиков API."""
+    cid = getattr(ws.state, "call_id", None)
+    if not cid:
+        return
+    try:
+        async with _state(fid, wait=0.2) as calls:
+            call = calls.get(cid)
+            if call:
                 _, users = await _audience(fid, call.chat_id)
                 await _remove_revoked(fid, calls, call, users)
+            participant = call and call.participants.get(uid)
+            if not participant or participant.connection != ws.state.call_connection:
+                ws.state.call_id = None
+    except RedisError:
+        logger.warning("Повторим сверку звонка %s при следующем ping", cid)
 
 
 async def _expire(fid, cid, uid=None, connection=None):
@@ -326,6 +354,7 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
                 _schedule(fid, call.call_id)
             if not participant and len(call.participants) >= LIMIT:
                 return await error("В звонке уже 6 участников")
+            call.invited.discard(uid)
             call.participants[uid] = Participant(
                 connection=connection, muted=cmd.get("muted") is True
             )
@@ -336,6 +365,8 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
                 call.event("joined", ice_servers=settings.ice_servers_json)
             )
             others = [user for user in users if user != uid]
+            if created:
+                call.invited.update(others)
             event = (
                 call.event("incoming", from_user_id=str(uid))
                 if created
@@ -343,6 +374,7 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             )
             await ws_manager.broadcast_to_family_users(fid, others, event)
         elif kind == "call:decline" and not participant:
+            call.invited.discard(uid)
             await ws_manager.broadcast_to_family_users(
                 fid, [uid], call.event("declined", user_id=str(uid))
             )

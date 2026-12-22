@@ -257,7 +257,9 @@ async def rename_shopping_item(
     list_id: UUID, item_id: UUID, body: TitleInput, db: Db, member: Member
 ):
     item = await get_shopping_item(db, member, list_id, item_id)
-    item.title = body.title
+    if item.title != body.title:
+        item.title = body.title
+        item.version += 1
     result = ShoppingItemResponse.model_validate(item)
     await save_shopping_change(db, member)
     return result
@@ -273,6 +275,7 @@ async def set_shopping_purchase(
     item = await get_shopping_item(db, member, list_id, item_id)
     if item.is_purchased == body.is_purchased:
         return ShoppingItemResponse.model_validate(item)
+    item.version += 1
     item.is_purchased = body.is_purchased
     item.purchased_by_user_id = member.user_id if body.is_purchased else None
     result = ShoppingItemResponse.model_validate(item)

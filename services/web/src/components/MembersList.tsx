@@ -42,6 +42,7 @@ import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 import CopyIdButton from "@/components/CopyIdButton";
 import BanUserModal from "@/components/BanUserModal";
 import { useContextMenu } from "@/lib/useContextMenu";
+import { createRoleEditor } from "@/lib/member-roles";
 import { buildUserMenuEntries } from "@/lib/userMenuItems";
 
 type Member = Family["members"][0];
@@ -364,6 +365,19 @@ export default function MembersList({
   const [kicking, setKicking] = useState<string | null>(null);
   const [rolesByMember, setRolesByMember] = useState<Record<string, string[]>>({});
   const [allRoles, setAllRoles] = useState<FamilyRole[]>([]);
+  const roleEditor = useMemo(() => createRoleEditor(
+    async (userId, ids) => {
+      const saved = await setMemberRoles(family.id, userId, ids);
+      return saved.filter(role => !role.is_everyone).map(role => role.id);
+    },
+    (assignments, before, after) => {
+      setRolesByMember(assignments);
+      setAllRoles(prev => prev.map(role => {
+        const delta = Number(after.includes(role.id)) - Number(before.includes(role.id));
+        return delta ? { ...role, member_count: role.member_count + delta } : role;
+      }));
+    },
+  ), [family.id]);
   const [rolesTarget, setRolesTarget] = useState<Member | null>(null);
   const [search, setSearch] = useState("");
   const [inviteLink, setInviteLink] = useState("");
@@ -428,7 +442,13 @@ export default function MembersList({
     Promise.all([getAllMemberRoles(family.id), getRoles(family.id)])
       .then(([map, all]) => {
         if (!alive) return;
-        setRolesByMember(map);
+        // @everyone сервер добавляет сам, клиент меняет только назначаемые роли.
+        const everyone = all.find(role => role.is_everyone)?.id;
+        const assignments = Object.fromEntries(
+          Object.entries(map).map(([id, ids]) => [id, ids.filter(roleId => roleId !== everyone)]),
+        );
+        roleEditor.load(assignments);
+        setRolesByMember(assignments);
         setAllRoles(all);
       })
       .catch(() => {
@@ -439,7 +459,7 @@ export default function MembersList({
     return () => {
       alive = false;
     };
-  }, [family.id, isAdvanced, canManageRoles]);
+  }, [family.id, isAdvanced, canManageRoles, roleEditor]);
 
   const rolesById = useMemo(() => {
     const map = new Map<string, FamilyRole>();
@@ -484,27 +504,9 @@ export default function MembersList({
     }
   }
 
-  // Быстрое переключение одной роли из подменю «Роли» контекстного меню.
-  // Шлём серверу полный новый набор (тот же эндпоинт, что у модалки);
-  // из ответа обновляем локальный кэш ролей и счётчики.
   async function toggleMemberRole(member: Member, role: FamilyRole, next: boolean) {
-    const current = rolesByMember[member.user_id] ?? [];
-    const base = current.filter(
-      (id) => id !== role.id && !rolesById.get(id)?.is_everyone,
-    );
-    const nextIds = next ? [...base, role.id] : base;
     try {
-      const saved = await setMemberRoles(family.id, member.user_id, nextIds);
-      const savedIds = saved.map((r) => r.id);
-      setAllRoles((prev) =>
-        prev.map((r) => {
-          const wasAssigned = current.includes(r.id);
-          const nowAssigned = savedIds.includes(r.id);
-          if (wasAssigned === nowAssigned) return r;
-          return { ...r, member_count: r.member_count + (nowAssigned ? 1 : -1) };
-        }),
-      );
-      setRolesByMember((prev) => ({ ...prev, [member.user_id]: savedIds }));
+      await roleEditor.toggle(member.user_id, role.id, next);
     } catch (e) {
       void notify({
         title: e instanceof Error ? e.message : "Не удалось изменить роли",
@@ -887,26 +889,7 @@ export default function MembersList({
           }}
           canAssignOwner={canAssignOwnerRole}
           onClose={() => setRolesTarget(null)}
-          onChanged={(userId, roleIds) => {
-            // Включаем @everyone в локальный кэш (бэк автоматически держит).
-            const everyoneId = allRoles.find((r) => r.is_everyone)?.id;
-            const finalIds = everyoneId && !roleIds.includes(everyoneId)
-              ? [...roleIds, everyoneId]
-              : roleIds;
-            setRolesByMember((prev) => ({ ...prev, [userId]: finalIds }));
-            // Локально пересчитываем member_count в списке ролей.
-            setAllRoles((prev) =>
-              prev.map((r) => {
-                const wasAssigned = (rolesByMember[userId] ?? []).includes(r.id);
-                const nowAssigned = finalIds.includes(r.id);
-                if (wasAssigned === nowAssigned) return r;
-                return {
-                  ...r,
-                  member_count: r.member_count + (nowAssigned ? 1 : -1),
-                };
-              }),
-            );
-          }}
+          onChanged={roleEditor.replace}
         />
       )}
 

@@ -40,6 +40,7 @@ from app.schemas.families import (
 )
 from app.schemas.moderation import ModerationSettingsResponse, ModerationSettingsUpdate
 from app.services import calls
+from app.services.access_refresh import commit_access_change
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
 from app.services.family import create_family, require_membership, require_owner
@@ -225,8 +226,7 @@ async def _transfer_ownership(
         },
     )
 
-    await db.commit()
-    await calls.refresh_access(family_id)
+    await commit_access_change(db, family_id)
 
     family = await db.scalar(
         select(Family)
@@ -387,8 +387,7 @@ async def delete_family(
     # channel/chat overrides, audit_log) уходят по FK ON DELETE CASCADE на
     # уровне БД — все нужные внешние ключи объявлены с ondelete="CASCADE".
     await db.execute(sa_delete(Family).where(Family.id == family_id))
-    await db.commit()
-    await calls.refresh_access(family_id)
+    await commit_access_change(db, family_id)
 
     # Файлы чистим только ПОСЛЕ успешного коммита, чтобы не потерять их,
     # если транзакция откатится. Все вложения семьи лежат под upload-root:
@@ -462,7 +461,7 @@ async def kick_member(
     )
 
     await db.delete(target)
-    await db.commit()
+    await commit_access_change(db, family_id)
 
     kicked_user = await db.get(User, member_id)
     await ws_manager.broadcast_to_family(
@@ -490,7 +489,6 @@ async def kick_member(
     )
 
     await ws_manager.kick_user_from_family(family_id, member_id)
-    await calls.refresh_access(family_id)
 
 
 @router.patch("/{family_id}/members/{member_id}/role", response_model=FamilyMemberResponse)
@@ -536,8 +534,7 @@ async def change_member_role(
         raise HTTPException(status_code=404, detail="Member not found")
 
     m.role = body.role
-    await db.commit()
-    await calls.refresh_access(family_id)
+    await commit_access_change(db, family_id)
     await db.refresh(m)
 
     return FamilyMemberResponse(
@@ -664,6 +661,7 @@ async def family_ws(
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
+                await calls.check_connection(family_id, user_id, websocket)
             else:
                 await calls.handle(family_id, user_id, websocket, data)
     except WebSocketDisconnect:

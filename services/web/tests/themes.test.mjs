@@ -35,3 +35,17 @@ test("Галочка роли контрастирует с фоном во вс
     assert.ok((high + 0.05) / (low + 0.05) >= 3, file);
   }
 });
+
+test("Отступы и круглые элементы Tailwind используют токены темы", async () => {
+  const { default: config } = await import("../tailwind.config.js");
+  const css = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
+  for (const kind of ["padding", "gap", "margin", "space"]) {
+    for (const size of [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]) {
+      const token = "--space-" + size * 2;
+      assert.equal(config.theme.extend[kind][size], "var(" + token + ")");
+      assert.ok(css.includes(token + ": " + size / 4 + "rem;"));
+    }
+  }
+  assert.equal(config.theme.extend.borderRadius.full, "var(--radius-full)");
+  assert.ok(css.includes("--radius-full:"));
+});

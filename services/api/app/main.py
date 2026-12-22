@@ -50,6 +50,7 @@ from app.routers.reminders import (
     family_router as reminders_family_router,
     reminder_router as reminders_reminder_router,
 )
+from app.services.access_refresh import run_access_refresh
 from app.services.push import run_expo_receipt_scheduler
 from app.services.calendar_reminders import (
     start_calendar_reminder_scheduler,
@@ -203,10 +204,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         )
         await db.commit()
 
+    refresh_task = None
     expo_receipt_task = None
     try:
         # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
         await ws_manager.start()
+        refresh_task = asyncio.create_task(run_access_refresh())
         # Планировщики можно отключить на web-инстансах (отдельный worker).
         if settings.scheduler_enabled:
             await start_reminder_scheduler()
@@ -217,6 +220,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
         yield
     finally:
+        if refresh_task is not None:
+            refresh_task.cancel()
+            await asyncio.gather(refresh_task, return_exceptions=True)
         if expo_receipt_task is not None:
             expo_receipt_task.cancel()
             await asyncio.gather(expo_receipt_task, return_exceptions=True)

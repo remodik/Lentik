@@ -187,7 +187,7 @@ export default function ContextMenu({
       >
         {entry.color && (
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0"
+            className="w-2.5 h-2.5 rounded-[var(--radius-full)] shrink-0"
             style={{ background: entry.color }}
             aria-hidden
           />
@@ -215,6 +215,7 @@ export default function ContextMenu({
   function renderLeaf(
     entry: ContextMenuItem | ContextMenuCheck | ContextMenuSeparator | ContextMenuLabel,
     key: string,
+    index?: number,
   ) {
     if (entry.type === "separator") {
       return <div key={key} className="my-1 h-px bg-[color:var(--border-glass)]" />;
@@ -236,6 +237,7 @@ export default function ContextMenu({
         type="button"
         role="menuitem"
         disabled={entry.disabled}
+        onMouseEnter={() => setActive(index ?? -1)}
         onClick={() => {
           if (entry.disabled) return;
           entry.onClick();
@@ -245,7 +247,7 @@ export default function ContextMenu({
           entry.danger
             ? "text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]"
             : "text-ink-700 hover:bg-[var(--bg-surface-strong)]"
-        }`}
+        } ${active === index && !entry.disabled ? (entry.danger ? "bg-[var(--danger-bg-soft)]" : "bg-[var(--bg-surface-strong)]") : ""}`}
       >
         {Icon && <Icon className="w-4 h-4 shrink-0" strokeWidth={2.1} />}
         <span className="truncate">{entry.label}</span>
@@ -321,17 +323,12 @@ export default function ContextMenu({
                   // не ломает координаты (в отличие от вложенного fixed).
                   className="absolute rounded-[var(--radius-lg)] border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-[var(--space-3)] shadow-[var(--shadow-float)] overflow-y-auto sidebar-scroll context-menu-enter"
                   style={{
-                    top: -6,
+                    top: "calc(-1 * var(--space-3))",
                     width: SUBMENU_WIDTH,
-                    maxHeight: Math.min(
-                      340,
-                      typeof window !== "undefined"
-                        ? window.innerHeight - (top + (openSub?.rowTop ?? 0)) - 16
-                        : 340,
-                    ),
+                    maxHeight: `min(340px, calc(100dvh - ${top + (openSub?.rowTop ?? 0)}px - var(--space-8)))`,
                     ...(subOpensLeft
-                      ? { right: "calc(100% + 4px)" }
-                      : { left: "calc(100% + 4px)" }),
+                      ? { right: "calc(100% + var(--space-2))" }
+                      : { left: "calc(100% + var(--space-2))" }),
                   }}
                   onMouseEnter={cancelSubClose}
                   onMouseLeave={scheduleSubClose}
@@ -342,32 +339,7 @@ export default function ContextMenu({
             </div>
           );
         }
-        if (entry.type === "separator" || entry.type === "label" || entry.type === "check") {
-          return renderLeaf(entry, `leaf-${i}`);
-        }
-        const Icon = entry.icon;
-        return (
-          <button
-            key={`${entry.label}-${i}`}
-            type="button"
-            role="menuitem"
-            disabled={entry.disabled}
-            onMouseEnter={() => setActive(i)}
-            onClick={() => {
-              if (entry.disabled) return;
-              entry.onClick();
-              handleClose();
-            }}
-            className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left disabled:opacity-40 disabled:cursor-not-allowed ${
-              entry.danger
-                ? "text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]"
-                : "text-ink-700 hover:bg-[var(--bg-surface-strong)]"
-            } ${active === i && !entry.disabled ? (entry.danger ? "bg-[var(--danger-bg-soft)]" : "bg-[var(--bg-surface-strong)]") : ""}`}
-          >
-            {Icon && <Icon className="w-4 h-4 shrink-0" strokeWidth={2.1} />}
-            <span className="truncate">{entry.label}</span>
-          </button>
-        );
+        return renderLeaf(entry, `leaf-${i}`, i);
       })}
     </div>,
     document.body,

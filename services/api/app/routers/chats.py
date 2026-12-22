@@ -74,14 +74,13 @@ from app.schemas.components import (
     dump_components,
     has_component,
 )
-from app.services import calls
+from app.services.access_refresh import commit_access_change
 from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
 from app.services.moderation import enforce_message_content, get_settings
-from app.services.push import notify_new_message
+from app.services.push import notify_new_message, recipients_for_chat
 from app.services.roles import (
-    effective_chat_permissions,
     effective_permissions_for_chats,
     require_chat_perm,
     require_family_perm,
@@ -580,17 +579,19 @@ async def update_chat(
             target_id=chat_id,
             metadata={"name": chat.name, "changes": changes},
         )
-    await db.commit()
     if "is_18plus" in changes:
-        await calls.refresh_access(family_id, chat_id)
+        await commit_access_change(db, family_id)
+    else:
+        await db.commit()
 
     loaded = await _load_chat_with_pin(db, family_id, chat_id)
     if not loaded:
         raise HTTPException(status_code=404, detail="Chat not found")
 
     response = _chat_to_response(loaded)
-    await ws_manager.broadcast_to_family(
+    await ws_manager.broadcast_to_family_users(
         family_id,
+        await recipients_for_chat(db, loaded),
         {
             "type": "chat_settings_updated",
             "chat_id": str(chat_id),
@@ -704,8 +705,7 @@ async def delete_chat(
         metadata={"name": chat.name},
     )
     await db.delete(chat)
-    await db.commit()
-    await calls.refresh_access(family_id, chat_id)
+    await commit_access_change(db, family_id)
 
 
 async def _load_messages_page(
@@ -961,8 +961,9 @@ async def send_message(
     await ws_manager.broadcast_to_chat(chat_id, {"type": "new_message", "message": msg_dict})
 
     if mentions:
-        await ws_manager.broadcast_to_family(
+        await ws_manager.broadcast_to_family_users(
             family_id,
+            await recipients_for_chat(db, chat),
             {
                 "type": "mention",
                 "from": user.display_name,
@@ -1084,8 +1085,9 @@ async def send_message_with_attachments(
     await ws_manager.broadcast_to_chat(chat_id, {"type": "new_message", "message": msg_dict})
 
     if mentions:
-        await ws_manager.broadcast_to_family(
+        await ws_manager.broadcast_to_family_users(
             family_id,
+            await recipients_for_chat(db, chat),
             {
                 "type": "mention",
                 "from": user.display_name,
@@ -1575,29 +1577,12 @@ async def chat_ws(
             await websocket.close(code=4003)
             return
 
-        m = await db.scalar(
-            select(Membership).where(
-                Membership.family_id == family_id,
-                Membership.user_id == user.id,
-            )
-        )
-        if not m:
-            await websocket.close(code=4003)
-            return
-
-        chat_belongs = await db.scalar(
-            select(Chat.id).where(Chat.id == chat_id, Chat.family_id == family_id)
-        )
-        if not chat_belongs:
-            await websocket.close(code=4003)
-            return
-
-        # Право видеть чат (VIEW_CHANNEL) — иначе закрываем сокет. Owner шунтирует.
-        if m.role.value == "owner":
-            chat_bits = int(Perm.ADMINISTRATOR)
-        else:
-            chat_bits = await effective_chat_permissions(db, m.id, chat_id)
-        if not has_perm(chat_bits, Perm.VIEW_CHANNEL):
+        chat = await db.get(Chat, chat_id)
+        if (
+            not chat
+            or chat.family_id != family_id
+            or not await recipients_for_chat(db, chat, {user_id})
+        ):
             await websocket.close(code=4003)
             return
 
@@ -1728,8 +1713,9 @@ async def bot_send_message(
     await ws_manager.broadcast_to_chat(chat_id, {"type": "new_message", "message": msg_dict})
 
     if mentions:
-        await ws_manager.broadcast_to_family(
+        await ws_manager.broadcast_to_family_users(
             family_id,
+            await recipients_for_chat(db, chat),
             {
                 "type": "mention",
                 "from": bot_user.display_name,

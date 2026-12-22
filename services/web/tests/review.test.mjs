@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { settingsPatch } from "../src/lib/chat-settings.ts";
-import { applyPurchase } from "../src/lib/shopping.ts";
+import { createRoleEditor } from "../src/lib/member-roles.ts";
+import { applyPurchase, mergeShoppingList } from "../src/lib/shopping.ts";
 import { isSection, navigation, sections } from "../src/lib/sections.ts";
 
 test("Старое длинное название не отправляется при правке другого поля", () => {
@@ -13,14 +14,48 @@ test("Старое длинное название не отправляется
   assert.deepEqual(settingsPatch(target, target), {});
 });
 
+test("Подтверждённая покупка переживает запоздалый GET до и после PUT", () => {
+  const original = { id: "milk", is_purchased: false, version: 1 };
+  const bought = { ...original, is_purchased: true, version: 2 };
+  const reloaded = mergeShoppingList([original], [{ ...original }]);
+  assert.deepEqual(applyPurchase(reloaded, bought), [bought]);
+  assert.deepEqual(mergeShoppingList([bought], [{ ...original }]), [bought]);
+});
+
 test("Ответ о покупке не перезаписывает повторное изменение или удаление через WebSocket", () => {
-  const original = { id: "milk", is_purchased: false };
-  const bought = { ...original, is_purchased: true };
-  const other = { id: "eggs", is_purchased: true };
-  const current = [{ ...original }, other];
-  assert.deepEqual(applyPurchase([original, other], original, bought), [bought, other]);
-  assert.deepEqual(applyPurchase(current, original, bought), current);
-  assert.deepEqual(applyPurchase([other], original, bought), [other]);
+  const bought = { id: "milk", is_purchased: true, version: 2 };
+  const other = { id: "eggs", is_purchased: true, version: 1 };
+  const current = [{ ...bought, is_purchased: false, version: 3 }, other];
+  assert.deepEqual(applyPurchase(current, bought), current);
+  assert.deepEqual(applyPurchase([other], bought), [other]);
+  assert.deepEqual(mergeShoppingList(current, [other]), [other]);
+});
+
+test("Две галочки в одном меню сохраняют обе роли, включая быстрые клики", async () => {
+  const writes = [];
+  const editor = createRoleEditor(async (_, ids) => {
+    writes.push(ids);
+    return ids;
+  }, () => {});
+  const { toggle } = editor;
+  await toggle("member", "A", true);
+  await toggle("member", "B", true);
+  await Promise.all([toggle("member", "A", false), toggle("member", "C", true)]);
+  assert.deepEqual(writes, [["A"], ["A", "B"], ["B"], ["B", "C"]]);
+});
+
+test("Ошибка выдачи роли не портит следующий выбор и данные другого участника", async () => {
+  let current;
+  const editor = createRoleEditor(async (_, ids) => {
+    if (ids.includes("bad")) throw new Error("Запрещено");
+    return ids;
+  }, assignments => { current = assignments; });
+  editor.load({ one: ["A"], two: ["C"] });
+  await Promise.all([
+    assert.rejects(editor.toggle("one", "bad", true), /Запрещено/),
+    editor.toggle("one", "B", true),
+  ]);
+  assert.deepEqual(current, { one: ["A", "B"], two: ["C"] });
 });
 
 test("Все разделы имеют ровно один пункт меню и доступны по фрагменту URL", () => {

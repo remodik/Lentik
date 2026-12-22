@@ -45,6 +45,7 @@ class ShoppingItemResponse(TitleInput):
     added_by_user_id: UUID | None
     purchased_by_user_id: UUID | None
     is_purchased: bool
+    version: int
 
 
 class ShoppingPurchaseInput(BaseModel):

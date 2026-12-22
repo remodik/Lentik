@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import AsyncExitStack, asynccontextmanager
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -13,11 +14,13 @@ from app.core import redis_client
 from app.core.jwt import COOKIE_NAME
 from app.core.permissions import Perm
 from app.main import app
+from app.models.access_refresh import AccessRefresh
 from app.models.chat import Chat
 from app.models.message import Message
 from app.models.permission_override import ChatPermissionOverride
-from app.routers import families
-from app.services import calls
+from app.routers import chats, families
+from app.services import access_refresh, calls
+from app.ws import manager
 from app.ws.manager import ws_manager
 
 from .conftest import add_member, auth, make_family, make_user, token_for
@@ -49,24 +52,30 @@ class Client:
                     return data
 
 
-@asynccontextmanager
-async def connect(fid, user):
-    client = Client()
-    scope = {
+def socket_scope(fid, user, chat_id=None):
+    path = f"/families/{fid}" + (f"/chats/{chat_id}" if chat_id else "")
+    return {
         "type": "websocket",
-        "path": f"/families/{fid}/ws",
+        "path": f"{path}/ws",
         "query_string": b"",
         "headers": [(b"cookie", f"{COOKIE_NAME}={token_for(user)}".encode())],
         "scheme": "ws",
         "subprotocols": [],
     }
+
+
+@asynccontextmanager
+async def connect(fid, user, chat_id=None):
+    client = Client()
+    scope = socket_scope(fid, user, chat_id)
     task = asyncio.create_task(app(scope, client.inbox.get, client.outbox.put))
     client.inbox.put_nowait({"type": "websocket.connect"})
     try:
         assert (await asyncio.wait_for(client.outbox.get(), 4))[
             "type"
         ] == "websocket.accept"
-        client.active = (await client.receive("active_list"))["calls"]
+        if not chat_id:
+            client.active = (await client.receive("active_list"))["calls"]
         client.inbox.put_nowait({"type": "websocket.receive", "text": "ping"})
         async with asyncio.timeout(4):
             while (await client.outbox.get()).get("text") != "pong":
@@ -82,7 +91,7 @@ async def room(db, monkeypatch):
     sessions = async_sessionmaker(
         db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
     )
-    for module in (calls, families):
+    for module in (access_refresh, calls, chats, families, manager):
         monkeypatch.setattr(module, "AsyncSessionLocal", sessions)
     a = await make_user(db, "call_owner")
     b = await make_user(db, "call_member")
@@ -250,12 +259,7 @@ async def test_override_removes_peer_before_next_join(room, db, client):
         await bob.send("join", call_id=cid)
         await bob.receive("joined")
         await alice.receive("participant_joined")
-        response = await client.put(
-            f"/families/{fid}/chats/{chat}/permissions/members/{member.id}",
-            headers=auth(token_for(owner)),
-            json={"allow": 0, "deny": int(Perm.VIEW_CHANNEL)},
-        )
-        assert response.status_code == 200, response.text
+        await deny_view(client, room)
         assert (await alice.receive("participant_left"))["user_id"] == str(member.id)
         assert (await bob.receive("ended"))["call_id"] == cid
         async with connect(fid, third) as carol:
@@ -303,3 +307,136 @@ async def test_signal_rechecks_both_participants(room, db):
             data={"type": "answer", "sdp": "test"},
         )
         await bob.receive("error")
+
+
+async def deny_view(client, room):
+    fid, chat, owner, member = room
+    response = await client.put(
+        f"/families/{fid}/chats/{chat}/permissions/members/{member.id}",
+        headers=auth(token_for(owner)),
+        json={"allow": 0, "deny": int(Perm.VIEW_CHANNEL)},
+    )
+    assert response.status_code == 200, response.text
+
+
+@asynccontextmanager
+async def ringing(room):
+    fid, chat, owner, member = room
+    async with connect(fid, owner) as alice, connect(fid, member) as bob:
+        await alice.send("start", chat_id=chat)
+        cid = (await alice.receive("joined"))["call_id"]
+        assert (await bob.receive("incoming"))["call_id"] == cid
+        yield alice, bob, cid
+
+
+async def test_revoke_unanswered_invitation(room, client):
+    async with ringing(room) as (alice, bob, cid):
+        await deny_view(client, room)
+        assert await bob.receive("ended") == {"type": "call:ended", "call_id": cid}
+        await alice.send("leave", call_id=cid)
+        await alice.receive("participant_left")
+        await alice.receive("ended")
+        await bob.send("join", call_id=cid)
+        await bob.receive("error")
+
+
+async def test_revoke_filters_open_chat_socket(room, client):
+    fid, chat, owner, member = room
+    async with (
+        ringing(room) as (alice, bob, cid),
+        connect(fid, member, chat) as denied,
+        connect(fid, owner, chat) as allowed,
+    ):
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        await deny_view(client, room)
+        await alice.receive("participant_left")
+        await bob.receive("ended")
+        await alice.send("leave", call_id=cid)
+        await alice.receive("participant_left")
+        await alice.receive("ended")
+        # Событие ended идёт после new_message через тот же канал Redis.
+        frame = await asyncio.wait_for(allowed.outbox.get(), 2)
+        assert json.loads(frame["text"])["message"]["system_event"] == "call_ended"
+        assert denied.outbox.empty()
+
+
+@pytest.mark.skipif(
+    not redis_client.is_enabled(), reason="Нужен Redis для проверки блокировки"
+)
+async def test_revoke_retries_after_redis_lock_timeout(room, client, db):
+    fid, _, _, member = room
+    redis = await redis_client.get_redis()
+    key = f"lentik:calls:{fid}"
+    async with ringing(room) as (alice, bob, cid):
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        async with redis.lock(key + ":lock", timeout=10):
+            await deny_view(client, room)
+            assert await db.scalar(
+                select(AccessRefresh.generation).where(AccessRefresh.family_id == fid)
+            )
+            assert await db.scalar(
+                select(ChatPermissionOverride.deny).where(
+                    ChatPermissionOverride.user_id == member.id
+                )
+            ) == int(Perm.VIEW_CHANNEL)
+
+        # Повтор из новой сессии, без нового HTTP-запроса или сигнала WebRTC.
+        await access_refresh.retry_pending()
+        assert (await bob.receive("ended"))["call_id"] == cid
+        assert (await alice.receive("participant_left"))["user_id"] == str(member.id)
+        assert (
+            str(member.id) not in json.loads(await redis.get(key))[cid]["participants"]
+        )
+        assert await db.get(AccessRefresh, fid) is None
+
+
+async def test_ping_checks_access_even_without_router_notification(room, db):
+    _, chat, _, member = room
+    async with ringing(room) as (alice, bob, cid):
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        db.add(
+            ChatPermissionOverride(
+                chat_id=chat, user_id=member.id, allow=0, deny=int(Perm.VIEW_CHANNEL)
+            )
+        )
+        await db.commit()
+        alice.inbox.put_nowait({"type": "websocket.receive", "text": "ping"})
+        assert (await asyncio.wait_for(alice.outbox.get(), 4))["text"] == "pong"
+        assert (await bob.receive("ended"))["call_id"] == cid
+        assert (await alice.receive("participant_left"))["user_id"] == str(member.id)
+
+
+async def test_old_delivery_cannot_clear_new_access_change(room, db):
+    fid, _, _, _ = room
+    generation = uuid4()
+    db.add(AccessRefresh(family_id=fid, generation=generation))
+    await db.commit()
+    await access_refresh._deliver(db, fid, uuid4())
+    assert (
+        await db.scalar(
+            select(AccessRefresh.generation).where(AccessRefresh.family_id == fid)
+        )
+        == generation
+    )
+    await access_refresh.retry_pending()
+    assert await db.get(AccessRefresh, fid) is None
+
+
+async def test_chat_socket_rejects_restricted_chat_without_birthday(room, db):
+    fid, chat, _, member = room
+    restricted = await db.get(Chat, UUID(chat))
+    restricted.is_18plus = True
+    await db.commit()
+    connection = Client()
+    scope = socket_scope(fid, member, chat)
+    connection.inbox.put_nowait({"type": "websocket.connect"})
+    async with asyncio.timeout(4):
+        await app(scope, connection.inbox.get, connection.outbox.put)
+    frame = connection.outbox.get_nowait()
+    assert (frame["type"], frame["code"]) == ("websocket.close", 4003)

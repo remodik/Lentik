@@ -413,7 +413,7 @@ export function CallProvider({
       )}
       {active &&
         (mini ? (
-          <div className="fixed z-[80] bottom-24 right-3 max-w-[94vw] flex items-center gap-2 p-2 rounded-[var(--radius-xl)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)]">
+          <div className="fixed z-[80] bottom-[var(--space-48)] right-[var(--space-6)] max-w-[94vw] flex items-center gap-2 p-2 rounded-[var(--radius-xl)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)]">
             <button
               className="ui-btn ui-btn-subtle min-w-0"
               onClick={() => setMini(false)}
@@ -443,7 +443,7 @@ export function CallProvider({
                       className="w-24 flex flex-col gap-2 items-center"
                     >
                       <div
-                        className={`w-16 h-16 flex items-center justify-center rounded-full border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
+                        className={`w-16 h-16 flex items-center justify-center rounded-[var(--radius-full)] border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
                       >
                         {m?.avatar_url ? (
                           <img
@@ -510,7 +510,7 @@ export function CallProvider({
       {error && (
         <div
           role="alert"
-          className="fixed z-[100] top-4 right-4 max-w-[90vw] flex gap-2 items-center p-3 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)] text-[color:var(--danger-fg-bold)]"
+          className="fixed z-[100] top-[var(--space-8)] right-[var(--space-8)] max-w-[90vw] flex gap-2 items-center p-3 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)] text-[color:var(--danger-fg-bold)]"
         >
           {error}
           <button

@@ -25,6 +25,7 @@ from .reminder import Reminder, RepeatRule
 from .push_subscription import PushSubscription
 from .role import FamilyRole, MemberRole
 from .permission_override import ChannelPermissionOverride, ChatPermissionOverride
+from .access_refresh import AccessRefresh
 from .audit_log import AuditLogEntry
 from .platform_audit_log import PlatformAuditLogEntry
 from .time_capsule import TimeCapsule, TimeCapsuleEntry
@@ -73,6 +74,7 @@ __all__ = [
     "MemberRole",
     "ChannelPermissionOverride",
     "ChatPermissionOverride",
+    "AccessRefresh",
     "AuditLogEntry",
     "PlatformAuditLogEntry",
     "TimeCapsule",

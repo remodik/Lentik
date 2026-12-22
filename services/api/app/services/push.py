@@ -56,6 +56,7 @@ async def _recipients_with_view_access(
     permissions_loader,
     candidate_ids: set[UUID] | None = None,
     exclude_user_id: UUID | None = None,
+    exclude_bots: bool = False,
 ) -> list[UUID]:
     """Участники, которым разрешено видеть чат/канал и его 18+ контент."""
     from sqlalchemy import select
@@ -71,6 +72,8 @@ async def _recipients_with_view_access(
         .join(User, User.id == Membership.user_id)
         .where(Membership.family_id == family_id)
     )
+    if exclude_bots:
+        query = query.where(User.is_bot.is_(False))
     if candidate_ids is not None:
         query = query.where(Membership.user_id.in_(candidate_ids))
     if exclude_user_id is not None:
@@ -107,6 +110,21 @@ async def _recipients_with_view_access(
                     continue
         recipients.append(membership.user_id)
     return recipients
+
+
+async def recipients_for_chat(db, chat, candidate_ids: set[UUID] | None = None) -> list[UUID]:
+    """Допущенные к событиям чата пользователи на момент отправки."""
+    from app.services.roles import effective_permissions_for_chats
+
+    return await _recipients_with_view_access(
+        db,
+        family_id=chat.family_id,
+        target_id=chat.id,
+        is_18plus=chat.is_18plus,
+        permissions_loader=effective_permissions_for_chats,
+        candidate_ids=candidate_ids,
+        exclude_bots=bool(chat.encryption_protocol),
+    )
 
 
 async def recipients_for_channel(

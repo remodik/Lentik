@@ -37,7 +37,7 @@ from app.schemas.me import (
     PushUnsubscribeRequest,
     UpdateProfileRequest,
 )
-from app.services import calls
+from app.services.access_refresh import commit_access_change
 from app.services.achievements import evaluate_achievements
 from app.services.push import is_push_enabled
 from app.ws.manager import ws_manager
@@ -189,9 +189,8 @@ async def leave_family(
         raise HTTPException(status_code=400, detail="Transfer ownership before leaving")
 
     await db.delete(m)
-    await db.commit()
+    await commit_access_change(db, family_id)
     await ws_manager.kick_user_from_family(family_id, user.id)
-    await calls.refresh_access(family_id)
 
 
 # ─── Web Push (VAPID) подписки ──────────────────────────────────────────────

@@ -57,6 +57,15 @@ def test_reconcile_expo_history(migration_db, source):
         )
         if source == "dev":
             conn.exec_driver_sql("UPDATE users SET two_factor_last_timecode = 123")
+            conn.exec_driver_sql("INSERT INTO families (id, name) VALUES (gen_random_uuid(), 'fixture')")
+            conn.exec_driver_sql(
+                "INSERT INTO shopping_lists (id, family_id, title) "
+                "SELECT gen_random_uuid(), id, 'fixture' FROM families"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO shopping_items (id, family_id, list_id, title, is_purchased) "
+                "SELECT gen_random_uuid(), family_id, id, 'fixture', true FROM shopping_lists"
+            )
         if source == "partial":
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN two_factor_enabled boolean")
 
@@ -74,8 +83,13 @@ def test_reconcile_expo_history(migration_db, source):
             ScriptDirectory.from_config(cfg).get_heads()
         )
         assert "system_event" in {c["name"] for c in sa.inspect(conn).get_columns("messages")}
-        assert {"shopping_lists", "shopping_items", "wishlist_items", "user_achievements",
+        assert "version" in {c["name"] for c in sa.inspect(conn).get_columns("shopping_items")}
+        assert {"access_refresh", "shopping_lists", "shopping_items", "wishlist_items", "user_achievements",
                 "expo_push_receipts"} <= set(sa.inspect(conn).get_table_names())
         assert conn.scalar(sa.text("SELECT expo_push_token FROM push_subscriptions")) == "fixture"
+        if source == "dev":
+            assert conn.execute(sa.text(
+                "SELECT title, is_purchased, version FROM shopping_items"
+            )).one() == ("fixture", True, 1)
         code = conn.scalar(sa.text("SELECT two_factor_last_timecode FROM users"))
         assert code == (123 if source == "dev" else None)

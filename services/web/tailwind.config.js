@@ -1,3 +1,9 @@
+// Один шаг Tailwind равен двум шагам шкалы отступов в tokens.css.
+// Меняем только отступы, сохраняя шкалу ширины и высоты элементов.
+const spaces = Object.fromEntries(
+  [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 48].map(n => [n / 2, `var(--space-${n})`]),
+);
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
@@ -37,7 +43,12 @@ module.exports = {
         display: ["'Playfair Display'", "Georgia", "serif"],
         body:    ["'DM Sans'", "sans-serif"],
       },
+      padding: spaces,
+      margin: spaces,
+      gap: spaces,
+      space: spaces,
       borderRadius: {
+        full: "var(--radius-full)",
         "2xl": "1rem",
         "3xl": "1.5rem",
         "4xl": "2rem",

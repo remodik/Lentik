@@ -779,7 +779,7 @@ export default function AppPage() {
         <AchievementsView key={familyId} familyId={familyId} />
       )}
       {section === "members" && (
-        <MembersList family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />
+        <MembersList key={familyId} family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />
       )}
       {section === "time-capsules" && (
         <TimeCapsulesView familyId={familyId} meId={me.id} />

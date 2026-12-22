@@ -18,8 +18,12 @@ from collections import defaultdict
 from uuid import UUID
 
 from fastapi import WebSocket
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import redis_client
+from app.db.session import AsyncSessionLocal
+from app.models.chat import Chat
+from app.services.push import recipients_for_chat
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +145,7 @@ class ConnectionManager:
         family_id: UUID | None = None,
         user_id: UUID | None = None,
     ) -> None:
+        ws.state.chat_user_id = user_id
         self._chat_connections[chat_id].add(ws)
         if family_id is not None and user_id is not None:
             self._family_user_sockets[family_id][user_id].add(ws)
@@ -275,8 +280,27 @@ class ConnectionManager:
         await self._deliver_to_family_users(family_id, set(user_ids), payload, connection_id)
 
     async def _deliver_to_chat(self, chat_id: UUID, payload: dict) -> None:
+        # Даже после смены роли старый сокет может оставаться открытым. На
+        # каждом узле сверяем только его локальных подписчиков перед доставкой.
+        sockets = list(self._chat_connections.get(chat_id, ()))
+        candidates = {ws.state.chat_user_id for ws in sockets if ws.state.chat_user_id}
+        if not candidates:
+            return
+        try:
+            async with AsyncSessionLocal() as db:
+                chat = await db.get(Chat, chat_id)
+                if not chat:
+                    return
+                allowed = set(await recipients_for_chat(db, chat, candidates))
+        except SQLAlchemyError:
+            # Запись уже зафиксирована. При недоступной проверке прав пропускаем
+            # рассылку, чтобы не раскрыть событие и не спровоцировать повторный POST.
+            logger.exception("Не удалось проверить доступ к чату %s", chat_id)
+            return
         dead: list[WebSocket] = []
-        for ws in list(self._chat_connections.get(chat_id, [])):
+        for ws in sockets:
+            if ws.state.chat_user_id not in allowed:
+                continue
             try:
                 await ws.send_text(json.dumps(payload, ensure_ascii=False))
             except Exception:  # noqa: BLE001

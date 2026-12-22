@@ -427,7 +427,7 @@ export default function AppLayout({
                 )}
               </button>
             </Tooltip>
-            <div aria-hidden="true" className="glass-icon glossy w-[40px] h-[40px] rounded-[16px] flex items-center justify-center shrink-0 max-[360px]:hidden">
+            <div aria-hidden="true" className="glass-icon glossy w-[40px] h-[40px] rounded-[var(--radius-lg)] flex items-center justify-center shrink-0 max-[360px]:hidden">
               <CurrentIcon className="w-[19px] h-[19px] text-ink-700" strokeWidth={2.2} />
             </div>
             <div className="min-w-0">

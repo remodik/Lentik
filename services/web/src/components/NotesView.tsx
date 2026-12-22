@@ -46,7 +46,7 @@ function NoteCard({
 
   return (
     <div
-      className="group rounded-2xl border p-4 transition hover:shadow-md cursor-pointer text-left"
+      className="group rounded-[var(--radius-lg)] border p-4 transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] hover:shadow-[var(--shadow-md)] cursor-pointer text-left"
       style={{ background: "var(--bg-surface)", borderColor: "var(--border-glass)" }}
       data-testid={`note-card-${note.id}`}
       role="button"

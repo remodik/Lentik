@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { settingsPatch } from "../src/lib/chat-settings.ts";
-import { createRoleEditor } from "../src/lib/member-roles.ts";
+import { createRoleEditor, isRoleLocked } from "../src/lib/member-roles.ts";
 import { applyPurchase, mergeShoppingList } from "../src/lib/shopping.ts";
 import { isSection, navigation, sections } from "../src/lib/sections.ts";
 
@@ -65,4 +65,12 @@ test("Все разделы имеют ровно один пункт меню �
   assert.equal(isSection("achievements"), true);
   assert.equal(isSection("constructor"), false);
   assert.equal(isSection(""), false);
+});
+
+test("Только владелец назначает роли владельца и администратора", () => {
+  for (const role of [{ slug: "owner", permissions: 0 }, { slug: null, permissions: 2147483648 }]) {
+    assert.equal(isRoleLocked(role, false), true);
+    assert.equal(isRoleLocked(role, true), false);
+  }
+  assert.equal(isRoleLocked({ slug: "member", permissions: 7 }, false), false);
 });

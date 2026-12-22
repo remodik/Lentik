@@ -5,8 +5,6 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { House } from "lucide-react";
 import {
-  loginByPin,
-  twoFactorApi,
   getMyFamilies,
   parseBanDetail,
   formatBanMessage,
@@ -14,6 +12,7 @@ import {
 } from "@/lib/api";
 import PinInput from "@/components/PinInput";
 import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { usePinLogin } from "@/app/login/usePinLogin";
 import { useAuthError } from "@/app/login/useAuthError";
 
 export default function LoginPage() {
@@ -21,8 +20,7 @@ export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
-  const [challenge, setChallenge] = useState("");
-  const [code, setCode] = useState("");
+  const { challenge, code, setCode, reset, authenticate } = usePinLogin();
   const [loading, setLoading] = useState(false);
 
   // Если нас сюда привёл force_logout (бан) — сразу показываем подсказку.
@@ -47,17 +45,9 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      if (challenge) {
-        await twoFactorApi.verify(challenge, code.trim());
-        setChallenge("");
-        setCode("");
-      } else {
-        const result = await loginByPin(username.trim(), pin);
-        if (result.requires_2fa) {
-          setChallenge(result.challenge_token);
-          setPin("");
-          return;
-        }
+      if (!await authenticate(username, pin)) {
+        setPin("");
+        return;
       }
       const families = await getMyFamilies();
       if (families.length === 0) {
@@ -73,8 +63,6 @@ export default function LoginPage() {
       } else {
         setError(err instanceof Error ? err.message : "Неверные данные", challenge ? "second-factor-code" : "pin");
       }
-      if ((err as ApiError)?.status === 410) setChallenge("");
-      setCode("");
       setPin("");
     } finally {
       setLoading(false);
@@ -180,8 +168,7 @@ export default function LoginPage() {
                 disabled={loading}
                 className="ui-btn ui-btn-subtle w-full"
                 onClick={() => {
-                  setChallenge("");
-                  setCode("");
+                  reset();
                   setError("");
                 }}
               >

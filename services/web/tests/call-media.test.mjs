@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CallMedia } from "../src/lib/call-media.ts";
 
-test("Отзыв доступа закрывает соединение и останавливает отложенную отправку сигнала", async t => {
+function setup(t) {
   const peers = [];
   const sent = [];
   const browser = {
@@ -32,6 +32,11 @@ test("Отзыв доступа закрывает соединение и ос�
     });
   }
   const media = new CallMedia("self", id => sent.push(id), assert.fail);
+  return { media, peers, sent, track, browser };
+}
+
+test("Отзыв доступа закрывает соединение и останавливает отложенную отправку сигнала", async t => {
+  const { media, peers, sent, track } = setup(t);
   await media.microphone();
   media.join([], ["self", "revoked", "allowed"]);
   media.remove("revoked");
@@ -41,4 +46,34 @@ test("Отзыв доступа закрывает соединение и ос�
   media.close();
   assert.equal(peers[1].closed, true);
   assert.equal(track.stopped, true);
+});
+
+test("Выключение звука во время смены микрофона действует и на новый трек", async t => {
+  const { media, peers, track, browser } = setup(t);
+  t.after(() => media.close());
+  await media.microphone();
+  media.join([], ["peer"]);
+  const next = { ...track };
+  browser.navigator.mediaDevices.getUserMedia = async () => ({
+    getAudioTracks: () => [next], getTracks: () => [next],
+  });
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  peers[0].getSenders = () => [{
+    replaceTrack(input) {
+      started.resolve(input);
+      return finish.promise;
+    },
+  }];
+  const switching = media.microphone("second");
+  assert.equal(await started.promise, next);
+  media.mute(true);
+  assert.equal(track.enabled, false);
+  assert.equal(next.enabled, false);
+  finish.resolve();
+  await switching;
+  assert.equal(media.muted, true);
+  assert.equal(next.enabled, false);
+  media.mute(false);
+  assert.equal(next.enabled, true);
 });

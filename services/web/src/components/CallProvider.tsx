@@ -135,6 +135,7 @@ export function CallProvider({
   const [error, setError] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState("");
+  const [switching, setSwitching] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [speakers, setSpeakers] = useState<string[]>([]);
   const media = useRef<CallMedia | null>(null);
@@ -160,6 +161,7 @@ export function CallProvider({
     setBusy(false);
     setMini(false);
     setSelecting(false);
+    setSwitching(false);
     setSpeakers([]);
   }
   function leave() {
@@ -290,8 +292,12 @@ export function CallProvider({
           break;
         case "call:participant_left":
         case "call:participant_joined":
-          if (current.current === event.call_id)
+          if (event.type === "call:participant_joined" && event.user_id === self) {
+            setIncoming((old) => old?.call_id === event.call_id ? undefined : old);
+            if (pending.current === event.call_id) reset();
+          } else if (current.current === event.call_id) {
             media.current?.remove(event.user_id);
+          }
           if (
             event.user_id === self &&
             event.type === "call:participant_left" &&
@@ -343,11 +349,17 @@ export function CallProvider({
     }
   }
   async function switchDevice(id: string) {
+    const audio = media.current;
+    if (!audio || switching) return;
     setSelecting(false);
+    setSwitching(true);
     try {
-      setDevice((await media.current?.microphone(id)) ?? "");
+      const deviceId = await audio.microphone(id);
+      if (media.current === audio) setDevice(deviceId ?? "");
     } catch (e) {
-      setError(microphoneError(e));
+      if (media.current === audio) setError(microphoneError(e));
+    } finally {
+      if (media.current === audio) setSwitching(false);
     }
   }
   const muted = media.current?.muted ?? false;
@@ -489,6 +501,7 @@ export function CallProvider({
                 {controls}
                 <button
                   className="ui-btn ui-btn-subtle"
+                  disabled={switching}
                   onClick={() =>
                     selecting ? setSelecting(false) : void showDevices()
                   }

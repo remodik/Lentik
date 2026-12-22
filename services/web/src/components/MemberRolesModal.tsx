@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isRoleLocked } from "@/lib/member-roles";
 import Tooltip from "@/components/Tooltip";
 import { Crown, Loader2, X } from "lucide-react";
 import {
@@ -26,8 +27,6 @@ type Props = {
   onClose: () => void;
   onChanged: (userId: string, roleIds: string[]) => void;
 };
-
-const ADMINISTRATOR_BIT = 1 << 31;
 
 export default function MemberRolesModal({
   open,
@@ -176,10 +175,7 @@ export default function MemberRolesModal({
               {allRoles.map((role) => {
                 const checked = selected.has(role.id);
                 const isOwnerRole = role.slug === "owner";
-                const isAdminRole =
-                  (role.permissions & ADMINISTRATOR_BIT) !== 0;
-                const lockedByOwnerRule =
-                  (isOwnerRole || isAdminRole) && !canAssignOwner;
+                const lockedByOwnerRule = isRoleLocked(role, canAssignOwner);
                 const forcedAlways = role.is_everyone;
                 const disabled = lockedByOwnerRule || forcedAlways;
 

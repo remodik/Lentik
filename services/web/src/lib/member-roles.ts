@@ -1,3 +1,11 @@
+import type { FamilyRole } from "./api";
+
+const ADMINISTRATOR_BIT = 1 << 31;
+
+export function isRoleLocked(role: Pick<FamilyRole, "slug" | "permissions">, canAssignOwner: boolean) {
+  return !canAssignOwner && (role.slug === "owner" || (role.permissions & ADMINISTRATOR_BIT) !== 0);
+}
+
 type Assignments = Record<string, string[]>;
 
 // Открытое меню сохраняет обработчики до закрытия. Для каждого участника

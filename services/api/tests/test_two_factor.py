@@ -191,3 +191,32 @@ async def test_malformed_challenge_is_rejected(client):
         response = await verify(client, challenge, "000000")
         assert response.status_code == 410
         assert "set-cookie" not in response.headers
+
+
+async def test_invite_requires_completed_two_factor_login(client, db):
+    owner = await make_user(db, "invite_owner")
+    headers = auth(token_for(owner))
+    family = await client.post("/families", json={"name": "Семья"}, headers=headers)
+    assert family.status_code == 201
+    invite = await client.post(
+        "/invites",
+        headers=headers,
+        json={"family_id": family.json()["id"], "expires_in_hours": 72, "max_uses": 1},
+    )
+    assert invite.status_code == 201
+    join = {"token": invite.json()["token"]}
+    user, headers, totp = await setup_for(client, db, "invite_guest")
+    confirm = await client.post(
+        "/auth/2fa/confirm",
+        headers=headers,
+        json={"current_pin": "1234", "code": totp.now()},
+    )
+    assert confirm.status_code == 200
+    client.cookies.clear()
+    challenge = await issue_challenge(client, user.username)
+    assert (await client.post("/families/join", json=join)).status_code == 401
+    result = await verify(client, challenge, confirm.json()["backup_codes"][0])
+    assert result.status_code == 200
+    joined = await client.post("/families/join", json=join)
+    assert joined.status_code == 200
+    assert joined.json()["family_id"] == family.json()["id"]

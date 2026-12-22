@@ -440,3 +440,24 @@ async def test_chat_socket_rejects_restricted_chat_without_birthday(room, db):
         await app(scope, connection.inbox.get, connection.outbox.put)
     frame = connection.outbox.get_nowait()
     assert (frame["type"], frame["code"]) == ("websocket.close", 4003)
+
+
+async def test_join_notifies_other_tabs_without_echo_to_answering_socket(room, client):
+    fid, _, _, member = room
+    async with connect(fid, member) as other, ringing(room) as (alice, bob, cid):
+        assert (await other.receive("incoming"))["call_id"] == cid
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        await bob.send("leave", call_id=cid)
+        await bob.receive("participant_left")
+        await alice.receive("participant_left")
+        event = await other.receive("participant_joined")
+        assert event["call_id"] == cid and event["user_id"] == str(member.id)
+        await other.receive("participant_left")
+        await deny_view(client, room)
+        await alice.send("leave", call_id=cid)
+        await alice.receive("participant_left")
+        await alice.receive("ended")
+        await other.send("join", call_id=cid)
+        await other.receive("error")

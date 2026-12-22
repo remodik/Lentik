@@ -5,7 +5,7 @@ import { applyPurchase, mergeShoppingList } from "@/lib/shopping";
 import Modal from "@/components/Modal";
 import {
   shoppingApi, wishlistApi, type FamilyMember, type GiftPriority,
-  type ShoppingList, type Wish, type WishInput,
+  type ShoppingItem, type ShoppingList, type ShoppingTitle, type Wish, type WishInput,
 } from "@/lib/api";
 
 const card = "glass rounded-[var(--radius-xl)] p-4";
@@ -230,7 +230,7 @@ function Gifts({ familyId, meId, memberId, memberName }: {
 }
 
 function ShoppingTitleEditor({ entry, title, actions, onClose, onSave, onDelete }: {
-  entry?: ShoppingList; title: string; actions: ReturnType<typeof useActions>; onClose: () => void;
+  entry?: ShoppingTitle; title: string; actions: ReturnType<typeof useActions>; onClose: () => void;
   onSave: (title: string) => Promise<unknown>; onDelete?: () => Promise<unknown>;
 }) {
   return (
@@ -241,21 +241,27 @@ function ShoppingTitleEditor({ entry, title, actions, onClose, onSave, onDelete 
   );
 }
 
+function useShoppingEditor<T extends ShoppingTitle>() {
+  const actions = useActions();
+  const [editor, setEditor] = useState<{ entry?: T }>();
+
+  function openEditor(entry?: T) {
+    actions.setError("");
+    setEditor({ entry });
+  }
+
+  return { actions, editor, openEditor, closeEditor: () => setEditor(undefined) };
+}
+
 function ShoppingItems({ familyId, listId, revision, memberName }: {
   familyId: string; listId: string; revision: number; memberName: (id: string | null) => string;
 }) {
-  const actions = useActions();
-  const [editor, setEditor] = useState<{ entry?: ShoppingList }>();
+  const { actions, editor, openEditor, closeEditor } = useShoppingEditor<ShoppingItem>();
   const [pendingPurchase, setPendingPurchase] = useState<{ id: string; checked: boolean }>();
   const load = useCallback((signal: AbortSignal) =>
     shoppingApi.items(familyId, listId, signal), [familyId, listId]);
   const { data: items, setData: setItems, error } = useResource(load, revision + actions.revision, mergeShoppingList);
   const edited = editor?.entry;
-
-  function openEditor(entry?: ShoppingList) {
-    actions.setError("");
-    setEditor({ entry });
-  }
 
   async function changePurchase(id: string, checked: boolean) {
     setPendingPurchase({ id, checked });
@@ -297,7 +303,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
       )}
       {editor && (
         <ShoppingTitleEditor entry={editor.entry} title={editor.entry ? "Изменить пункт" : "Добавить пункт"}
-          actions={actions} onClose={() => setEditor(undefined)}
+          actions={actions} onClose={closeEditor}
           onSave={(title) => shoppingApi.saveItem(familyId, listId, editor.entry?.id, title)}
           onDelete={edited && (() => shoppingApi.removeItem(familyId, listId, edited.id))} />
       )}
@@ -308,18 +314,12 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
 function Shopping({ familyId, revision, memberName }: {
   familyId: string; revision: number; memberName: (id: string | null) => string;
 }) {
-  const actions = useActions();
+  const { actions, editor, openEditor, closeEditor } = useShoppingEditor<ShoppingList>();
   const [selectedId, setSelectedId] = useState<string>();
-  const [editor, setEditor] = useState<{ entry?: ShoppingList }>();
   const load = useCallback((signal: AbortSignal) => shoppingApi.lists(familyId, signal), [familyId]);
   const { data: lists, error } = useResource(load, revision + actions.revision);
   const selected = lists?.find((list) => list.id === selectedId) ?? lists?.[0];
   const edited = editor?.entry;
-
-  function openEditor(entry?: ShoppingList) {
-    actions.setError("");
-    setEditor({ entry });
-  }
 
   return (
     <section className="grid gap-4" aria-label="Общие списки покупок">
@@ -341,7 +341,7 @@ function Shopping({ familyId, revision, memberName }: {
         revision={revision} memberName={memberName} />}
       {editor && (
         <ShoppingTitleEditor entry={editor.entry} title={editor.entry ? "Настройки списка" : "Новый список"}
-          actions={actions} onClose={() => setEditor(undefined)}
+          actions={actions} onClose={closeEditor}
           onSave={async (title) => {
             const saved = await shoppingApi.saveList(familyId, editor.entry?.id, title);
             setSelectedId(saved.id);

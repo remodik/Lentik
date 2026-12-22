@@ -10,13 +10,13 @@ import {
   getMyFamilies,
   getMe,
   joinFamilyByToken,
-  loginByPin,
   joinByInvite,
 } from "@/lib/api";
 import SubscriptionModal from "@/components/SubscriptionModal";
 import { FREE_FAMILY_LIMIT, isFamilyLimitError } from "@/lib/families";
 import PinInput from "@/components/PinInput";
 import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { usePinLogin } from "@/app/login/usePinLogin";
 import { useAuthError } from "@/app/login/useAuthError";
 import { PartyPopper, ArrowLeft, Link2, HousePlus, ArrowRight } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -71,6 +71,7 @@ function OnboardingContent() {
   const [displayName, setDisplayName] = useState("");
   const [birthday, setBirthday] = useState("");
   const [pin, setPin] = useState("");
+  const { challenge, code, setCode, reset, authenticate } = usePinLogin();
   const [inviteLink, setInviteLink] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
   const [loading, setLoading] = useState(false);
@@ -134,7 +135,8 @@ function OnboardingContent() {
     if (existing && !signedInAs && !username.trim()) return setError("Введите логин", "username");
     if (!signedInAs && !existing && !displayName.trim()) return setError("Введите ваше имя", "displayName");
     if (!signedInAs && !existing && !birthday) return setError("Укажите дату рождения", "birthday");
-    if (!signedInAs && !isValidPin(pin)) return setError(PIN_ERROR, "pin");
+    if (challenge && !code.trim()) return setError("Введите код подтверждения", "second-factor-code");
+    if (!signedInAs && !challenge && !isValidPin(pin)) return setError(PIN_ERROR, "pin");
 
     setError("");
     setLoading(true);
@@ -149,9 +151,10 @@ function OnboardingContent() {
 
       if (signedInAs || existing) {
         if (!signedInAs) {
-          await loginByPin(username.trim(), pin);
-          setSignedInAs(username.trim());
+          const ready = await authenticate(username, pin);
           setPin("");
+          if (!ready) return;
+          setSignedInAs(username.trim());
         }
         const result = await joinFamilyByToken(t);
         localStorage.setItem("familyId", result.family_id);
@@ -321,7 +324,9 @@ function OnboardingContent() {
     <>
       <div className="glass-page-card glossy p-5 sm:p-8">
         <BackButton onClick={() => {
+          if (loading) return;
           setError("");
+          if (challenge) return reset();
           if (directJoin) router.push(signedInAs ? "/app" : "/");
           else setStep("choice");
         }} />
@@ -343,6 +348,7 @@ function OnboardingContent() {
               type="text"
               {...fieldProps("token")}
               value={token}
+              readOnly={!!challenge || loading}
               onChange={(e) => setToken(e.target.value)}
               placeholder="Вставьте ссылку или код"
               className="glass-input"
@@ -358,6 +364,28 @@ function OnboardingContent() {
 
           {checkingSession ? (
             <p role="status">Проверяем вход…</p>
+          ) : challenge ? (
+            <div>
+              <label htmlFor="second-factor-code" className="block font-semibold mb-2">
+                Код из приложения или резервный код для {username.trim()}
+              </label>
+              <input
+                {...fieldProps("second-factor-code")}
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoFocus
+                required
+                maxLength={64}
+                className="glass-input"
+              />
+              <button type="button" className="ui-btn ui-btn-subtle mt-2" disabled={loading}
+                onClick={() => { reset(); setError(""); }}>
+                Назад к вводу PIN
+              </button>
+            </div>
           ) : signedInAs ? (
             <p className="text-ink-800 break-words">Вы войдёте в семью с логином {signedInAs}.</p>
           ) : (
@@ -434,7 +462,7 @@ function OnboardingContent() {
           <button
             type="submit"
             disabled={loading || checkingSession}
-            className="btn-primary w-full py-4 rounded-2xl text-base"
+            className="ui-btn ui-btn-primary w-full"
             data-testid="join-submit-btn"
           >
             {loading ? (
@@ -443,7 +471,7 @@ function OnboardingContent() {
                 Входим…
               </span>
             ) : (
-              "Присоединиться к семье"
+              challenge ? "Подтвердить и вступить в семью" : "Присоединиться к семье"
             )}
           </button>
         </form>

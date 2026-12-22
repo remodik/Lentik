@@ -28,6 +28,7 @@ export class CallMedia {
     { source: MediaStreamAudioSourceNode; meter: AnalyserNode }
   >();
   private stream?: MediaStream;
+  private pendingTrack?: MediaStreamTrack;
   private servers: RTCIceServer[] = [];
   private closed = false;
   muted = false;
@@ -87,6 +88,8 @@ export class CallMedia {
       track.stop();
       return;
     }
+    // Пока replaceTrack выполняется, разные участники могут слышать разные треки.
+    this.pendingTrack = track;
     track.enabled = !this.muted;
     const previous = this.stream;
     const senders = Array.from(this.peers.values()).flatMap(({ pc }) =>
@@ -111,11 +114,14 @@ export class CallMedia {
           senders.map((s) => s.replaceTrack(previous.getAudioTracks()[0])),
         );
       throw e;
+    } finally {
+      this.pendingTrack = undefined;
     }
   }
 
   mute(muted: boolean) {
     this.muted = muted;
+    if (this.pendingTrack) this.pendingTrack.enabled = !muted;
     this.stream?.getAudioTracks().forEach((t) => {
       t.enabled = !muted;
     });
@@ -202,6 +208,7 @@ export class CallMedia {
     this.closed = true;
     this.peers.forEach((_, id) => this.remove(id));
     this.unwatch(this.self);
+    this.pendingTrack?.stop();
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.context.close();
   }

@@ -763,14 +763,14 @@ export function unpinChatMessage(familyId: string, chatId: string) {
 export function getMessages(
   familyId: string,
   chatId: string,
-  options?: { limit?: number; beforeId?: string },
+  options?: { limit?: number; beforeId?: string; signal?: AbortSignal },
 ) {
   const params = new URLSearchParams();
   if (options?.limit) params.set("limit", String(options.limit));
   if (options?.beforeId) params.set("before_id", options.beforeId);
 
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
-  return request<Message[]>(`/families/${familyId}/chats/${chatId}/messages${suffix}`);
+  return request<Message[]>(`/families/${familyId}/chats/${chatId}/messages${suffix}`, { signal: options?.signal });
 }
 
 export function searchChatMessages(
@@ -1599,9 +1599,10 @@ export type Wish = WishInput & {
   is_reserved: boolean;
 };
 
-export type ShoppingList = { id: string; title: string };
+export type ShoppingTitle = { id: string; title: string };
+export type ShoppingList = ShoppingTitle;
 
-export type ShoppingItem = ShoppingList & {
+export type ShoppingItem = ShoppingTitle & {
   version: number;
   added_by_user_id: string | null;
   purchased_by_user_id: string | null;

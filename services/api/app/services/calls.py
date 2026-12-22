@@ -112,8 +112,7 @@ async def active_list(fid: UUID, uid: UUID, ws: WebSocket):
     async with _state(fid) as calls:
         visible = []
         for call in list(calls.values()):
-            _, users = await _audience(fid, call.chat_id)
-            await _remove_revoked(fid, calls, call, users)
+            users = await _refresh_call(fid, calls, call)
             if uid in users and call.participants:
                 visible.append(call.event("state"))
         await ws.send_json({"type": "call:active_list", "calls": visible})
@@ -192,13 +191,18 @@ async def _remove_revoked(fid, calls, call, users):
         )
 
 
+async def _refresh_call(fid: UUID, calls: dict[UUID, Call], call: Call) -> list[UUID]:
+    _, users = await _audience(fid, call.chat_id)
+    await _remove_revoked(fid, calls, call, users)
+    return users
+
+
 async def refresh_access(fid: UUID):
     """После коммита смены прав закрываем соединения, даже если WebRTC уже настроен."""
     # Долгую блокировку повторно обработает очередь, не задерживая HTTP-запрос.
     async with _state(fid, wait=0.2) as calls:
         for call in list(calls.values()):
-            _, users = await _audience(fid, call.chat_id)
-            await _remove_revoked(fid, calls, call, users)
+            await _refresh_call(fid, calls, call)
 
 
 async def check_connection(fid: UUID, uid: UUID, ws: WebSocket) -> None:
@@ -210,8 +214,7 @@ async def check_connection(fid: UUID, uid: UUID, ws: WebSocket) -> None:
         async with _state(fid, wait=0.2) as calls:
             call = calls.get(cid)
             if call:
-                _, users = await _audience(fid, call.chat_id)
-                await _remove_revoked(fid, calls, call, users)
+                await _refresh_call(fid, calls, call)
             participant = call and call.participants.get(uid)
             if not participant or participant.connection != ws.state.call_connection:
                 ws.state.call_id = None
@@ -312,8 +315,7 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             # Для ICE проверяем только пару, без обхода всей семьи на каждый пакет.
             _, allowed = await _audience(fid, chat_id, {uid, target})
             if len(allowed) != 2:
-                _, users = await _audience(fid, chat_id)
-                await _remove_revoked(fid, calls, call, users)
+                await _refresh_call(fid, calls, call)
                 return await error("Участник недоступен")
             return await ws_manager.broadcast_to_family_users(
                 fid,
@@ -364,15 +366,20 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             await ws.send_json(
                 call.event("joined", ice_servers=settings.ice_servers_json)
             )
-            others = [user for user in users if user != uid]
             if created:
+                others = [user for user in users if user != uid]
                 call.invited.update(others)
-            event = (
-                call.event("incoming", from_user_id=str(uid))
-                if created
-                else call.event("participant_joined", user_id=str(uid))
-            )
-            await ws_manager.broadcast_to_family_users(fid, others, event)
+                await ws_manager.broadcast_to_family_users(
+                    fid, others, call.event("incoming", from_user_id=str(uid))
+                )
+            else:
+                # На остальных устройствах ответившего тоже надо остановить звонок.
+                await ws_manager.broadcast_to_family_users(
+                    fid,
+                    users,
+                    call.event("participant_joined", user_id=str(uid)),
+                    exclude_connection_id=connection,
+                )
         elif kind == "call:decline" and not participant:
             call.invited.discard(uid)
             await ws_manager.broadcast_to_family_users(

@@ -111,6 +111,7 @@ class ConnectionManager:
                 {UUID(user_id) for user_id in env["user_ids"]},
                 env["payload"],
                 env.get("connection_id"),
+                exclude_connection_id=env.get("exclude_connection_id"),
             )
         elif kind == "kick":
             await self._close_family_user(UUID(env["family_id"]), UUID(env["user_id"]))
@@ -266,18 +267,23 @@ class ConnectionManager:
         payload: dict,
         *,
         connection_id: str | None = None,
+        exclude_connection_id: str | None = None,
     ) -> None:
         """Доставить семейное событие только разрешённым пользователям."""
         envelope = {
             "kind": "family_users",
             "connection_id": connection_id,
+            "exclude_connection_id": exclude_connection_id,
             "id": str(family_id),
             "user_ids": [str(user_id) for user_id in user_ids],
             "payload": payload,
         }
         if await self._publish(envelope):
             return
-        await self._deliver_to_family_users(family_id, set(user_ids), payload, connection_id)
+        await self._deliver_to_family_users(
+            family_id, set(user_ids), payload, connection_id,
+            exclude_connection_id=exclude_connection_id,
+        )
 
     async def _deliver_to_chat(self, chat_id: UUID, payload: dict) -> None:
         # Даже после смены роли старый сокет может оставаться открытым. На
@@ -324,6 +330,7 @@ class ConnectionManager:
         user_ids: set[UUID],
         payload: dict,
         connection_id: str | None = None,
+        exclude_connection_id: str | None = None,
     ) -> None:
         by_user = self._family_user_sockets.get(family_id, {})
         family_sockets = self._family_connections.get(family_id, set())
@@ -333,8 +340,12 @@ class ConnectionManager:
 
         dead: list[WebSocket] = []
         for ws in sockets:
-            if connection_id and getattr(ws.state, "call_connection", None) != connection_id:
-                continue
+            if connection_id or exclude_connection_id:
+                current = getattr(ws.state, "call_connection", None)
+                if connection_id and current != connection_id:
+                    continue
+                if exclude_connection_id and current == exclude_connection_id:
+                    continue
             try:
                 await ws.send_text(json.dumps(payload, ensure_ascii=False))
             except Exception:  # noqa: BLE001

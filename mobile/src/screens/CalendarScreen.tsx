@@ -138,12 +138,12 @@ export default function CalendarScreen({ navigation, route }: Props) {
       <ScreenHeader
         title="Календарь"
         onClose={navigation.goBack}
-        action={<IconButton icon="add" label="Добавить событие" onPress={openAdd} />}
+        action={<IconButton icon="add" caption="Добавить" label="Добавить событие" onPress={openAdd} />}
       />
       <View style={styles.month}>
-        <IconButton icon="chevron-back" label="Предыдущий месяц" onPress={() => changeMonth(-1)} />
+        <IconButton icon="chevron-back" caption="Раньше" label="Предыдущий месяц" onPress={() => changeMonth(-1)} />
         <Text style={[ui.title, styles.monthLabel]}>{monthLabel.format(month)}</Text>
-        <IconButton icon="chevron-forward" label="Следующий месяц" onPress={() => changeMonth(1)} />
+        <IconButton icon="chevron-forward" caption="Позже" label="Следующий месяц" onPress={() => changeMonth(1)} />
       </View>
       <SectionList
         sections={eventSections(events)}
@@ -172,7 +172,7 @@ export default function CalendarScreen({ navigation, route }: Props) {
               </Text>
               {item.description ? <Text style={ui.text}>{item.description}</Text> : null}
             </View>
-            <IconButton icon="trash-outline" label={`Удалить событие «${item.title}»`} onPress={() => remove(item)} />
+            <IconButton icon="trash-outline" caption="Удалить" label={`Удалить событие «${item.title}»`} onPress={() => remove(item)} />
           </View>
         )}
       />

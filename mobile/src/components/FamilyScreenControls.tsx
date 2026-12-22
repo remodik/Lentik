@@ -8,8 +8,9 @@ import { colors, fontSize, radius, spacing, touchMin } from "../theme";
 
 type Icon = keyof typeof Ionicons.glyphMap;
 
-export function IconButton({ icon, label, onPress, disabled }: {
+export function IconButton({ icon, label, caption = label, onPress, disabled }: {
   icon: Icon;
+  caption?: string;
   label: string;
   onPress: () => void;
   disabled?: boolean;
@@ -23,6 +24,7 @@ export function IconButton({ icon, label, onPress, disabled }: {
       style={styles.iconButton}
     >
       <Ionicons name={icon} size={26} color={colors.primaryDark} />
+      <Text style={styles.caption}>{caption}</Text>
     </TouchableOpacity>
   );
 }
@@ -100,10 +102,14 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   header: {
     flexDirection: "row", alignItems: "center", borderBottomWidth: 1,
-    borderBottomColor: colors.border, paddingRight: spacing.sm,
+    borderBottomColor: colors.border, paddingHorizontal: spacing.sm, gap: spacing.sm, flexWrap: "wrap",
   },
-  headerTitle: { flex: 1, color: colors.text, fontSize: fontSize.xl, fontWeight: "700" },
-  iconButton: { width: touchMin, minHeight: touchMin, alignItems: "center", justifyContent: "center" },
+  headerTitle: { flexGrow: 1, flexShrink: 1, color: colors.text, fontSize: fontSize.xl, fontWeight: "700" },
+  iconButton: {
+    minWidth: touchMin, minHeight: touchMin, alignItems: "center", justifyContent: "center",
+    paddingVertical: spacing.xs, flexShrink: 1,
+  },
+  caption: { color: colors.primaryDark, fontSize: fontSize.base, textAlign: "center" },
   form: { padding: spacing.md, gap: spacing.md },
   action: {
     minHeight: touchMin, justifyContent: "center", alignItems: "center",

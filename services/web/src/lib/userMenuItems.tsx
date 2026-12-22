@@ -13,10 +13,7 @@ import {
 import type { ContextMenuCheck, ContextMenuEntry, ContextMenuSubmenu } from "@/components/ContextMenu";
 import { hasBit, PERM } from "@/lib/usePermissions";
 import type { FamilyRole, MyEffectivePermissions } from "@/lib/api";
-
-// Тот же бит, что в MemberRolesModal: в int32-арифметике JS сравнение работает
-// и для значения 1<<31, приходящего с бэкенда как 2147483648.
-const ADMINISTRATOR_BIT = 1 << 31;
+import { isRoleLocked } from "@/lib/member-roles";
 
 /** Данные для быстрой выдачи ролей прямо из контекстного меню (как в Discord). */
 export type UserMenuRolesData = {
@@ -91,9 +88,7 @@ export function buildUserMenuEntries({
       .filter((r) => !r.is_everyone)
       .sort((a, b) => a.priority - b.priority)
       .map((r) => {
-        const lockedByOwnerRule =
-          (r.slug === "owner" || (r.permissions & ADMINISTRATOR_BIT) !== 0) &&
-          !roles.canAssignOwner;
+        const lockedByOwnerRule = isRoleLocked(r, roles.canAssignOwner);
         return {
           type: "check",
           label: r.name,

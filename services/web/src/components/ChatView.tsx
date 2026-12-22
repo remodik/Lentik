@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { catchUpHistory, mergeHistory } from "@/lib/chat-history";
 import { ChatDraft, draftKey } from "@/lib/chat-draft";
 export type { ChatDraft } from "@/lib/chat-draft";
 import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
@@ -684,6 +685,8 @@ export default function ChatView({
   const router = useRouter();
   const [banTarget, setBanTarget] = useState<{ user_id: string; display_name: string } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const historyRef = useRef(messages);
+  useLayoutEffect(() => { historyRef.current = messages; }, [messages]);
   const [openModal, setOpenModal] = useState<{
     interactionId: string;
     messageId: string;
@@ -1088,34 +1091,6 @@ export default function ChatView({
     }
   }, [chat.id, familyId, hasMore, loading, loadingMore, oldestMessageId]);
 
-  // Догоняем сообщения, пришедшие ПОКА сокет был отключён. WS доставляет
-  // события только подключённым; на время разрыва (сон вкладки, пробуждение
-  // free-tier бэкенда, сетевой сбой) new_message-события теряются безвозвратно
-  // до перезагрузки. При реконнекте подтягиваем свежую страницу и вливаем
-  // недостающие сообщения по id, ничего не удаляя и не затирая живое состояние
-  // (реакции/прочтения) уже имеющихся.
-  const catchUpMessages = useCallback(async () => {
-    try {
-      const latest = await getMessages(familyId, chat.id, { limit: 50 });
-      const normalized = latest.filter(m => m.chat_id === chat.id).map(normalizeMessage);
-      setMessages((prev) => {
-        const known = new Set(prev.map((m) => m.id));
-        const missing = normalized.filter((m) => !known.has(m.id));
-        if (missing.length === 0) return prev;
-        const merged = [...prev, ...missing];
-        merged.sort((a, b) => {
-          const ta = Date.parse(a.created_at);
-          const tb = Date.parse(b.created_at);
-          if (ta !== tb) return ta - tb;
-          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-        });
-        return merged;
-      });
-    } catch (e) {
-      console.error("catchUpMessages failed", e);
-    }
-  }, [familyId, chat.id]);
-
   // Модалка/эфемерные сообщения бота привязаны к конкретному чату — при
   // переключении чата они больше не актуальны.
   useEffect(() => {
@@ -1292,9 +1267,25 @@ export default function ChatView({
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
-    // Первое открытие — штатная загрузка через эффект загрузки истории; повторные (после
-    // разрыва) требуют догрузки пропущенного за время оффлайна.
-    let hasConnected = false;
+    let disconnectedAt: Message[] | undefined;
+    let catchUp: AbortController | undefined;
+    let deleted = new Set<string>();
+
+    async function restoreHistory(snapshot: Message[], signal: AbortSignal) {
+      try {
+        const rows = await catchUpHistory(snapshot, options =>
+          getMessages(familyId, chat.id, { ...options, signal }),
+        );
+        if (signal.aborted) return;
+        const missed = rows.filter(m => m.chat_id === chat.id).map(normalizeMessage);
+        const removed = deleted;
+        setMessages(current => mergeHistory(current, missed, removed));
+        disconnectedAt = undefined;
+        deleted = new Set();
+      } catch (error) {
+        if (!signal.aborted) console.error("Не удалось восстановить историю чата", error);
+      }
+    }
 
     function clearTimers() {
       if (pingInterval) {
@@ -1318,11 +1309,10 @@ export default function ChatView({
       ws.onopen = () => {
         if (!isMounted) return;
 
-        if (hasConnected) {
-          // Реконнект: подтягиваем сообщения, пропущенные за время разрыва.
-          void catchUpMessages();
+        if (disconnectedAt) {
+          catchUp = new AbortController();
+          void restoreHistory(disconnectedAt, catchUp.signal);
         }
-        hasConnected = true;
 
         pingInterval = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) {
@@ -1355,6 +1345,7 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "message_deleted") {
+            if (disconnectedAt) deleted.add(d.message_id);
             setMessages((p) => p.filter((m) => m.id !== d.message_id));
           } else if (d.type === "reaction_added") {
             setMessages((p) =>
@@ -1433,6 +1424,9 @@ export default function ChatView({
       ws.onclose = () => {
         if (!isMounted) return;
 
+        // При повторном разрыве продолжаем от исходной границы.
+        disconnectedAt ??= historyRef.current;
+        catchUp?.abort();
         clearTimers();
 
         reconnectTimeout = setTimeout(() => {
@@ -1451,12 +1445,13 @@ export default function ChatView({
 
     return () => {
       isMounted = false;
+      catchUp?.abort();
       clearTimers();
       try {
         ws?.close();
       } catch {}
     };
-  }, [chat.id, familyId, ageGate.status, receiveMessage, catchUpMessages, pushWsDebug]);
+  }, [chat.id, familyId, ageGate.status, receiveMessage, pushWsDebug]);
 
   const mentionSuggestions =
     mentionQuery !== null

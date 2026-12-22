@@ -99,7 +99,7 @@ export default function NotesScreen({ navigation }: Props) {
       <ScreenHeader
         title="Заметки"
         onClose={navigation.goBack}
-        action={<IconButton icon="add" label="Добавить заметку" onPress={() => open(null)} />}
+        action={<IconButton icon="add" caption="Добавить" label="Добавить заметку" onPress={() => open(null)} />}
       />
       <FlatList
         data={items}

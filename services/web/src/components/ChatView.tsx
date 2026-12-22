@@ -789,9 +789,10 @@ export default function ChatView({
   } = useUserPopover<UserMiniProfile>();
 
   const receiveMessage = useCallback((message: Message) => {
-    if (message.chat_id !== chat.id) return;
+    if (message.chat_id !== chat.id) return false;
     const normalized = normalizeMessage(message);
     setMessages((prev) => prev.some((m) => m.id === message.id) ? prev : [...prev, normalized]);
+    return true;
   }, [chat.id]);
 
   useLayoutEffect(() => {
@@ -1366,9 +1367,7 @@ export default function ChatView({
 
           if (d.type === "new_message") {
             const message = d.message as Message;
-            if (message.chat_id !== chat.id) return;
-            recovery?.received(message);
-            receiveMessage(message);
+            if (receiveMessage(message)) recovery?.received(message);
           } else if (d.type === "message_edited") {
             applyLiveUpdate((p) =>
               p.map((m) =>

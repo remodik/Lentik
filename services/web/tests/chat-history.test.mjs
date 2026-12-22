@@ -53,33 +53,43 @@ test("Пустой до разрыва чат загружается до нач
   assert.deepEqual(restored, rows);
 });
 
+function historyView(messages) {
+  const view = {
+    messages,
+    applyPage(page, replace) {
+      view.messages = mergeHistory(view.messages, page, new Set(), replace);
+    },
+  };
+  return view;
+}
+
 test("Ошибка второй страницы сохраняет первые 50 сообщений и повторяет тот же запрос", async () => {
   const rows = history(126);
-  let current = [rows[0]];
+  const view = historyView([rows[0]]);
   const requests = [];
-  await catchUpHistory(current, async ({ limit, beforeId }) => {
+  await catchUpHistory(view.messages, async ({ limit, beforeId }) => {
     requests.push(beforeId);
     if (requests.length === 2) {
-      assert.deepEqual(current.slice(1), rows.slice(-50));
+      assert.deepEqual(view.messages.slice(1), rows.slice(-50));
       throw Object.assign(Error("Сервис временно недоступен"), { status: 503 });
     }
     return pageOf(rows, { limit, beforeId });
-  }, page => { current = mergeHistory(current, page, new Set()); });
+  }, view.applyPage);
   assert.deepEqual(requests, [undefined, "076", "076", "026"]);
-  assert.deepEqual(current, rows);
+  assert.deepEqual(view.messages, rows);
 });
 
 test("Правка из WebSocket на второй странице сохраняется у сообщения с первой", async () => {
   const rows = history(76);
-  let current = [rows[0]];
+  const view = historyView([rows[0]]);
   const edited = { ...rows.at(-1), text: "Исправлено", edited: true, reactions: [{ emoji: "👍" }] };
-  await catchUpHistory(current, async ({ beforeId }) => {
+  await catchUpHistory(view.messages, async ({ beforeId }) => {
     if (!beforeId) return rows.slice(-50);
-    current = current.map(message => message.id === edited.id ? edited : message);
+    view.messages = view.messages.map(message => message.id === edited.id ? edited : message);
     return rows.slice(0, 26);
-  }, page => { current = mergeHistory(current, page, new Set()); });
-  assert.deepEqual(current.at(-1), edited);
-  assert.equal(current.length, rows.length);
+  }, view.applyPage);
+  assert.deepEqual(view.messages.at(-1), edited);
+  assert.equal(view.messages.length, rows.length);
 });
 
 test("Внутри миллисекунды порядок задают микросекунды и только затем UUID", () => {
@@ -120,60 +130,54 @@ test("Второй обрыв связи — сверяем частичную �
   const snapshot = [rows[0]];
   const partialMessageIds = new Set();
   const controller = new AbortController();
-  let current = snapshot;
-  const apply = (page, replace) => {
-    current = mergeHistory(current, page, new Set(), replace);
-  };
+  const view = historyView(snapshot);
   await catchUpHistory(snapshot, async options => {
     if (options.beforeId) controller.abort();
     return pageOf(rows, options);
-  }, apply, controller.signal, partialMessageIds);
-  assert.equal(current.length, 51);
+  }, view.applyPage, controller.signal, partialMessageIds);
+  assert.equal(view.messages.length, 51);
 
   const server = rows.filter(m => m.id !== "120").map(m =>
     m.id === "121" ? { ...m, text: "Исправлено" } : m);
   const live = { ...rows[125], id: "126", text: "Новое" };
-  current = [...current, live];
+  view.messages = [...view.messages, live];
   await catchUpHistory(snapshot, async options => {
-    if (options.beforeId) current = current.map(m =>
+    if (options.beforeId) view.messages = view.messages.map(m =>
       m.id === "121" ? { ...m, text: "Правка из WebSocket" } : m);
     return pageOf(server, options);
   }, (page, replace) => {
-    apply(page, replace);
+    view.applyPage(page, replace);
     if (page.some(m => m.id === "121"))
-      assert.equal(current.find(m => m.id === "121").text, "Исправлено");
+      assert.equal(view.messages.find(m => m.id === "121").text, "Исправлено");
   }, undefined, partialMessageIds);
-  assert.equal(current.length, server.length + 1);
-  assert.equal(current.some(m => m.id === "120"), false);
-  assert.equal(current.find(m => m.id === "121").text, "Правка из WebSocket");
-  assert.equal(current.at(-1), live);
+  assert.equal(view.messages.length, server.length + 1);
+  assert.equal(view.messages.some(m => m.id === "120"), false);
+  assert.equal(view.messages.find(m => m.id === "121").text, "Правка из WebSocket");
+  assert.equal(view.messages.at(-1), live);
   assert.equal(partialMessageIds.size, 0);
 });
 
 for (const deleted of [true, false]) {
   test("Сообщение WebSocket между двумя обрывами — " + (deleted ? "удаление" : "редактирование"), async () => {
     const server = history(126);
-    let current = [server[0]];
-    const recovery = createHistoryRecovery(current);
-    const apply = (page, replace) => {
-      current = mergeHistory(current, page, new Set(), replace);
-    };
+    const view = historyView([server[0]]);
+    const recovery = createHistoryRecovery(view.messages);
     function receive(message) {
       recovery.received(message);
-      current = [...current, message];
+      view.messages = [...view.messages, message];
     }
 
     const live = { ...server[125], id: "126", text: "Исходный текст" };
     const controller = new AbortController();
     await recovery.restore(async options => {
       if (options.beforeId) {
-        assert.equal(current.length, 51);
+        assert.equal(view.messages.length, 51);
         receive(live);
         controller.abort();
       }
       return pageOf(server, options);
-    }, apply, controller.signal);
-    assert.equal(current.at(-1), live);
+    }, view.applyPage, controller.signal);
+    assert.equal(view.messages.at(-1), live);
 
     if (!deleted) server.push({ ...live, text: "Исправлено", edited: true });
     const newest = { ...live, id: "127", text: "После второго подключения" };
@@ -181,18 +185,16 @@ for (const deleted of [true, false]) {
       const page = pageOf(server, options);
       if (!options.beforeId) receive(newest);
       return page;
-    }, apply);
-    assert.deepEqual(current, [...server, newest]);
+    }, view.applyPage);
+    assert.deepEqual(view.messages, [...server, newest]);
   });
 }
 
 test("Повторная доставка через WebSocket сохраняет сообщение на границе истории", async () => {
   const snapshot = history(2);
   const recovery = createHistoryRecovery(snapshot);
-  let current = snapshot;
+  const view = historyView(snapshot);
   recovery.received(snapshot[1]);
-  await recovery.restore(async () => snapshot, (page, replace) => {
-    current = mergeHistory(current, page, new Set(), replace);
-  });
-  assert.deepEqual(current, snapshot);
+  await recovery.restore(async () => snapshot, view.applyPage);
+  assert.deepEqual(view.messages, snapshot);
 });

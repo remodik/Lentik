@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catchUpHistory, mergeHistory } from "../src/lib/chat-history.ts";
+import { catchUpHistory, createHistoryRecovery, mergeHistory } from "../src/lib/chat-history.ts";
 
 function history(count) {
   return Array.from({ length: count }, (_, i) => ({
@@ -118,7 +118,7 @@ test("После отключения сокета повторный запро
 test("Второй обрыв связи — сверяем частичную историю с сервером и сохраняем живые события", async () => {
   const rows = history(126);
   const snapshot = [rows[0]];
-  const partial = new Set();
+  const partialMessageIds = new Set();
   const controller = new AbortController();
   let current = snapshot;
   const apply = (page, replace) => {
@@ -127,7 +127,7 @@ test("Второй обрыв связи — сверяем частичную �
   await catchUpHistory(snapshot, async options => {
     if (options.beforeId) controller.abort();
     return pageOf(rows, options);
-  }, apply, controller.signal, partial);
+  }, apply, controller.signal, partialMessageIds);
   assert.equal(current.length, 51);
 
   const server = rows.filter(m => m.id !== "120").map(m =>
@@ -142,10 +142,57 @@ test("Второй обрыв связи — сверяем частичную �
     apply(page, replace);
     if (page.some(m => m.id === "121"))
       assert.equal(current.find(m => m.id === "121").text, "Исправлено");
-  }, undefined, partial);
+  }, undefined, partialMessageIds);
   assert.equal(current.length, server.length + 1);
   assert.equal(current.some(m => m.id === "120"), false);
   assert.equal(current.find(m => m.id === "121").text, "Правка из WebSocket");
   assert.equal(current.at(-1), live);
-  assert.equal(partial.size, 0);
+  assert.equal(partialMessageIds.size, 0);
+});
+
+for (const deleted of [true, false]) {
+  test("Сообщение WebSocket между двумя обрывами — " + (deleted ? "удаление" : "редактирование"), async () => {
+    const server = history(126);
+    let current = [server[0]];
+    const recovery = createHistoryRecovery(current);
+    const apply = (page, replace) => {
+      current = mergeHistory(current, page, new Set(), replace);
+    };
+    function receive(message) {
+      recovery.received(message);
+      current = [...current, message];
+    }
+
+    const live = { ...server[125], id: "126", text: "Исходный текст" };
+    const controller = new AbortController();
+    await recovery.restore(async options => {
+      if (options.beforeId) {
+        assert.equal(current.length, 51);
+        receive(live);
+        controller.abort();
+      }
+      return pageOf(server, options);
+    }, apply, controller.signal);
+    assert.equal(current.at(-1), live);
+
+    if (!deleted) server.push({ ...live, text: "Исправлено", edited: true });
+    const newest = { ...live, id: "127", text: "После второго подключения" };
+    await recovery.restore(async options => {
+      const page = pageOf(server, options);
+      if (!options.beforeId) receive(newest);
+      return page;
+    }, apply);
+    assert.deepEqual(current, [...server, newest]);
+  });
+}
+
+test("Повторная доставка через WebSocket сохраняет сообщение на границе истории", async () => {
+  const snapshot = history(2);
+  const recovery = createHistoryRecovery(snapshot);
+  let current = snapshot;
+  recovery.received(snapshot[1]);
+  await recovery.restore(async () => snapshot, (page, replace) => {
+    current = mergeHistory(current, page, new Set(), replace);
+  });
+  assert.deepEqual(current, snapshot);
 });

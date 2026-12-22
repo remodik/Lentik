@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { catchUpHistory, mergeHistory } from "@/lib/chat-history";
+import { createHistoryRecovery, mergeHistory } from "@/lib/chat-history";
 import { ChatDraft, draftKey } from "@/lib/chat-draft";
 export type { ChatDraft } from "@/lib/chat-draft";
 import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
@@ -1272,10 +1272,9 @@ export default function ChatView({
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
-    let messagesAtDisconnect: Message[] | undefined;
+    let recovery: ReturnType<typeof createHistoryRecovery> | undefined;
     let catchUp: AbortController | undefined;
     const deleted = new Set<string>();
-    const partial = new Set<string>();
     type Update = (messages: Message[]) => Message[];
     let pageUpdates: Update[] | undefined;
 
@@ -1286,13 +1285,12 @@ export default function ChatView({
     }
 
     async function restoreHistory() {
-      if (!isMounted || !messagesAtDisconnect || catchUp) return;
+      if (!isMounted || !recovery || catchUp) return;
       setRetryCatchUp(undefined);
       catchUp = new AbortController();
       const { signal } = catchUp;
       try {
-        await catchUpHistory(
-          messagesAtDisconnect,
+        await recovery.restore(
           options => {
             pageUpdates = [];
             return getMessages(familyId, chat.id, { ...options, signal });
@@ -1304,10 +1302,9 @@ export default function ChatView({
             setMessages(current => mergeHistory(current, missed, removed, replace));
           },
           signal,
-          partial,
         );
         if (signal.aborted) return;
-        messagesAtDisconnect = undefined;
+        recovery = undefined;
         deleted.clear();
       } catch (error) {
         if (!signal.aborted) {
@@ -1352,7 +1349,7 @@ export default function ChatView({
       ws.onopen = () => {
         if (!isMounted) return;
 
-        if (messagesAtDisconnect) void restoreHistory();
+        if (recovery) void restoreHistory();
 
         pingInterval = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) {
@@ -1368,7 +1365,10 @@ export default function ChatView({
           const d = JSON.parse(e.data);
 
           if (d.type === "new_message") {
-            receiveMessage(d.message as Message);
+            const message = d.message as Message;
+            if (message.chat_id !== chat.id) return;
+            recovery?.received(message);
+            receiveMessage(message);
           } else if (d.type === "message_edited") {
             applyLiveUpdate((p) =>
               p.map((m) =>
@@ -1385,7 +1385,7 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "message_deleted") {
-            if (messagesAtDisconnect) deleted.add(d.message_id);
+            if (recovery) deleted.add(d.message_id);
             setMessages((p) => p.filter((m) => m.id !== d.message_id));
           } else if (d.type === "reaction_added") {
             applyLiveUpdate((p) =>
@@ -1465,7 +1465,7 @@ export default function ChatView({
         if (!isMounted) return;
 
         // При повторном разрыве продолжаем от исходной границы.
-        messagesAtDisconnect ??= historyRef.current;
+        recovery ??= createHistoryRecovery(historyRef.current);
         cancelCatchUp();
         clearTimers();
 

@@ -8,6 +8,7 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   current?: boolean;
+  readOnly?: boolean;
   "aria-invalid"?: boolean;
   "aria-describedby"?: string;
 };

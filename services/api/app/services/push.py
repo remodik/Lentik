@@ -47,6 +47,105 @@ async def recipients_for_family(db, family_id: UUID) -> list[UUID]:
     return list(rows.all())
 
 
+async def _recipients_with_view_access(
+    db,
+    *,
+    family_id: UUID,
+    target_id: UUID,
+    is_18plus: bool,
+    permissions_loader,
+    candidate_ids: set[UUID] | None = None,
+    exclude_user_id: UUID | None = None,
+    exclude_bots: bool = False,
+) -> list[UUID]:
+    """Участники, которым разрешено видеть чат/канал и его 18+ контент."""
+    from sqlalchemy import select
+
+    from app.core.permissions import Perm, has_perm
+    from app.models.membership import Membership
+    from app.models.user import User
+    from app.services.bans import is_banned_now
+    from app.services.roles import effective_permissions
+
+    query = (
+        select(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.family_id == family_id)
+    )
+    if exclude_bots:
+        query = query.where(User.is_bot.is_(False))
+    if candidate_ids is not None:
+        query = query.where(Membership.user_id.in_(candidate_ids))
+    if exclude_user_id is not None:
+        query = query.where(Membership.user_id != exclude_user_id)
+    rows = (await db.execute(query)).all()
+
+    recipients: list[UUID] = []
+    today = datetime.now(timezone.utc).date()
+    for membership, user in rows:
+        if is_banned_now(user):
+            continue
+        if is_18plus:
+            birthday = user.birthday
+            if birthday is None:
+                continue
+            age = today.year - birthday.year - (
+                (today.month, today.day) < (birthday.month, birthday.day)
+            )
+            if age < 18:
+                continue
+
+        is_owner = membership.role.value == "owner"
+        if not is_owner:
+            target_permissions = await permissions_loader(
+                db, membership, [target_id]
+            )
+            if not has_perm(
+                target_permissions.get(target_id, 0), Perm.VIEW_CHANNEL
+            ):
+                continue
+            if is_18plus:
+                family_permissions = await effective_permissions(db, membership.id)
+                if not has_perm(family_permissions, Perm.ACCESS_18PLUS):
+                    continue
+        recipients.append(membership.user_id)
+    return recipients
+
+
+async def recipients_for_chat(db, chat, candidate_ids: set[UUID] | None = None) -> list[UUID]:
+    """Допущенные к событиям чата пользователи на момент отправки."""
+    from app.services.roles import effective_permissions_for_chats
+
+    return await _recipients_with_view_access(
+        db,
+        family_id=chat.family_id,
+        target_id=chat.id,
+        is_18plus=chat.is_18plus,
+        permissions_loader=effective_permissions_for_chats,
+        candidate_ids=candidate_ids,
+        exclude_bots=bool(chat.encryption_protocol),
+    )
+
+
+async def recipients_for_channel(
+    db,
+    *,
+    family_id: UUID,
+    channel_id: UUID,
+    is_18plus: bool,
+) -> list[UUID]:
+    """Получатели события канала с теми же gates, что и HTTP-чтение."""
+    from app.services.roles import effective_permissions_for_channels
+
+    return await _recipients_with_view_access(
+        db,
+        family_id=family_id,
+        target_id=channel_id,
+        is_18plus=is_18plus,
+        permissions_loader=effective_permissions_for_channels,
+    )
+
+
 def _send_one(subscription_info: dict, data: dict) -> int | None:
     """Отправляет один push (синхронно). Возвращает HTTP-статус при ошибке
     push-сервиса (для отбраковки просроченных) или None при успехе."""
@@ -294,43 +393,17 @@ async def notify_new_message(
     Получателей фильтруем по тем же правилам, что и на чтение (VIEW_CHANNEL,
     возрастной ценз 18+) — иначе push сам стал бы утечкой факта существования
     сообщения тем, кому чат не должен быть виден."""
-    from sqlalchemy import select
-
-    from app.core.permissions import Perm, has_perm
-    from app.models.membership import Membership
-    from app.models.user import User
     from app.services.roles import effective_permissions_for_chats
 
     async with AsyncSessionLocal() as db:
-        rows = (
-            await db.execute(
-                select(Membership, User)
-                .join(User, User.id == Membership.user_id)
-                .where(
-                    Membership.family_id == family_id,
-                    Membership.user_id != exclude_user_id,
-                )
-            )
-        ).all()
-        if not rows:
-            return
-
-        recipients: list[UUID] = []
-        today = datetime.now(timezone.utc).date()
-        for m, u in rows:
-            is_owner = m.role.value == "owner"
-            if is_18plus and not is_owner:
-                bd = u.birthday
-                if bd is None:
-                    continue
-                age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
-                if age < 18:
-                    continue
-            if not is_owner:
-                perms = await effective_permissions_for_chats(db, m, [chat_id])
-                if not has_perm(perms.get(chat_id, 0), Perm.VIEW_CHANNEL):
-                    continue
-            recipients.append(m.user_id)
+        recipients = await _recipients_with_view_access(
+            db,
+            family_id=family_id,
+            target_id=chat_id,
+            is_18plus=is_18plus,
+            permissions_loader=effective_permissions_for_chats,
+            exclude_user_id=exclude_user_id,
+        )
 
     if recipients:
         await send_push_to_users(

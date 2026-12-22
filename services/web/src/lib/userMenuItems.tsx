@@ -10,9 +10,22 @@ import {
   User as UserIcon,
   UserMinus,
 } from "lucide-react";
-import type { ContextMenuEntry } from "@/components/ContextMenu";
+import type { ContextMenuCheck, ContextMenuEntry, ContextMenuSubmenu } from "@/components/ContextMenu";
 import { hasBit, PERM } from "@/lib/usePermissions";
-import type { MyEffectivePermissions } from "@/lib/api";
+import type { FamilyRole, MyEffectivePermissions } from "@/lib/api";
+import { isRoleLocked } from "@/lib/member-roles";
+
+/** Данные для быстрой выдачи ролей прямо из контекстного меню (как в Discord). */
+export type UserMenuRolesData = {
+  /** Все роли семьи (включая пресеты). */
+  all: FamilyRole[];
+  /** Текущие роли участника (ids). */
+  memberRoleIds: string[];
+  /** true — зритель может выдавать owner/ADMINISTRATOR-роли (только владелец). */
+  canAssignOwner: boolean;
+  /** Переключение одной роли. Reject → галочка в меню откатится. */
+  onToggle: (role: FamilyRole, next: boolean) => void | Promise<void>;
+};
 
 export type UserMenuTarget = {
   user_id: string;
@@ -34,7 +47,7 @@ export type UserMenuActions = {
 };
 
 /**
- * Строит пункты контекстного меню пользователя (Discord-style), рендеря каждый
+ * Строит пункты контекстного меню пользователя, рендеря каждый
  * по правам зрителя. Переиспользуется в списке участников и в чате (аватар/автор).
  */
 export function buildUserMenuEntries({
@@ -42,11 +55,15 @@ export function buildUserMenuEntries({
   meId,
   perms,
   actions,
+  roles,
 }: {
   target: UserMenuTarget;
   meId: string;
   perms: MyEffectivePermissions | null;
   actions: UserMenuActions;
+  /** Если передано — вместо пункта «Управлять ролями» появится подменю
+   * «Роли» с быстрым переключением (сам пункт-редактор уедет внутрь). */
+  roles?: UserMenuRolesData;
 }): ContextMenuEntry[] {
   const entries: ContextMenuEntry[] = [];
   const isSelf = target.user_id === meId;
@@ -62,7 +79,41 @@ export function buildUserMenuEntries({
   if (actions.mention && !isSelf) {
     entries.push({ label: "Упомянуть", icon: AtSign, onClick: actions.mention });
   }
-  if (canManageRoles && actions.manageRoles && !isSelf) {
+  if (canManageRoles && !isSelf && roles && roles.all.length > 0) {
+    // Быстрая выдача ролей прямо из меню (как в Discord). Правила зеркалят
+    // серверные (см. set_member_roles): @everyone не переключается, owner- и
+    // ADMINISTRATOR-роли — только текущему владельцу.
+    const memberRoleIds = new Set(roles.memberRoleIds);
+    const checks: ContextMenuCheck[] = roles.all
+      .filter((r) => !r.is_everyone)
+      .sort((a, b) => a.priority - b.priority)
+      .map((r) => {
+        const lockedByOwnerRule = isRoleLocked(r, roles.canAssignOwner);
+        return {
+          type: "check",
+          label: r.name,
+          color: r.color,
+          checked: memberRoleIds.has(r.id),
+          disabled: lockedByOwnerRule,
+          hint: lockedByOwnerRule ? "только владелец" : undefined,
+          onToggle: (next) => roles.onToggle(r, next),
+        };
+      });
+
+    const submenu: ContextMenuSubmenu = {
+      type: "submenu",
+      label: "Роли",
+      icon: Shield,
+      entries: actions.manageRoles
+        ? [
+            ...checks,
+            { type: "separator" },
+            { label: "Управлять ролями…", icon: Shield, onClick: actions.manageRoles },
+          ]
+        : checks,
+    };
+    entries.push(submenu);
+  } else if (canManageRoles && actions.manageRoles && !isSelf) {
     entries.push({ label: "Управлять ролями", icon: Shield, onClick: actions.manageRoles });
   }
   if (isDeveloperViewer) {

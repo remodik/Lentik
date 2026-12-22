@@ -213,6 +213,7 @@ function cap<T>(arr: T[], limit: number): T[] {
 }
 
 type UseNotificationsOptions = {
+  onShoppingRefresh?: () => void;
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   /** Семья была удалена владельцем — клиент должен сбросить активную семью. */
   onFamilyDeleted?: (familyId: string) => void;
@@ -227,11 +228,13 @@ export function useNotifications(
   const [allNotifications, setAll] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
 
+  const callHandler = useRef<((data: WsPayload) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const familyIdRef = useRef(familyId);
   const meRef = useRef(meUsername);
+  const onShoppingRefreshRef = useRef(options?.onShoppingRefresh);
   const onPresenceUpdateRef = useRef<((event: PresenceUpdateEvent) => void) | undefined>(
     undefined,
   );
@@ -243,6 +246,10 @@ export function useNotifications(
     familyIdRef.current = familyId;
     meRef.current = meUsername;
   }, [familyId, meUsername]);
+
+  useEffect(() => {
+    onShoppingRefreshRef.current = options?.onShoppingRefresh;
+  }, [options?.onShoppingRefresh]);
 
   useEffect(() => {
     onPresenceUpdateRef.current = options?.onPresenceUpdate;
@@ -302,6 +309,7 @@ export function useNotifications(
       ws.onopen = () => {
         if (!alive) return;
         startPing(ws);
+        onShoppingRefreshRef.current?.();
       };
 
       ws.onmessage = (e) => {
@@ -320,6 +328,16 @@ export function useNotifications(
           if (typeof window !== "undefined") {
             window.location.href = "/login?reason=banned";
           }
+          return;
+        }
+
+        if (str(d.type).startsWith("call:")) {
+          callHandler.current?.(d);
+          return;
+        }
+
+        if (d.type === "shopping_lists_changed") {
+          onShoppingRefreshRef.current?.();
           return;
         }
 
@@ -344,9 +362,10 @@ export function useNotifications(
         scheduleToastAutoDismiss(notif.id, 5000);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
+        if (!alive || wsRef.current !== ws) return;
+        callHandler.current?.({ type: "call:offline", code: event.code });
         stopPing();
-        if (!alive) return;
         reconnectTimeout = setTimeout(() => { void connect(); }, 3000);
       };
 
@@ -405,6 +424,8 @@ export function useNotifications(
   }
 
   return {
+    wsRef,
+    callHandler,
     toasts,
     allNotifications,
     unread,

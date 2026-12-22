@@ -11,6 +11,9 @@ import {
 } from "react-native";
 import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import type { RootStackParamList } from "../navigation/types";
 import { Ionicons } from "@expo/vector-icons";
 import { getMyFamilies } from "../api/me";
 import { getFamily } from "../api/families";
@@ -22,6 +25,7 @@ import type { FamilyDetail, MyFamily } from "../api/types";
 const roleLabel = (role: string): string => (role === "owner" ? "Владелец" : "Участник");
 
 export default function ProfileScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, logout } = useAuth();
   const { currentFamily, selectFamily, clearFamily } = useFamily();
   const [familyDetail, setFamilyDetail] = useState<FamilyDetail | null>(null);
@@ -122,6 +126,24 @@ export default function ProfileScreen() {
               </View>
             ) : null}
           </View>
+        </View>
+
+        <View style={styles.section}>
+          {([
+            ["Calendar", "Календарь", "calendar-outline"],
+            ["Notes", "Заметки", "document-text-outline"],
+          ] as const).map(([route, label, icon]) => (
+            <TouchableOpacity
+              key={route}
+              accessibilityRole="button"
+              style={styles.actionBtn}
+              onPress={() => navigation.navigate(route)}
+            >
+              <Ionicons name={icon} size={24} color={colors.primary} />
+              <Text style={styles.actionText}>{label}</Text>
+              <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
+            </TouchableOpacity>
+          ))}
         </View>
 
         <View style={styles.section}>

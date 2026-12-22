@@ -18,6 +18,7 @@ from app.schemas.reminders import (
     ReminderToggleDoneResponse,
     ReminderUpdate,
 )
+from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.family import require_membership
 from app.services.roles import effective_permissions
@@ -170,6 +171,8 @@ async def create_reminder(
     db.add(reminder)
     await db.flush()
     await db.refresh(reminder, ["author"])
+    if not reminder.is_personal:
+        await evaluate_achievements(db, family_id, user.id, metric="reminders")
     await db.commit()
     return _to_response(reminder)
 
@@ -222,6 +225,7 @@ async def update_reminder(
         if r.remind_at != body.remind_at:
             reset_dispatch = True
         r.remind_at = body.remind_at
+    was_personal = r.is_personal
     if "is_personal" in updated and body.is_personal is not None:
         r.is_personal = body.is_personal
     if "repeat_rule" in updated and body.repeat_rule is not None:
@@ -247,6 +251,8 @@ async def update_reminder(
             },
         )
 
+    if was_personal and not r.is_personal and r.family_id and r.author_id:
+        await evaluate_achievements(db, r.family_id, r.author_id, metric="reminders")
     await db.commit()
     await db.refresh(r, ["author"])
     return _to_response(r)
@@ -269,8 +275,7 @@ async def toggle_done(
     r = await db.get(Reminder, reminder_id)
     if not r:
         raise HTTPException(status_code=404, detail="Reminder not found")
-    if r.family_id is not None:
-        await require_membership(r.family_id, user, db)
+    await _ensure_can_modify_reminder(r, user, db)
     if r.is_personal and r.author_id != user.id:
         raise HTTPException(status_code=403, detail="Personal reminder is not yours")
 

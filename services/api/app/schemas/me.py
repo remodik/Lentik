@@ -19,6 +19,7 @@ class MeResponse(BaseModel):
     created_at: datetime
     ui_mode: str = "simple"
     is_developer: bool = False
+    two_factor_enabled: bool = False
 
 
 class UpdateProfileRequest(BaseModel):

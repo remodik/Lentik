@@ -4,13 +4,23 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import delete as sa_delete, select
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from starlette.websockets import WebSocketState
 
 from app.auth.deps import get_current_user
 from app.core.jwt import COOKIE_NAME, decode_access_token
+from app.core.permissions import Perm
 from app.core.uploads import get_upload_root
 from app.core.ws_security import is_allowed_ws_origin
 from app.core.ws_tickets import ws_ticket_store
@@ -28,8 +38,9 @@ from app.schemas.families import (
     FamilyResponse,
     TransferOwnershipRequest,
 )
-from app.core.permissions import Perm
 from app.schemas.moderation import ModerationSettingsResponse, ModerationSettingsUpdate
+from app.services import calls
+from app.services.access_refresh import commit_access_change
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
 from app.services.family import create_family, require_membership, require_owner
@@ -215,7 +226,7 @@ async def _transfer_ownership(
         },
     )
 
-    await db.commit()
+    await commit_access_change(db, family_id)
 
     family = await db.scalar(
         select(Family)
@@ -376,7 +387,7 @@ async def delete_family(
     # channel/chat overrides, audit_log) уходят по FK ON DELETE CASCADE на
     # уровне БД — все нужные внешние ключи объявлены с ondelete="CASCADE".
     await db.execute(sa_delete(Family).where(Family.id == family_id))
-    await db.commit()
+    await commit_access_change(db, family_id)
 
     # Файлы чистим только ПОСЛЕ успешного коммита, чтобы не потерять их,
     # если транзакция откатится. Все вложения семьи лежат под upload-root:
@@ -450,7 +461,7 @@ async def kick_member(
     )
 
     await db.delete(target)
-    await db.commit()
+    await commit_access_change(db, family_id)
 
     kicked_user = await db.get(User, member_id)
     await ws_manager.broadcast_to_family(
@@ -523,7 +534,7 @@ async def change_member_role(
         raise HTTPException(status_code=404, detail="Member not found")
 
     m.role = body.role
-    await db.commit()
+    await commit_access_change(db, family_id)
     await db.refresh(m)
 
     return FamilyMemberResponse(
@@ -616,38 +627,43 @@ async def family_ws(
     await websocket.accept()
     await ws_manager.connect_family(family_id, websocket, user_id=user_id)
     became_online = await ws_manager.register_presence_connection(family_id, user_id, websocket)
-    if became_online or not was_online:
-        async with AsyncSessionLocal() as db:
-            u = await db.get(User, user_id)
-            if u:
-                u.is_online = True
-                await db.commit()
-                last_seen_at = u.last_seen_at
-        await ws_manager.broadcast_to_family(
-            family_id,
+    websocket.state.call_connection = secrets.token_hex(16)
+    try:
+        await calls.active_list(family_id, user_id, websocket)
+        if became_online or not was_online:
+            async with AsyncSessionLocal() as db:
+                u = await db.get(User, user_id)
+                if u:
+                    u.is_online = True
+                    await db.commit()
+                    last_seen_at = u.last_seen_at
+            await ws_manager.broadcast_to_family(
+                family_id,
+                _presence_payload(
+                    family_id=family_id,
+                    user_id=user_id,
+                    is_online=True,
+                    last_seen_at=last_seen_at,
+                ),
+            )
+
+        # Always send the caller's current presence state to avoid stale UI on connect races.
+        await websocket.send_json(
             _presence_payload(
                 family_id=family_id,
                 user_id=user_id,
                 is_online=True,
                 last_seen_at=last_seen_at,
-            ),
+            )
         )
 
-    # Always send the caller's current presence state to avoid stale UI on connect races.
-    await websocket.send_json(
-        _presence_payload(
-            family_id=family_id,
-            user_id=user_id,
-            is_online=True,
-            last_seen_at=last_seen_at,
-        )
-    )
-
-    try:
-        while True:
+        while websocket.application_state == WebSocketState.CONNECTED:
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
+                await calls.check_connection(family_id, user_id, websocket)
+            else:
+                await calls.handle(family_id, user_id, websocket, data)
     except WebSocketDisconnect:
         pass
     finally:
@@ -657,6 +673,7 @@ async def family_ws(
             user_id,
             websocket,
         )
+        await calls.disconnect(family_id, user_id, websocket)
         if became_offline:
             offline_seen = datetime.now(timezone.utc)
             async with AsyncSessionLocal() as db:

@@ -32,6 +32,7 @@ from app.schemas.admin import (
     AdminUserRow,
     BanRequest,
 )
+from app.services.access_refresh import commit_access_change
 from app.services.audit import log_platform_action
 from app.ws.manager import ws_manager
 
@@ -310,7 +311,10 @@ async def ban_user(
             "expires_at": expires_at.isoformat() if expires_at else None,
         },
     )
-    await db.commit()
+    family_ids = await db.scalars(
+        select(Membership.family_id).where(Membership.user_id == target.id)
+    )
+    await commit_access_change(db, *family_ids)
 
     # Best-effort: закрыть активные WS и сказать клиенту уйти на /login.
     try:

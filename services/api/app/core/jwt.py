@@ -3,14 +3,13 @@ from typing import Any
 from uuid import UUID
 
 import jwt
-from jwt import InvalidTokenError
+from jwt.exceptions import InvalidTokenError
 
 from app.core.config import settings
 
 SECRET_KEY = settings.jwt_secret
 ALGORITHM = "HS256"
 COOKIE_NAME = "lentik_token"
-ACCESS_TOKEN_EXPIRE_DAYS = 30
 
 
 def create_access_token(user_id: UUID, *, not_before: datetime | None = None) -> str:
@@ -25,7 +24,7 @@ def create_access_token(user_id: UUID, *, not_before: datetime | None = None) ->
     iat = now
     if not_before is not None and iat <= not_before:
         iat = not_before + timedelta(seconds=1)
-    exp = iat + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
+    exp = iat + timedelta(minutes=settings.jwt_expire_minutes)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "iat": int(iat.timestamp()),
@@ -37,20 +36,16 @@ def create_access_token(user_id: UUID, *, not_before: datetime | None = None) ->
 def decode_access_token(token: str) -> tuple[UUID, datetime] | None:
     """Вернуть (user_id, iat) или None при невалидном токене."""
     try:
-        # После смены PIN iat может быть на секунду впереди серверного времени.
         payload = jwt.decode(
             token,
             SECRET_KEY,
             algorithms=[ALGORITHM],
-            options={"verify_iat": False, "require": ["exp"]},
+            options={"require": ["sub", "iat", "exp"], "verify_iat": False},
         )
-        sub = payload.get("sub")
-        if sub is None:
+        iat = datetime.fromtimestamp(int(payload["iat"]), tz=timezone.utc)
+        # Допускаем небольшой сдвиг часов после смены PIN, не продлевая exp.
+        if iat > datetime.now(timezone.utc) + timedelta(seconds=6):
             return None
-        iat_raw = payload.get("iat")
-        if iat_raw is None:
-            return None
-        iat = datetime.fromtimestamp(int(iat_raw), tz=timezone.utc)
-        return UUID(sub), iat
-    except (InvalidTokenError, ValueError, TypeError, OverflowError, OSError):
+        return UUID(payload["sub"]), iat
+    except (InvalidTokenError, ValueError, TypeError, OSError, OverflowError):
         return None

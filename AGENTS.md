@@ -80,7 +80,7 @@ npm start              # Expo dev server
 npx expo run:android   # dev build on device/emulator
 ```
 
-- `src/config.js` holds `API_BASE_URL` (not env vars). Phone must be on same Wi-Fi as dev machine — use LAN IP, not `localhost`.
+- `src/config.ts` задаёт адрес API по умолчанию. Для переопределения при сборке и запуске Metro используйте `EXPO_PUBLIC_API_BASE_URL`. Для локальной проверки телефон и компьютер должны быть в одной сети Wi-Fi. Укажите частный IPv4-адрес компьютера. После смены адреса HTTP пересоберите Android-приложение (см. `mobile/README.md`).
 - **Do NOT run `npm audit fix --force`** — it upgrades Expo SDK 51→56 and breaks the build. The audit advisories are dev-only and don't affect the shipped APK.
 - Expo SDK upgrade must be incremental: 51→52→53, testing on device after each step.
 

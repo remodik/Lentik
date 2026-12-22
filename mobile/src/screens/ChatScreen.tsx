@@ -26,7 +26,7 @@ import type { ChatStackParamList } from "../navigation/types";
 type Props = NativeStackScreenProps<ChatStackParamList, "Chat"> & { draft: ChatDraft };
 
 export default function ChatScreen({ route, navigation, draft }: Props) {
-  const { chatId, chatName, familyId } = route.params;
+  const { chatId, chatName, familyId, pushKey } = route.params;
   const { user } = useAuth();
   const [messages, setMessages] = useState<Message[]>([]);
   const { text, sending, error } = useSyncExternalStore(draft.subscribe, draft.read);
@@ -36,6 +36,7 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
   const [loading, setLoading] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
   const flatListRef = useRef<FlatList<Message>>(null);
+  const loadId = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // Экран размонтирован, пока летел async getWsTicket(): не открываем сокет.
@@ -44,24 +45,36 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
   const receive = useCallback((message: Message) => {
     if (message.chat_id !== chatId || cancelledRef.current) return;
     if (!followLatest.current) setHasNew(true);
-    setMessages(prev => prev.some(m => m.id === message.id) ? prev : [...prev, message]);
+    setMessages(prev => prev.some(m => m.id === message.id) ? prev : [message, ...prev]);
   }, [chatId]);
 
   const loadMessages = useCallback(async () => {
+    const id = ++loadId.current;
     setLoadError(false);
     setLoading(true);
     try {
       const { data } = await getMessages(familyId, chatId);
-      if (cancelledRef.current) return;
-      const rows = data.filter(m => m.chat_id === chatId);
+      if (id !== loadId.current) return;
+      // В инвертированном списке новые сообщения идут первыми. Сохраняем
+      // сообщения, полученные по WebSocket за время загрузки истории.
+      const rows = data.filter(m => m.chat_id === chatId).reverse();
       const known = new Set(rows.map(m => m.id));
-      setMessages(prev => rows.concat(prev.filter(m => !known.has(m.id))));
+      setMessages(prev => [...prev.filter(m => !known.has(m.id) &&
+        (!rows.length || m.created_at > rows[0].created_at)), ...rows]);
     } catch {
-      if (!cancelledRef.current) setLoadError(true);
+      if (id === loadId.current) setLoadError(true);
     } finally {
-      if (!cancelledRef.current) setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   }, [familyId, chatId]);
+
+  // Навигатор переиспользует экран того же чата. При новом нажатии обновляем историю.
+  useEffect(() => {
+    followLatest.current = true;
+    setHasNew(false);
+    void loadMessages();
+    return () => { loadId.current++; };
+  }, [loadMessages, pushKey]);
 
   // Подключение WebSocket. Бэкенд для WS принимает cookie или ?ticket= (НЕ ?token=),
   // поэтому берём одноразовый тикет по Bearer и подключаемся с ним.
@@ -125,7 +138,6 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
 
   useEffect(() => {
     cancelledRef.current = false;
-    void loadMessages();
     void connectWs();
     return () => {
       cancelledRef.current = true;
@@ -140,7 +152,7 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
   });
 
   function scrollIfFollowing() {
-    if (followLatest.current) flatListRef.current?.scrollToEnd({ animated: false });
+    if (followLatest.current) flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }
 
   return (
@@ -185,6 +197,8 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
         ) : (
           <FlatList
             ref={flatListRef}
+            key={pushKey}
+            inverted
             data={messages}
             keyExtractor={(m) => m.id}
             renderItem={({ item }) => (
@@ -192,12 +206,10 @@ export default function ChatScreen({ route, navigation, draft }: Props) {
             )}
             contentContainerStyle={styles.messageList}
             onScroll={({ nativeEvent: e }) => {
-              followLatest.current = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height < 48;
+              followLatest.current = e.contentOffset.y < 48;
               if (followLatest.current) setHasNew(false);
             }}
             scrollEventThrottle={32}
-            onContentSizeChange={scrollIfFollowing}
-            onLayout={scrollIfFollowing}
             showsVerticalScrollIndicator={false}
           />
         )}

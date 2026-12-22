@@ -1,8 +1,11 @@
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, update, func
 
 from app.core.config import settings
@@ -11,6 +14,8 @@ from app.core.uploads import get_upload_root
 from app.db.session import AsyncSessionLocal
 from app.models.user import User
 from app.ws.manager import ws_manager
+from app.routers.achievements import router as achievements_router
+from app.routers.wishlists import router as wishlists_router
 from app.routers.auth import router as auth_router
 from app.routers.budget import family_router as budget_family_router, tx_router as budget_tx_router
 from app.routers.calendar import router as calendar_router
@@ -45,6 +50,8 @@ from app.routers.reminders import (
     family_router as reminders_family_router,
     reminder_router as reminders_reminder_router,
 )
+from app.services.access_refresh import run_access_refresh
+from app.services.push import run_expo_receipt_scheduler
 from app.services.calendar_reminders import (
     start_calendar_reminder_scheduler,
     stop_calendar_reminder_scheduler,
@@ -57,7 +64,6 @@ from app.services.capsule_dispatcher import (
     start_capsule_scheduler,
     stop_capsule_scheduler,
 )
-from app.services.push import run_expo_receipt_scheduler
 from app.services.preset_dispatcher import (
     start_preset_scheduler,
     stop_preset_scheduler,
@@ -183,9 +189,54 @@ def _check_security_config() -> None:
         )
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    _check_security_config()
+    if settings.auto_migrate:
+        await _auto_migrate()
+    await _check_migrations()
+    await _seed_developer()
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            update(User)
+            .where(User.is_online == True)
+            .values(is_online=False, last_seen_at=func.now())
+        )
+        await db.commit()
+
+    refresh_task = None
+    expo_receipt_task = None
+    try:
+        # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
+        await ws_manager.start()
+        refresh_task = asyncio.create_task(run_access_refresh())
+        # Планировщики можно отключить на web-инстансах (отдельный worker).
+        if settings.scheduler_enabled:
+            await start_reminder_scheduler()
+            await start_calendar_reminder_scheduler()
+            await start_capsule_scheduler()
+            await start_preset_scheduler()
+            expo_receipt_task = asyncio.create_task(run_expo_receipt_scheduler())
+
+        yield
+    finally:
+        if refresh_task is not None:
+            refresh_task.cancel()
+            await asyncio.gather(refresh_task, return_exceptions=True)
+        if expo_receipt_task is not None:
+            expo_receipt_task.cancel()
+            await asyncio.gather(expo_receipt_task, return_exceptions=True)
+        await stop_calendar_reminder_scheduler()
+        await stop_reminder_scheduler()
+        await stop_capsule_scheduler()
+        await stop_preset_scheduler()
+        await ws_manager.stop()
+        await close_redis()
+
+
 def create_app() -> FastAPI:
-    app_ = FastAPI(title="Lentik API", version="0.3.0")
-    
+    app_ = FastAPI(title="Lentik API", version="0.3.0", lifespan=lifespan)
+
     app_.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -219,10 +270,23 @@ def create_app() -> FastAPI:
             )
         return response
 
+    @app_.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.error("Необработанная ошибка API (%s %s)", request.method, request.url.path, exc_info=exc)
+        # Starlette вызывает обработчик 500 за пределами CORSMiddleware.
+        response = JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка сервера"})
+        response.headers.add_vary_header("Origin")
+        origin = request.headers.get("origin")
+        if origin and origin in settings.cors_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+        return response
+
     app_.include_router(uploads_router)
     app_.include_router(auth_router)
     app_.include_router(invites_router)
     app_.include_router(families_router)
+    app_.include_router(achievements_router)
     app_.include_router(family_roles_router)
     app_.include_router(permission_overrides_router)
     app_.include_router(audit_log_router)
@@ -242,6 +306,7 @@ def create_app() -> FastAPI:
     app_.include_router(calendar_router)
     app_.include_router(families_join_router)
     app_.include_router(notes_family_router)
+    app_.include_router(wishlists_router)
     app_.include_router(notes_note_router)
     app_.include_router(expenses_router)
     app_.include_router(budget_family_router)
@@ -251,45 +316,6 @@ def create_app() -> FastAPI:
     app_.include_router(family_tree_family_router)
     app_.include_router(family_tree_person_router)
     app_.include_router(family_tree_relation_router)
-
-    expo_receipt_task = None
-
-    @app_.on_event("startup")
-    async def on_startup() -> None:
-        nonlocal expo_receipt_task
-        _check_security_config()
-        if settings.auto_migrate:
-            await _auto_migrate()
-        await _check_migrations()
-        await _seed_developer()
-        async with AsyncSessionLocal() as db:
-            await db.execute(
-                update(User)
-                .where(User.is_online == True)
-                .values(is_online=False, last_seen_at=func.now())
-            )
-            await db.commit()
-        # Подписка на Redis fan-out (no-op, если REDIS_URL не задан).
-        await ws_manager.start()
-        # Планировщики можно отключить на web-инстансах (отдельный worker).
-        if settings.scheduler_enabled:
-            await start_reminder_scheduler()
-            await start_calendar_reminder_scheduler()
-            await start_capsule_scheduler()
-            await start_preset_scheduler()
-            expo_receipt_task = asyncio.create_task(run_expo_receipt_scheduler())
-
-    @app_.on_event("shutdown")
-    async def on_shutdown() -> None:
-        if expo_receipt_task is not None:
-            expo_receipt_task.cancel()
-            await asyncio.gather(expo_receipt_task, return_exceptions=True)
-        await stop_calendar_reminder_scheduler()
-        await stop_reminder_scheduler()
-        await stop_capsule_scheduler()
-        await stop_preset_scheduler()
-        await ws_manager.stop()
-        await close_redis()
 
     return app_
 

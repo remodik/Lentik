@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -12,6 +12,7 @@ from app.db.deps import get_db
 from app.models.calendar_event import CalendarEvent
 from app.models.membership import Membership
 from app.models.user import User
+from app.services.achievements import evaluate_achievements
 from app.services.roles import effective_permissions
 from app.schemas.calendar import (
     CalendarEventCreate, CalendarEventResponse, CalendarEventUpdate,
@@ -52,8 +53,10 @@ def _to_response(event: CalendarEvent) -> CalendarEventResponse:
 @router.get("", response_model=list[CalendarEventResponse])
 async def list_events(
     family_id: UUID,
-    year: int | None = None,
-    month: int | None = None,
+    # Границы валидируем на входе: без них monthrange/datetime кидают ValueError
+    # на month=13/0 или year вне диапазона — и запрос падал в неотловленный 500.
+    year: int | None = Query(default=None, ge=1, le=9999),
+    month: int | None = Query(default=None, ge=1, le=12),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -70,7 +73,9 @@ async def list_events(
         from calendar import monthrange
         _, last_day = monthrange(year, month)
         month_start = datetime(year, month, 1, tzinfo=timezone.utc)
-        month_end = datetime(year, month, last_day, 23, 59, 59, tzinfo=timezone.utc)
+        # Включаем последний день целиком (до последней микросекунды), иначе
+        # события после 23:59:59 последнего дня выпадали из выборки месяца.
+        month_end = datetime(year, month, last_day, 23, 59, 59, 999999, tzinfo=timezone.utc)
         query = query.where(
             CalendarEvent.starts_at >= month_start,
             CalendarEvent.starts_at <= month_end,
@@ -103,6 +108,7 @@ async def create_event(
     db.add(event)
     await db.flush()
     await db.refresh(event, ["creator"])
+    await evaluate_achievements(db, family_id, user.id, metric="events")
     await db.commit()
 
     resp = _to_response(event)

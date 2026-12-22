@@ -20,6 +20,8 @@ import { useAuth } from "../context/AuthContext";
 import { colors, fontSize, spacing, radius, buttonH, touchMin } from "../theme";
 import type { MyFamily } from "../api/types";
 
+const FAMILY_NAME_LIMIT = 32;
+
 export default function FamilySelectScreen() {
   const { selectFamily } = useFamily();
   const { logout, user } = useAuth();
@@ -131,6 +133,7 @@ export default function FamilySelectScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Название семьи</Text>
+            <Text style={styles.nameHint}>До {FAMILY_NAME_LIMIT} символов</Text>
             <TextInput
               style={styles.modalInput}
               accessibilityLabel="Название семьи"
@@ -138,7 +141,7 @@ export default function FamilySelectScreen() {
               onChangeText={setNewName}
               placeholder="Например: Семья Ивановых"
               placeholderTextColor={colors.textMuted}
-              maxLength={64}
+              maxLength={FAMILY_NAME_LIMIT}
               autoFocus
             />
             <View style={styles.modalBtns}>
@@ -240,6 +243,7 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   modalTitle: { fontSize: fontSize.xl, fontWeight: "700", color: colors.text, marginBottom: spacing.lg },
+  nameHint: { fontSize: fontSize.base, color: colors.textSecondary, marginBottom: spacing.sm },
   modalInput: {
     backgroundColor: colors.inputBg,
     borderWidth: 2,

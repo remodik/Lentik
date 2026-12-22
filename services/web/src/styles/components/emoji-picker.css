@@ -1,5 +1,4 @@
-/* Discord-style emoji picker — used by the chat composer and the reaction
-   button. Visual language follows the glass/token system (see DESIGN.md). */
+/* Общая панель выбора эмодзи для сообщений и реакций. */
 
 .emoji-picker-popover {
     animation: emoji-pop-in var(--dur-normal) var(--ease-out-expo);

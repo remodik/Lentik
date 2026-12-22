@@ -39,7 +39,7 @@ EMOJI_PATTERN = (
 
 
 class ChatCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=32)
     description: str | None = Field(default=None, max_length=2000)
     slow_mode_seconds: int = Field(default=0, ge=0, le=21600)
     is_18plus: bool = False
@@ -49,7 +49,7 @@ class ChatCreate(BaseModel):
 
 
 class ChatUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=32)
     description: str | None = Field(default=None, max_length=2000)
     slow_mode_seconds: int | None = Field(default=None, ge=0, le=21600)
     is_18plus: bool | None = None
@@ -134,6 +134,7 @@ class MessageResponse(BaseModel):
 
     id: UUID
     chat_id: UUID
+    system_event: Literal["call_ended", "call_missed"] | None = None
     author_id: UUID | None
     author_username: str | None
     author_display_name: str | None

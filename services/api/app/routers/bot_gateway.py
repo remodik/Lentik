@@ -3,8 +3,7 @@
 Бот подключается по WebSocket с bot-токеном (заголовок `Authorization: Bearer …`
 или `?token=…`) и получает события семей в реальном времени — тот же поток, что
 и люди (`new_message`, `reaction_added/removed`, `message_edited/deleted`,
-`mention`, `channel_post`, presence). Действия бот делает через REST (как у
-Discord: gateway — события, REST — действия).
+`mention`, `channel_post`, presence). Действия бот делает через REST (gateway — события, REST — действия).
 
 Реализация: при подключении сокет бота регистрируется во всех его семьях
 (`connect_family`) и во всех видимых ему чатах (`connect`) через существующий
@@ -65,13 +64,13 @@ def _presence_payload(family_id: UUID, user_id: UUID, is_online: bool, last_seen
 
 @router.websocket("/bot/gateway")
 async def bot_gateway(websocket: WebSocket):
-    token = extract_ws_bot_token(websocket)
+    presented_token = extract_ws_bot_token(websocket)
 
     registered_chats: set[UUID] = set()
 
     # Короткоживущая сессия только на аутентификацию и загрузку чатов/семей.
     async with AsyncSessionLocal() as db:
-        bot_user = await resolve_bot_user(db, token)
+        bot_user = await resolve_bot_user(db, presented_token)
         if bot_user is None or is_banned_now(bot_user):
             await websocket.close(code=4001)
             return
@@ -135,6 +134,14 @@ async def bot_gateway(websocket: WebSocket):
             if data == "ping":
                 # B1 — подхватываем чаты, созданные после подключения.
                 async with AsyncSessionLocal() as db:
+                    current_bot = await resolve_bot_user(db, presented_token)
+                    if (
+                        current_bot is None
+                        or current_bot.id != bot_id
+                        or is_banned_now(current_bot)
+                    ):
+                        await websocket.close(code=4001)
+                        return
                     memberships = (
                         await db.scalars(
                             select(Membership).where(Membership.user_id == bot_id)

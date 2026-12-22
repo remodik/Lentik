@@ -7,7 +7,7 @@ from app.models.membership import Role
 
 
 class CreateFamilyRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=32)
 
 
 class ChangeMemberRoleRequest(BaseModel):

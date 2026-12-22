@@ -23,6 +23,7 @@ import {
   createInvite,
   getAllMemberRoles,
   getRoles,
+  setMemberRoles,
   transferOwnership,
   type Family,
   type FamilyRole,
@@ -41,6 +42,7 @@ import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 import CopyIdButton from "@/components/CopyIdButton";
 import BanUserModal from "@/components/BanUserModal";
 import { useContextMenu } from "@/lib/useContextMenu";
+import { createRoleEditor } from "@/lib/member-roles";
 import { buildUserMenuEntries } from "@/lib/userMenuItems";
 
 type Member = Family["members"][0];
@@ -363,6 +365,19 @@ export default function MembersList({
   const [kicking, setKicking] = useState<string | null>(null);
   const [rolesByMember, setRolesByMember] = useState<Record<string, string[]>>({});
   const [allRoles, setAllRoles] = useState<FamilyRole[]>([]);
+  const roleEditor = useMemo(() => createRoleEditor(
+    async (userId, ids) => {
+      const saved = await setMemberRoles(family.id, userId, ids);
+      return saved.filter(role => !role.is_everyone).map(role => role.id);
+    },
+    (assignments, before, after) => {
+      setRolesByMember(assignments);
+      setAllRoles(prev => prev.map(role => {
+        const delta = Number(after.includes(role.id)) - Number(before.includes(role.id));
+        return delta ? { ...role, member_count: role.member_count + delta } : role;
+      }));
+    },
+  ), [family.id]);
   const [rolesTarget, setRolesTarget] = useState<Member | null>(null);
   const [search, setSearch] = useState("");
   const [inviteLink, setInviteLink] = useState("");
@@ -415,8 +430,10 @@ export default function MembersList({
   }, [closePopover, family.id]);
 
   // Подгружаем роли всех участников одним запросом + список ролей семьи.
+  // Нужны и в advanced-режиме (чипы у имён), и любому, кто может управлять
+  // ролями — для подменю «Роли» в контекстном меню участника.
   useEffect(() => {
-    if (!isAdvanced) {
+    if (!isAdvanced && !canManageRoles) {
       setRolesByMember({});
       setAllRoles([]);
       return;
@@ -425,7 +442,13 @@ export default function MembersList({
     Promise.all([getAllMemberRoles(family.id), getRoles(family.id)])
       .then(([map, all]) => {
         if (!alive) return;
-        setRolesByMember(map);
+        // @everyone сервер добавляет сам, клиент меняет только назначаемые роли.
+        const everyone = all.find(role => role.is_everyone)?.id;
+        const assignments = Object.fromEntries(
+          Object.entries(map).map(([id, ids]) => [id, ids.filter(roleId => roleId !== everyone)]),
+        );
+        roleEditor.load(assignments);
+        setRolesByMember(assignments);
         setAllRoles(all);
       })
       .catch(() => {
@@ -436,7 +459,7 @@ export default function MembersList({
     return () => {
       alive = false;
     };
-  }, [family.id, isAdvanced]);
+  }, [family.id, isAdvanced, canManageRoles, roleEditor]);
 
   const rolesById = useMemo(() => {
     const map = new Map<string, FamilyRole>();
@@ -481,6 +504,18 @@ export default function MembersList({
     }
   }
 
+  async function toggleMemberRole(member: Member, role: FamilyRole, next: boolean) {
+    try {
+      await roleEditor.toggle(member.user_id, role.id, next);
+    } catch (e) {
+      void notify({
+        title: e instanceof Error ? e.message : "Не удалось изменить роли",
+        tone: "danger",
+      });
+      throw e; // меню откатит галочку
+    }
+  }
+
   function handleContextMenu(member: Member, e: React.MouseEvent) {
     const anchor = e.currentTarget as HTMLElement;
     const entries = buildUserMenuEntries({
@@ -502,6 +537,15 @@ export default function MembersList({
         ban: () => setBanTarget(member),
         unban: () => void handleUnban(member),
       },
+      roles:
+        canManageRoles && allRoles.length > 0
+          ? {
+              all: allRoles,
+              memberRoleIds: rolesByMember[member.user_id] ?? [],
+              canAssignOwner: canAssignOwnerRole,
+              onToggle: (role, next) => toggleMemberRole(member, role, next),
+            }
+          : undefined,
     });
     openContextMenu(e, entries);
   }
@@ -580,6 +624,7 @@ export default function MembersList({
   function openMemberPopover(member: Member, anchor: HTMLElement) {
     openPopover(
       {
+        user_id: member.user_id,
         display_name: member.display_name,
         username: member.username,
         avatar_url: member.avatar_url,
@@ -589,6 +634,7 @@ export default function MembersList({
         joined_at: member.joined_at,
         is_online: member.is_online,
         last_seen_at: member.last_seen_at,
+        is_bot: member.is_bot,
       },
       anchor,
       member.user_id,
@@ -826,6 +872,7 @@ export default function MembersList({
       )}
 
       <UserMiniProfilePopover
+        familyId={family.id}
         user={popoverUser}
         anchorRect={popoverAnchorRect}
         popoverRef={popoverRef}
@@ -842,26 +889,7 @@ export default function MembersList({
           }}
           canAssignOwner={canAssignOwnerRole}
           onClose={() => setRolesTarget(null)}
-          onChanged={(userId, roleIds) => {
-            // Включаем @everyone в локальный кэш (бэк автоматически держит).
-            const everyoneId = allRoles.find((r) => r.is_everyone)?.id;
-            const finalIds = everyoneId && !roleIds.includes(everyoneId)
-              ? [...roleIds, everyoneId]
-              : roleIds;
-            setRolesByMember((prev) => ({ ...prev, [userId]: finalIds }));
-            // Локально пересчитываем member_count в списке ролей.
-            setAllRoles((prev) =>
-              prev.map((r) => {
-                const wasAssigned = (rolesByMember[userId] ?? []).includes(r.id);
-                const nowAssigned = finalIds.includes(r.id);
-                if (wasAssigned === nowAssigned) return r;
-                return {
-                  ...r,
-                  member_count: r.member_count + (nowAssigned ? 1 : -1),
-                };
-              }),
-            );
-          }}
+          onChanged={roleEditor.replace}
         />
       )}
 

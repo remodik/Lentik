@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.deps import get_current_user
+from app.core.rate_limit import expense_create_limiter
 from app.db.deps import get_db
 from app.models.expense import Expense, ExpenseSplit
 from app.models.membership import Membership
@@ -78,6 +79,7 @@ async def create_expense(
     user: User = Depends(get_current_user),
 ):
     await require_membership(family_id, user, db)
+    await expense_create_limiter.enforce(str(user.id))
 
     memberships = await db.scalars(
         select(Membership).where(Membership.family_id == family_id)

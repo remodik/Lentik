@@ -63,26 +63,25 @@ npm install -g expo-cli eas-cli
 
 ## Шаг 1 — Настройка URL сервера
 
-Откройте файл **`src/config.js`** и укажите URL вашего FastAPI backend:
+Адрес API задаётся через `EXPO_PUBLIC_API_BASE_URL` в окружении сборки и запуска Metro. По умолчанию `src/config.ts` использует `https://lentik.onrender.com` для релизной сборки и `http://192.168.1.100:8000` в режиме разработки.
 
-```js
-// Пример для локальной сети:
-export const API_BASE_URL = 'http://192.168.1.100:8000';
+Для локального API укажите частный IPv4-адрес компьютера в той же сети Wi-Fi до генерации Android-проекта.
 
-// Пример для публичного сервера:
-export const API_BASE_URL = 'https://api.your-domain.com';
+```bash
+export EXPO_PUBLIC_API_BASE_URL=http://192.168.1.100:8000
 ```
 
-> **Важно:** Если сервер работает локально на ПК, телефон должен быть в одной Wi-Fi сети.
-> Используйте IP-адрес ПК, а не `localhost`.
+При смене HTTP-адреса пересоберите приложение. Плагин `app.config.js` добавляет разрешение HTTP для указанного адреса в Android-проект при prebuild. Для публичного сервера используйте HTTPS.
 
 ---
 
 ## Шаг 2 — Установка зависимостей
 
+Из корня репозитория выполните
+
 ```bash
-cd lentik-mobile
-npm install
+cd mobile
+npm ci
 ```
 
 ---
@@ -126,27 +125,13 @@ npx expo run:android
 
 ### Облачная сборка через EAS (рекомендуется)
 
-1. Войдите в аккаунт Expo:
-   ```bash
-   eas login
-   ```
+Проект привязан к EAS через `extra.eas.projectId` в `app.json`. Профили уже описаны в [eas.json](eas.json). Войдите через `eas login` и выберите команду в каталоге `mobile/`.
 
-2. Настройте проект:
-   ```bash
-   eas build:configure
-   ```
-   Это создаст файл `eas.json`.
-
-3. Запустите сборку:
-   ```bash
-   # Preview APK (для тестирования)
-   eas build --platform android --profile preview
-   
-   # Release AAB (для Google Play)
-   eas build --platform android --profile production
-   ```
-
-4. После сборки скачайте APK по ссылке из консоли.
+| Профиль | Назначение | Команда |
+|---|---|---|
+| development | Клиент для разработки с Metro | `eas build --platform android --profile development` |
+| preview | APK для внутреннего тестирования | `npm run build:android:preview` |
+| production | Релизная сборка | `npm run build:android:release` |
 
 ### Локальная сборка (требует Android SDK)
 
@@ -169,31 +154,6 @@ cd android && ./gradlew assembleDebug
 2. Скопируйте APK на телефон (USB, облако, email)
 3. Откройте файловый менеджер и нажмите на APK
 4. Подтвердите установку
-
----
-
-## Пример конфигурации eas.json
-
-Если EAS спросит — вот готовый пример:
-
-```json
-{
-  "cli": { "version": ">= 12.0.0" },
-  "build": {
-    "preview": {
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease"
-      }
-    },
-    "production": {
-      "android": {
-        "buildType": "app-bundle"
-      }
-    }
-  }
-}
-```
 
 ---
 
@@ -275,3 +235,22 @@ npx tsc --noEmit            # проверить типы
 
 > Рантайм-безопасность мобильного клиента обеспечена иначе: JWT хранится в `expo-secure-store`
 > (Keychain/Keystore, не в доступном из JS хранилище), а трафик идёт по HTTPS к API.
+
+## Push-уведомления на устройстве
+
+Приложение связано с проектом EAS `@remodiks-team/lentik` через `extra.eas.projectId` в `app.json`. Для Android зарегистрируйте `com.lentik.app` в Firebase и настройте ключ FCM v1 в EAS. Для облачной сборки задайте файловую переменную EAS `GOOGLE_SERVICES_JSON` с клиентской конфигурацией Firebase. Локально положите файл в `mobile/google-services.json` или передайте путь к нему через ту же переменную. Без файла можно собрать приложение, но доставка через FCM не будет настроена. Для iOS нужны учётные данные APNs.
+
+Из `mobile/` запустите `npx eas-cli@latest build --platform android --profile development`. Установите APK на физическое устройство, запустите Metro через `npx expo start --dev-client`, войдите в Лентик и разрешите уведомления.
+
+Проверьте доставку сообщением из другого аккаунта и сработавшим напоминанием. Уведомления содержат краткую подпись, а содержимое загружается после открытия приложения. [Настройка Expo Push](https://docs.expo.dev/push-notifications/push-notifications-setup/)
+
+### Восстановление экрана на Android
+
+В Expo SDK 51 при восстановлении Activity старый Intent из `onCreate` может попасть в очередь раньше нового нажатия из `onNewIntent`. Патч `patches/expo-notifications+0.28.19.patch` оставляет в очереди до подключения слушателя только последний ответ. Он применяется при `npm ci` через `postinstall`. После изменения патча нужно пересобрать APK.
+
+При обновлении Expo проверьте, нужен ли ещё патч. Запустите `node --test tests/android_push_queue.test.cjs` с JDK 17 и повторите проверку на устройстве.
+
+1. Откройте напоминание из уведомления, сверните приложение кнопкой «Домой» и сохраните его карточку в недавних.
+2. Выполните `adb shell am kill com.lentik.app`. Убедитесь, что `adb shell pidof com.lentik.app` ничего не выводит.
+3. Заблокируйте телефон и отправьте сообщение из другого аккаунта. После доставки снова завершите фоновый процесс той же командой.
+4. Разблокируйте телефон и нажмите на уведомление. Должен открыться чат с новым сообщением. Повторите в обратном порядке, из чата в напоминание.

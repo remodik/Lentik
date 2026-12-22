@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { House } from "lucide-react";
 import {
-  loginByPin,
   getMyFamilies,
   parseBanDetail,
   formatBanMessage,
   type ApiError,
 } from "@/lib/api";
+import SecondFactorInput from "@/components/SecondFactorInput";
 import PinInput from "@/components/PinInput";
-import { isValidPin, PIN_ERROR } from "@/lib/pin";
+import { usePinLogin } from "@/app/login/usePinLogin";
 import { useAuthError } from "@/app/login/useAuthError";
 
 export default function LoginPage() {
@@ -20,6 +20,7 @@ export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
+  const { challenge, code, setCode, reset, validationError, authenticate } = usePinLogin();
   const [loading, setLoading] = useState(false);
 
   // Если нас сюда привёл force_logout (бан) — сразу показываем подсказку.
@@ -33,13 +34,17 @@ export default function LoginPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!username.trim()) return setError("Введите логин", "username");
-    if (!isValidPin(pin)) return setError(PIN_ERROR, "pin");
+    if (loading) return;
+    const error = validationError(username, pin);
+    if (error) return setError(error.message, error.field);
 
     setError("");
     setLoading(true);
     try {
-      await loginByPin(username.trim(), pin);
+      if (!(await authenticate(username, pin))) {
+        setPin("");
+        return;
+      }
       const families = await getMyFamilies();
       if (families.length === 0) {
         router.push("/onboarding");
@@ -52,7 +57,7 @@ export default function LoginPage() {
       if (ban) {
         setError(formatBanMessage(ban));
       } else {
-        setError(err instanceof Error ? err.message : "Неверные данные", "pin");
+        setError(err instanceof Error ? err.message : "Неверные данные", challenge ? "second-factor-code" : "pin");
       }
       setPin("");
     } finally {
@@ -88,28 +93,42 @@ export default function LoginPage() {
 
         <div className="glass-page-card glossy p-5 sm:p-8">
           <h2 className="font-display text-[1.625rem] text-ink-900 mb-1 leading-tight">
-            Добро пожаловать
+            {challenge ? "Подтверди вход" : "Добро пожаловать"}
           </h2>
           <p className="text-ink-600 text-sm mb-7 font-body">
-            Введите логин и PIN-код
+            {challenge ? "Введите код из приложения или резервный код" : "Введите логин и PIN-код"}
           </p>
 
           <form onSubmit={handleSubmit} onInput={() => error && setError("")} className="space-y-6">
-            <div>
-              <label htmlFor="username" className="field-label">Имя пользователя</label>
-              <input
-                type="text"
-                {...fieldProps("username")}
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Введите логин"
-                className="glass-input mt-1.5"
-                autoFocus
-                autoComplete="username"
+            {challenge ? (
+              <SecondFactorInput
+                {...fieldProps("second-factor-code")}
+                label={`Код подтверждения для ${challenge.username}`}
+                value={code}
+                onChange={setCode}
+                readOnly={loading}
               />
-            </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="username" className="field-label">Имя пользователя</label>
+                  <input
+                    type="text"
+                    {...fieldProps("username")}
+                    value={username}
+                    readOnly={loading}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Введите логин"
+                    className="glass-input mt-1.5"
+                    autoFocus
+                    autoComplete="username"
+                  />
+                </div>
 
-            <PinInput {...fieldProps("pin")} label="PIN-код" current value={pin} onChange={setPin} />
+                <PinInput {...fieldProps("pin")} label="PIN-код" current readOnly={loading} value={pin} onChange={setPin} />
+
+              </>
+            )}
 
             {error && (
               <p id={errorId} role="alert" className="text-[color:var(--danger-fg-strong)] text-sm text-center animate-fade-in font-body">
@@ -120,7 +139,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary w-full py-[14px] rounded-2xl text-[0.9375rem]"
+              className="ui-btn ui-btn-primary w-full"
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">
@@ -128,9 +147,22 @@ export default function LoginPage() {
                   Входим…
                 </span>
               ) : (
-                "Войти"
+                challenge ? "Подтвердить" : "Войти"
               )}
             </button>
+            {challenge && (
+              <button
+                type="button"
+                disabled={loading}
+                className="ui-btn ui-btn-subtle w-full"
+                onClick={() => {
+                  reset();
+                  setError("");
+                }}
+              >
+                Назад к вводу PIN
+              </button>
+            )}
           </form>
         </div>
 

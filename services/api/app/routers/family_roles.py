@@ -31,6 +31,7 @@ from app.schemas.role import (
     RoleResponse,
     RoleUpdateRequest,
 )
+from app.services.access_refresh import commit_access_change
 from app.services.audit import log_action
 from app.services.family import require_membership
 from app.services.roles import effective_permissions
@@ -155,11 +156,11 @@ async def get_my_effective_permissions(
       * chats: { chat_id → bits } и channels: { channel_id → bits } с учётом overrides;
       * is_administrator: шорткат — есть ли ADMINISTRATOR-бит или owner-membership.
     """
-    from app.models.chat import Chat
     from app.models.channel import Channel
+    from app.models.chat import Chat
     from app.services.roles import (
-        effective_chat_permissions,
         effective_channel_permissions,
+        effective_chat_permissions,
     )
 
     membership = await require_membership(family_id, user, db)
@@ -374,7 +375,7 @@ async def reorder_roles(
         target_type="role",
         metadata={"order": [role.name for role in final_order]},
     )
-    await db.commit()
+    await commit_access_change(db, family_id)
     return await _list_roles_with_counts(db, family_id)
 
 
@@ -446,7 +447,7 @@ async def update_role(
             metadata=meta,
         )
 
-    await db.commit()
+    await commit_access_change(db, family_id)
     await db.refresh(role)
 
     member_count = await db.scalar(
@@ -480,7 +481,7 @@ async def delete_role(
         metadata={"name": role.name},
     )
     await db.delete(role)
-    await db.commit()
+    await commit_access_change(db, family_id)
 
 
 @router.put(
@@ -620,7 +621,7 @@ async def set_member_roles(
         },
     )
 
-    await db.commit()
+    await commit_access_change(db, family_id)
 
     # Возвращаем актуальный набор ролей участника.
     out_roles = (

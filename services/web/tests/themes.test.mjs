@@ -22,3 +22,30 @@ for (const theme of ["dark", "cyberpunk", "retro", "sakura"]) {
     }
   });
 }
+
+test("Галочка роли контрастирует с фоном во всех темах", () => {
+  const menu = readFileSync(new URL("../src/components/ContextMenu.tsx", import.meta.url), "utf8");
+  const checked = menu.match(/"bg-ink-(\d+) border-ink-\d+ text-ink-(\d+)"/);
+  assert.ok(checked);
+  for (const file of ["tokens", "themes/dark", "themes/cyberpunk", "themes/retro", "themes/sakura"]) {
+    const css = readFileSync(new URL(`../src/styles/${file}.css`, import.meta.url), "utf8");
+    const [low, high] = checked.slice(1).map(level =>
+      luminance(css.match(new RegExp(`--ink-${level}: ([0-9 ]+);`))[1])
+    ).sort((a, b) => a - b);
+    assert.ok((high + 0.05) / (low + 0.05) >= 3, file);
+  }
+});
+
+test("Отступы и круглые элементы Tailwind используют токены темы", async () => {
+  const { default: config } = await import("../tailwind.config.js");
+  const css = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
+  for (const kind of ["padding", "gap", "margin", "space"]) {
+    for (const size of [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]) {
+      const token = "--space-" + size * 2;
+      assert.equal(config.theme.extend[kind][size], "var(" + token + ")");
+      assert.ok(css.includes(token + ": " + size / 4 + "rem;"));
+    }
+  }
+  assert.equal(config.theme.extend.borderRadius.full, "var(--radius-full)");
+  assert.ok(css.includes("--radius-full:"));
+});

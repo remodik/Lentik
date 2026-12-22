@@ -40,3 +40,15 @@ def test_rejects_expired_session():
     token = jwt.encode(payload, session_jwt.SECRET_KEY, algorithm="HS256")
 
     assert session_jwt.decode_access_token(token) is None
+
+
+def test_rejects_session_issued_beyond_pin_clock_skew():
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(uuid4()),
+        "iat": now + timedelta(minutes=1),
+        "exp": now + timedelta(minutes=2),
+    }
+    token = jwt.encode(payload, session_jwt.SECRET_KEY, algorithm="HS256")
+
+    assert session_jwt.decode_access_token(token) is None

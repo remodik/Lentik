@@ -41,10 +41,12 @@ import ChatView, { type ChatDraft } from "@/components/ChatView";
 import ChatSettingsModal from "@/components/ChatSettingsModal";
 import GalleryView from "@/components/GalleryView";
 import FilesView from "@/components/FilesView";
+import AchievementsView from "@/components/AchievementsView";
 import MembersList from "@/components/MembersList";
 import CalendarView from "@/components/CalendarView";
 import ChannelsView from "@/components/ChannelsView";
 import NotesView from "@/components/NotesView";
+import WishlistsView from "@/components/WishlistsView";
 import BudgetView from "@/components/BudgetView";
 import RemindersView from "@/components/RemindersView";
 import FamilyTreeView from "@/components/FamilyTreeView";
@@ -83,6 +85,8 @@ export default function AppPage() {
     setShowChats(false);
   }
 
+  const [shoppingRevision, setShoppingRevision] = useState(0);
+  const refreshShopping = useCallback(() => setShoppingRevision((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [showCreateFamily, setShowCreateFamily] = useState(false);
@@ -505,6 +509,7 @@ export default function AppPage() {
       onMeUpdate={(m) => setMe(m)}
       onPresenceUpdate={handlePresenceUpdate}
       onFamilyDeleted={handleFamilyDeleted}
+      onShoppingRefresh={refreshShopping}
       onChatOpen={(chatId) => {
         setSection("chat");
         chooseChat(chatId);
@@ -763,11 +768,18 @@ export default function AppPage() {
           members={family.members ?? []}
         />
       )}
+      {section === "wishlists" && (
+        <WishlistsView key={familyId} familyId={familyId} meId={me.id} members={family.members}
+          shoppingRevision={shoppingRevision} />
+      )}
       {section === "reminders" && (
         <RemindersView familyId={familyId} meId={me.id} />
       )}
+      {section === "achievements" && (
+        <AchievementsView key={familyId} familyId={familyId} />
+      )}
       {section === "members" && (
-        <MembersList family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />
+        <MembersList key={familyId} family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />
       )}
       {section === "time-capsules" && (
         <TimeCapsulesView familyId={familyId} meId={me.id} />
@@ -807,6 +819,7 @@ export default function AppPage() {
                 onChange={(e) => setNewChatName(e.target.value)}
                 placeholder="Название чата"
                 data-autofocus
+                maxLength={32}
                 data-testid="new-chat-name-input"
               />
 
@@ -868,6 +881,7 @@ export default function AppPage() {
                 onChange={(e) => setNewFamilyName(e.target.value)}
                 placeholder="Например: Семья Смирновых"
                 data-autofocus
+                maxLength={32}
               />
 
               {createFamilyError && (
@@ -942,7 +956,7 @@ export default function AppPage() {
                 onChange={(e) => setRenameValue(e.target.value)}
                 placeholder="Новое название"
                 data-autofocus
-                maxLength={120}
+                maxLength={32}
               />
               {renameError && (
                 <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{renameError}</p>

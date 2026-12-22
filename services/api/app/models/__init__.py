@@ -25,12 +25,16 @@ from .reminder import Reminder, RepeatRule
 from .push_subscription import PushSubscription
 from .role import FamilyRole, MemberRole
 from .permission_override import ChannelPermissionOverride, ChatPermissionOverride
+from .access_refresh import AccessRefresh
 from .audit_log import AuditLogEntry
 from .platform_audit_log import PlatformAuditLogEntry
 from .time_capsule import TimeCapsule, TimeCapsuleEntry
 from .family_moderation_settings import FamilyModerationSettings
 from .login_throttle import LoginThrottle
 from .user import User
+from .user_achievement import UserAchievement
+from .shopping import ShoppingItem, ShoppingList
+from .wishlist import WishlistItem
 
 __all__ = [
     "BudgetTransaction",
@@ -39,6 +43,7 @@ __all__ = [
     "CalendarEvent",
     "Family",
     "User",
+    "UserAchievement",
     "Membership",
     "Role",
     "Bot",
@@ -69,10 +74,14 @@ __all__ = [
     "MemberRole",
     "ChannelPermissionOverride",
     "ChatPermissionOverride",
+    "AccessRefresh",
     "AuditLogEntry",
     "PlatformAuditLogEntry",
     "TimeCapsule",
     "TimeCapsuleEntry",
     "FamilyModerationSettings",
     "LoginThrottle",
+    "WishlistItem",
+    "ShoppingList",
+    "ShoppingItem",
 ]

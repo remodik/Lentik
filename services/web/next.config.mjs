@@ -1,5 +1,10 @@
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Не зависим от lock-файлов родительских каталогов.
+  outputFileTracingRoot: dirname(fileURLToPath(import.meta.url)),
   output: "export",
   images: {
 	  unoptimized: true,

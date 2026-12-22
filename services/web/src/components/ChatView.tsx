@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createHistoryRecovery, mergeHistory } from "@/lib/chat-history";
 import { ChatDraft, draftKey } from "@/lib/chat-draft";
 export type { ChatDraft } from "@/lib/chat-draft";
 import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
+import { CallButton } from "./CallProvider";
 import Tooltip from "@/components/Tooltip";
 import {
   Clock as ClockIcon,
@@ -683,6 +685,8 @@ export default function ChatView({
   const router = useRouter();
   const [banTarget, setBanTarget] = useState<{ user_id: string; display_name: string } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const historyRef = useRef(messages);
+  useLayoutEffect(() => { historyRef.current = messages; }, [messages]);
   const [openModal, setOpenModal] = useState<{
     interactionId: string;
     messageId: string;
@@ -703,6 +707,7 @@ export default function ChatView({
   const setText = (value: string) => draft.edit({ text: value });
   const setReplyTo = (value: Message | null) => draft.edit({ replyTo: value });
   const [historyError, setHistoryError] = useState(false);
+  const [retryCatchUp, setRetryCatchUp] = useState<() => void>();
   const [attempt, setAttempt] = useState(0);
   const [newMessages, setNewMessages] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -715,7 +720,7 @@ export default function ChatView({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [emojiPickerForId, setEmojiPickerForId] = useState<string | null>(null);
   const [emojiPickerAnchorRect, setEmojiPickerAnchorRect] = useState<DOMRect | null>(null);
-  // Composer emoji picker (Discord-style) — inserts into the message text.
+  // Вставка эмодзи в текст сообщения.
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [composerEmojiAnchor, setComposerEmojiAnchor] = useState<DOMRect | null>(null);
   const [toolbarPlacement, setToolbarPlacement] = useState<Record<string, ToolbarPlacement>>({});
@@ -784,9 +789,10 @@ export default function ChatView({
   } = useUserPopover<UserMiniProfile>();
 
   const receiveMessage = useCallback((message: Message) => {
-    if (message.chat_id !== chat.id) return;
+    if (message.chat_id !== chat.id) return false;
     const normalized = normalizeMessage(message);
     setMessages((prev) => prev.some((m) => m.id === message.id) ? prev : [...prev, normalized]);
+    return true;
   }, [chat.id]);
 
   useLayoutEffect(() => {
@@ -840,6 +846,7 @@ export default function ChatView({
 
   const resolveAuthorDisplayName = useCallback(
     (message: Message) => {
+      if (message.system_event) return "Система";
       const isMine = message.author_id === me.id;
       const authorMember = message.author_id
         ? memberById.get(message.author_id)
@@ -898,6 +905,7 @@ export default function ChatView({
         (isMine ? me.username : "unknown");
 
       return {
+        user_id: message.author_id,
         display_name: resolveAuthorDisplayName(message),
         username,
         avatar_url: resolveAuthorAvatarUrl(message),
@@ -1095,7 +1103,11 @@ export default function ChatView({
   const latest = messages[messages.length - 1];
   useLayoutEffect(() => {
     const viewport = messagesViewportRef.current;
-    if (loading || !viewport || !latest || latest.id === lastMessageId.current) return;
+    if (loading || !viewport || !latest) return;
+    if (latest.id === lastMessageId.current) {
+      if (followLatest.current) viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
     const previous = lastMessageId.current;
     lastMessageId.current = latest.id;
     if (!previous || followLatest.current) {
@@ -1261,6 +1273,60 @@ export default function ChatView({
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
+    let recovery: ReturnType<typeof createHistoryRecovery> | undefined;
+    let catchUp: AbortController | undefined;
+    const deleted = new Set<string>();
+    type Update = (messages: Message[]) => Message[];
+    let pageUpdates: Update[] | undefined;
+
+    function applyLiveUpdate(update: Update) {
+      // Событие может относиться к сообщению, которое ещё в пути.
+      pageUpdates?.push(update);
+      setMessages(update);
+    }
+
+    async function restoreHistory() {
+      if (!isMounted || !recovery || catchUp) return;
+      setRetryCatchUp(undefined);
+      catchUp = new AbortController();
+      const { signal } = catchUp;
+      try {
+        await recovery.restore(
+          options => {
+            pageUpdates = [];
+            return getMessages(familyId, chat.id, { ...options, signal });
+          },
+          (rows, replace) => {
+            let missed = rows.filter(m => m.chat_id === chat.id).map(normalizeMessage);
+            for (const update of pageUpdates ?? []) missed = update(missed);
+            const removed = new Set(deleted);
+            setMessages(current => mergeHistory(current, missed, removed, replace));
+          },
+          signal,
+        );
+        if (signal.aborted) return;
+        recovery = undefined;
+        deleted.clear();
+      } catch (error) {
+        if (!signal.aborted) {
+          console.error("Не удалось восстановить историю чата", error);
+          setRetryCatchUp(() => restoreHistory);
+        }
+      } finally {
+        if (!signal.aborted) clearCatchUp();
+      }
+    }
+
+    function clearCatchUp() {
+      catchUp = undefined;
+      pageUpdates = undefined;
+    }
+
+    function cancelCatchUp() {
+      catchUp?.abort();
+      clearCatchUp();
+      setRetryCatchUp(undefined);
+    }
 
     function clearTimers() {
       if (pingInterval) {
@@ -1284,6 +1350,8 @@ export default function ChatView({
       ws.onopen = () => {
         if (!isMounted) return;
 
+        if (recovery) void restoreHistory();
+
         pingInterval = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) {
             ws.send("ping");
@@ -1298,9 +1366,10 @@ export default function ChatView({
           const d = JSON.parse(e.data);
 
           if (d.type === "new_message") {
-            receiveMessage(d.message as Message);
+            const message = d.message as Message;
+            if (receiveMessage(message)) recovery?.received(message);
           } else if (d.type === "message_edited") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((m) =>
                 m.id === d.message.id
                   ? {
@@ -1315,9 +1384,10 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "message_deleted") {
+            if (recovery) deleted.add(d.message_id);
             setMessages((p) => p.filter((m) => m.id !== d.message_id));
           } else if (d.type === "reaction_added") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((message) =>
                 message.id === d.message_id
                   ? appendReactionToMessage(message, d.emoji, d.user_id)
@@ -1325,7 +1395,7 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "reaction_removed") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((message) =>
                 message.id === d.message_id
                   ? removeReactionFromMessage(message, d.emoji, d.user_id)
@@ -1345,7 +1415,7 @@ export default function ChatView({
             if (!userId || messageIds.length === 0) return;
 
             const affected = new Set(messageIds);
-            setMessages((prev) =>
+            applyLiveUpdate((prev) =>
               prev.map((message) => {
                 if (!affected.has(message.id)) return message;
                 const readers = message.readers ?? [];
@@ -1393,6 +1463,9 @@ export default function ChatView({
       ws.onclose = () => {
         if (!isMounted) return;
 
+        // При повторном разрыве продолжаем от исходной границы.
+        recovery ??= createHistoryRecovery(historyRef.current);
+        cancelCatchUp();
         clearTimers();
 
         reconnectTimeout = setTimeout(() => {
@@ -1411,6 +1484,7 @@ export default function ChatView({
 
     return () => {
       isMounted = false;
+      cancelCatchUp();
       clearTimers();
       try {
         ws?.close();
@@ -1863,7 +1937,18 @@ export default function ChatView({
       setEditingId(null);
       setEditText("");
     } catch (e) {
-      console.error("editMessage failed", e);
+      // Раньше ошибка молча уходила в console — правка «не сохранялась» без
+      // объяснения. Показываем причину и оставляем поле открытым для повтора.
+      const message = e instanceof Error ? e.message : "Не удалось сохранить изменения";
+      const statusCode = (e as { status?: number })?.status;
+      if (statusCode === undefined || statusCode >= 500) {
+        console.error("editMessage failed", e);
+      }
+      void notify({
+        title: statusCode === 422 ? "Изменение отклонено" : "Не удалось сохранить",
+        description: message,
+        tone: "danger",
+      });
     }
   }
 
@@ -2028,8 +2113,10 @@ export default function ChatView({
             />
             <span className="truncate">{headerPresence.label}</span>
           </p>
+          <CallButton chatId={chat.id} banner />
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <CallButton chatId={chat.id} />
           <button
             type="button"
             onClick={() => {
@@ -2198,6 +2285,15 @@ export default function ChatView({
                 </p>
               </div>
             </div>
+          </button>
+        </div>
+      )}
+
+      {retryCatchUp && (
+        <div role="alert" className="flex items-center flex-wrap gap-2 px-4 py-2 text-[color:var(--warning-fg-bold)]">
+          Часть сообщений не загрузилась.
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={retryCatchUp}>
+            Повторить
           </button>
         </div>
       )}
@@ -3043,6 +3139,7 @@ export default function ChatView({
       )}
 
       <UserMiniProfilePopover
+        familyId={familyId}
         user={popoverUser}
         anchorRect={popoverAnchorRect}
         popoverRef={popoverRef}

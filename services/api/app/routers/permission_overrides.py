@@ -7,7 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete as sa_delete, select
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -28,6 +29,7 @@ from app.models.permission_override import (
 )
 from app.models.role import FamilyRole
 from app.models.user import User
+from app.services.access_refresh import commit_access_change
 from app.services.audit import log_action
 from app.services.family import require_membership
 from app.services.roles import (
@@ -263,6 +265,13 @@ async def _list_overrides(
     return [_item(row) for row in rows]
 
 
+async def _commit_override(db: AsyncSession, family_id: UUID, scope_type: ScopeType) -> None:
+    if scope_type == "chat":
+        await commit_access_change(db, family_id)
+    else:
+        await db.commit()
+
+
 async def _upsert_override(
     *,
     family_id: UUID,
@@ -311,7 +320,7 @@ async def _upsert_override(
                     subject_id=subject_id,
                 ),
             )
-            await db.commit()
+            await _commit_override(db, family_id, scope_type)
         return OverrideItem(
             subject_type=subject_type,
             role_id=subject_id if subject_type == "role" else None,
@@ -355,7 +364,7 @@ async def _upsert_override(
             deny=body.deny,
         ),
     )
-    await db.commit()
+    await _commit_override(db, family_id, scope_type)
     return _item(existing)
 
 
@@ -400,7 +409,7 @@ async def _delete_override(
             subject_id=subject_id,
         ),
     )
-    await db.commit()
+    await _commit_override(db, family_id, scope_type)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

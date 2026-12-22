@@ -13,13 +13,16 @@ class CapsuleCreate(BaseModel):
     unlock_at: datetime
 
 
-class CapsuleEntryOut(BaseModel):
+class CapsuleSealedEntryOut(BaseModel):
     id: uuid.UUID
+    created_at: datetime
+
+
+class CapsuleEntryOut(CapsuleSealedEntryOut):
     author_id: uuid.UUID | None
     author_display_name: str | None = None
     text: str
     attachments: list[dict] = []
-    created_at: datetime
 
 
 class CapsuleRow(BaseModel):
@@ -37,9 +40,10 @@ class CapsuleRow(BaseModel):
 
 
 class CapsuleDetail(CapsuleRow):
-    """Детально. ``entries`` отдаются по гейту: до открытия — только свои."""
+    """До открытия доступны только метаданные собственных записей."""
 
     entries: list[CapsuleEntryOut] = []
+    your_sealed_entries: list[CapsuleSealedEntryOut] = []
 
 
 class CapsuleEntryCreateResult(BaseModel):

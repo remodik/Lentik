@@ -10,16 +10,19 @@ import { TOKEN_KEY } from "../api/client";
 import { getMe } from "../api/me";
 import {
   login as apiLogin,
+  verifyLogin as apiVerifyLogin,
   register as apiRegister,
   logout as apiLogout,
 } from "../api/auth";
-import type { Me } from "../api/types";
+import { startPushRegistration, stopPushRegistration } from "../push";
+import type { Me, TwoFactorChallenge } from "../api/types";
 
 interface AuthContextValue {
   user: Me | null;
   token: string | null;
   loading: boolean;
-  login: (username: string, pin: string) => Promise<void>;
+  login: (username: string, pin: string) => Promise<TwoFactorChallenge | null>;
+  verifyLogin: (challengeToken: string, code: string) => Promise<void>;
   register: (username: string, display_name: string, pin: string, birthday: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<Me | null>>;
@@ -47,6 +50,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void checkAuth();
   }, []);
 
+  const signedInUserId = user?.id;
+  useEffect(() => {
+    if (signedInUserId) return startPushRegistration();
+  }, [signedInUserId]);
+
   const checkAuth = async () => {
     try {
       const stored = await SecureStore.getItemAsync(TOKEN_KEY);
@@ -62,21 +70,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const finishSignIn = async (accessToken: string | null) => {
+    const storedToken = await persistToken(accessToken);
+    const me = await getMe();
+    setToken(storedToken);
+    setUser(me.data);
+  };
+
   const login = async (username: string, pin: string) => {
     const { data } = await apiLogin(username, pin);
-    setToken(await persistToken(data.access_token));
-    const me = await getMe();
-    setUser(me.data);
+    if (data.requires_2fa) return data;
+    await finishSignIn(data.access_token);
+    return null;
+  };
+
+  const verifyLogin = async (challengeToken: string, code: string) => {
+    const { data } = await apiVerifyLogin(challengeToken, code);
+    if (!data.access_token) throw new Error("Сервер не вернул токен входа");
+    await finishSignIn(data.access_token);
   };
 
   const register = async (username: string, display_name: string, pin: string, birthday: string) => {
     const { data } = await apiRegister(username, display_name, pin, birthday);
-    setToken(await persistToken(data.access_token));
-    const me = await getMe();
-    setUser(me.data);
+    await finishSignIn(data.access_token);
   };
 
   const logout = async () => {
+    await stopPushRegistration().catch(() => {});
     try {
       await apiLogout();
     } catch {}
@@ -87,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, token, loading, login, register, logout, setUser }}
+      value={{ user, token, loading, login, verifyLogin, register, logout, setUser }}
     >
       {children}
     </AuthContext.Provider>

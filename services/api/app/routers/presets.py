@@ -104,7 +104,7 @@ async def _create_bot_identity(
     bot_user = User(
         username=username,
         display_name=meta.default_display_name,
-        password_hash=hash_pin(secrets.token_hex(16)),
+        password_hash=await hash_pin(secrets.token_hex(16)),
         is_bot=True,
     )
     db.add(bot_user)

@@ -26,6 +26,7 @@ from app.models.user import User
 from app.schemas.bots import BotCreate, BotResponse, BotWithToken
 from app.services.audit import log_action
 from app.services.roles import assign_default_roles_on_join, require_family_perm
+from app.ws.manager import ws_manager
 
 router = APIRouter(prefix="/families/{family_id}/bots", tags=["bots"])
 
@@ -115,7 +116,7 @@ async def create_bot(
     bot_user = User(
         username=username,
         display_name=body.display_name.strip(),
-        password_hash=hash_pin(secrets.token_hex(16)),
+        password_hash=await hash_pin(secrets.token_hex(16)),
         is_bot=True,
     )
     db.add(bot_user)
@@ -177,6 +178,7 @@ async def regenerate_token(
     )
     await db.commit()
     await db.refresh(bot)
+    await ws_manager.force_logout_user(bot_user.id)
 
     return BotWithToken(**_to_response(bot, bot_user).model_dump(), token=raw_token)
 
@@ -202,5 +204,7 @@ async def delete_bot(
     )
     # Удаляем identity-пользователя бота: membership/роли удаляются каскадом,
     # прошлые сообщения бота остаются (Message.author_id = SET NULL).
+    bot_user_id = bot_user.id
     await db.delete(bot_user)
     await db.commit()
+    await ws_manager.force_logout_user(bot_user_id)

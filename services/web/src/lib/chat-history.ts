@@ -20,10 +20,13 @@ function waitForRetry(delay: number, signal?: AbortSignal) {
 export async function catchUpHistory(
   existing: Message[],
   load: (options: { limit: number; beforeId?: string }) => Promise<Message[]>,
-  onPage: (page: Message[]) => void,
+  onPage: (page: Message[], replace: ReadonlySet<string>) => void,
   signal?: AbortSignal,
+  partial = new Set<string>(),
 ) {
   const known = new Set(existing.map(message => message.id));
+  // Сверяем только страницы прерванной попытки. Живые сообщения вне них сохраняем.
+  const unconfirmed = new Set(partial);
   const cursors = new Set<string>();
   let beforeId: string | undefined;
   let retries = 0;
@@ -44,8 +47,21 @@ export async function catchUpHistory(
     retries = 0;
     const overlap = page.findLastIndex(message => known.has(message.id));
     if (page.length && cursors.has(page[0].id)) throw new Error("Повторился курсор истории чата");
-    if (overlap + 1 < page.length) onPage(page.slice(overlap + 1));
-    if (overlap >= 0 || page.length < PAGE_SIZE) return;
+    const missed = page.slice(overlap + 1);
+    if (missed.length) {
+      const replace = new Set<string>();
+      for (const { id } of missed) {
+        if (unconfirmed.delete(id)) replace.add(id);
+        partial.add(id);
+      }
+      onPage(missed, replace);
+    }
+    if (overlap >= 0 || page.length < PAGE_SIZE) {
+      // Отсутствие сообщения подтверждено только после обхода всего пропуска.
+      if (unconfirmed.size) onPage([], unconfirmed);
+      partial.clear();
+      return;
+    }
     beforeId = page[0].id;
     cursors.add(beforeId);
   }
@@ -57,7 +73,10 @@ function submillisecond(timestamp: string) {
   return (timestamp.match(/\.(\d+)/)?.[1] ?? "").slice(3, 6).padEnd(3, "0");
 }
 
-export function mergeHistory(current: Message[], missed: Message[], deleted: Set<string>) {
+export function mergeHistory(
+  current: Message[], missed: Message[], deleted: Set<string>, replace?: ReadonlySet<string>,
+) {
+  if (replace?.size) current = current.filter(message => !replace.has(message.id));
   const known = new Set(current.map(message => message.id));
   const added = missed.filter(message => {
     if (known.has(message.id) || deleted.has(message.id)) return false;

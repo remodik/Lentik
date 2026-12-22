@@ -8,6 +8,11 @@ function history(count) {
   }));
 }
 
+function pageOf(rows, { limit, beforeId }) {
+  const end = beforeId ? rows.findIndex(m => m.id === beforeId) : rows.length;
+  return rows.slice(Math.max(0, end - limit), end);
+}
+
 for (const gap of [51, 125]) {
   test("После переподключения восстановлены все сообщения, пропущено " + gap, async () => {
     const rows = history(200 + gap);
@@ -16,8 +21,7 @@ for (const gap of [51, 125]) {
     const missed = [];
     await catchUpHistory(known, async ({ limit, beforeId }) => {
       calls.push(beforeId);
-      const end = beforeId ? rows.findIndex(m => m.id === beforeId) : rows.length;
-      return rows.slice(Math.max(0, end - limit), end);
+      return pageOf(rows, { limit, beforeId });
     }, page => missed.unshift(...page));
     assert.deepEqual(missed.map(m => m.id), rows.slice(200).map(m => m.id));
     assert.equal(calls.length, Math.ceil((gap + 1) / 50));
@@ -59,8 +63,7 @@ test("Ошибка второй страницы сохраняет первые
       assert.deepEqual(current.slice(1), rows.slice(-50));
       throw Object.assign(Error("Сервис временно недоступен"), { status: 503 });
     }
-    const end = beforeId ? rows.findIndex(m => m.id === beforeId) : rows.length;
-    return rows.slice(Math.max(0, end - limit), end);
+    return pageOf(rows, { limit, beforeId });
   }, page => { current = mergeHistory(current, page, new Set()); });
   assert.deepEqual(requests, [undefined, "076", "076", "026"]);
   assert.deepEqual(current, rows);
@@ -110,4 +113,39 @@ test("После отключения сокета повторный запро
   controller.abort();
   await loading;
   assert.equal(calls, 1);
+});
+
+test("Второй обрыв связи — сверяем частичную историю с сервером и сохраняем живые события", async () => {
+  const rows = history(126);
+  const snapshot = [rows[0]];
+  const partial = new Set();
+  const controller = new AbortController();
+  let current = snapshot;
+  const apply = (page, replace) => {
+    current = mergeHistory(current, page, new Set(), replace);
+  };
+  await catchUpHistory(snapshot, async options => {
+    if (options.beforeId) controller.abort();
+    return pageOf(rows, options);
+  }, apply, controller.signal, partial);
+  assert.equal(current.length, 51);
+
+  const server = rows.filter(m => m.id !== "120").map(m =>
+    m.id === "121" ? { ...m, text: "Исправлено" } : m);
+  const live = { ...rows[125], id: "126", text: "Новое" };
+  current = [...current, live];
+  await catchUpHistory(snapshot, async options => {
+    if (options.beforeId) current = current.map(m =>
+      m.id === "121" ? { ...m, text: "Правка из WebSocket" } : m);
+    return pageOf(server, options);
+  }, (page, replace) => {
+    apply(page, replace);
+    if (page.some(m => m.id === "121"))
+      assert.equal(current.find(m => m.id === "121").text, "Исправлено");
+  }, undefined, partial);
+  assert.equal(current.length, server.length + 1);
+  assert.equal(current.some(m => m.id === "120"), false);
+  assert.equal(current.find(m => m.id === "121").text, "Правка из WebSocket");
+  assert.equal(current.at(-1), live);
+  assert.equal(partial.size, 0);
 });

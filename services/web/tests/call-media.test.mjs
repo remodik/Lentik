@@ -38,6 +38,16 @@ function setup(t) {
   return { media, peers, sent, track, browser };
 }
 
+function prepareSwitch(track, browser) {
+  const next = { ...track };
+  browser.navigator.mediaDevices.getUserMedia = async () => ({
+    getAudioTracks: () => [next], getTracks: () => [next],
+  });
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  return { next, started, finish };
+}
+
 test("Отзыв доступа закрывает соединение и останавливает отложенную отправку сигнала", async t => {
   const { media, peers, sent, track } = setup(t);
   await media.microphone();
@@ -56,12 +66,7 @@ test("Выключение звука во время смены микрофо�
   t.after(() => media.close());
   await media.microphone();
   media.join([], ["peer"]);
-  const next = { ...track };
-  browser.navigator.mediaDevices.getUserMedia = async () => ({
-    getAudioTracks: () => [next], getTracks: () => [next],
-  });
-  const started = Promise.withResolvers();
-  const finish = Promise.withResolvers();
+  const { next, started, finish } = prepareSwitch(track, browser);
   peers[0].getSenders = () => [{
     replaceTrack(input) {
       started.resolve(input);
@@ -87,12 +92,7 @@ for (const fail of [false, true]) {
     t.after(() => media.close());
     await media.microphone();
     media.join([], ["first"]);
-    const next = { ...track };
-    browser.navigator.mediaDevices.getUserMedia = async () => ({
-      getAudioTracks: () => [next], getTracks: () => [next],
-    });
-    const started = Promise.withResolvers();
-    const finish = Promise.withResolvers();
+    const { next, started, finish } = prepareSwitch(track, browser);
     peers[0].sender.replaceTrack = async function (input) {
       if (input === next) {
         started.resolve();
@@ -117,4 +117,38 @@ for (const fail of [false, true]) {
     }
     assert.equal((fail ? next : track).stopped, true);
   });
+}
+
+for (const duringRollback of [false, true]) {
+  test("Выход участника не блокирует " + (duringRollback ? "откат микрофона" : "смену микрофона"),
+    { timeout: 1500 }, async t => {
+      const { media, peers, track, browser } = setup(t);
+      t.after(() => media.close());
+      await media.microphone();
+      media.join([], ["leaving", "failure", "remaining"]);
+      const { next, started, finish } = prepareSwitch(track, browser);
+      peers[0].sender.replaceTrack = async input => {
+        if (input === (duringRollback ? track : next)) {
+          started.resolve();
+          await new Promise(() => {}); // Закрытое соединение не завершает replaceTrack.
+        }
+      };
+      peers[1].sender.replaceTrack = async input => {
+        if (input === next) {
+          await finish.promise;
+          throw Error("Ошибка замены");
+        }
+      };
+      const switching = media.microphone("second");
+      await new Promise(resolve => setImmediate(resolve));
+      media.negotiate("joining");
+      if (duringRollback) finish.resolve();
+      await started.promise;
+      media.remove("leaving");
+      finish.resolve();
+      await assert.rejects(switching, /Ошибка замены/);
+      assert.equal(next.stopped, true);
+      assert.equal(peers[2].sender.track, track);
+      assert.equal(peers[3].sender.track, track);
+    });
 }

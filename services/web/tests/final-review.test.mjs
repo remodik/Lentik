@@ -29,8 +29,9 @@ function load(file, dependencies = {}) {
   return exports;
 }
 
-async function inviteForm(t, api, requests) {
-  const { default: Onboarding } = load("app/onboarding/page.tsx", {
+async function authForm(t, page, api, requests) {
+  const { default: Form } = load(page, {
+    "next/link": "a",
     "next/navigation": {
       useSearchParams: () => new URLSearchParams("token=family-invite"),
       useRouter: () => ({ push: path => requests.push(path) }),
@@ -45,6 +46,15 @@ async function inviteForm(t, api, requests) {
     "@/lib/api": api,
     "@/app/login/usePinLogin": load("app/login/usePinLogin.ts", { "@/lib/api": api, "@/lib/pin": pin }),
   });
+  let tree;
+  await act(async () => { tree = create(React.createElement(Form)); });
+  t.after(() => act(() => tree.unmount()));
+  const submit = () => act(async () => tree.root.findByType("form").props.onSubmit({ preventDefault() {} }));
+  const change = (id, value) => act(() => tree.root.find(node => node.type === "input" && node.props.id === id).props.onChange({ target: { value } }));
+  return { tree, submit, change };
+}
+
+async function inviteForm(t, api, requests) {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true, value: { setItem: (key, value) => requests.push([key, value]) },
@@ -53,11 +63,7 @@ async function inviteForm(t, api, requests) {
     if (storage) Object.defineProperty(globalThis, "localStorage", storage);
     else delete globalThis.localStorage;
   });
-  let tree;
-  await act(async () => { tree = create(React.createElement(Onboarding)); });
-  t.after(() => act(() => tree.unmount()));
-  const submit = () => act(async () => tree.root.findByType("form").props.onSubmit({ preventDefault() {} }));
-  const change = (id, value) => act(() => tree.root.findAllByType("input").find(field => field.props.id === id).props.onChange({ target: { value } }));
+  const { tree, submit, change } = await authForm(t, "app/onboarding/page.tsx", api, requests);
   act(() => tree.root.findAllByProps({ name: "account" })[1].props.onChange());
   change("username", "tester");
   return { tree, submit, change };
@@ -163,26 +169,14 @@ test("Обычный вход использует тот же второй фа
     twoFactorApi: { verify: async (token, code) => requests.push([token, code]) },
     getMyFamilies: async () => [],
   };
-  const { default: Login } = load("app/login/page.tsx", {
-    "next/navigation": { useRouter: () => ({ push: path => requests.push(path) }) },
-    "next/link": "a",
-    "@/lib/api": api,
-    "@/components/PinInput": "pin-field",
-    "@/components/SecondFactorInput": load("components/SecondFactorInput.tsx"),
-    "@/app/login/useAuthError": load("app/login/useAuthError.ts"),
-    "@/app/login/usePinLogin": load("app/login/usePinLogin.ts", { "@/lib/api": api, "@/lib/pin": pin }),
-  });
-  let tree;
-  await act(async () => { tree = create(React.createElement(Login)); });
-  t.after(() => act(() => tree.unmount()));
-  const submit = () => act(async () => tree.root.findByType("form").props.onSubmit({ preventDefault() {} }));
+  const { tree, submit, change } = await authForm(t, "app/login/page.tsx", api, requests);
+  change("username", " tester ");
   act(() => {
-    tree.root.findByProps({ id: "username" }).props.onChange({ target: { value: " tester " } });
     tree.root.findByType("pin-field").props.onChange("0123");
   });
   await submit();
   assert.deepEqual(requests, [["tester", "0123"]]);
-  act(() => tree.root.findByType("input").props.onChange({ target: { value: "012345" } }));
+  change("second-factor-code", "012345");
   await submit();
   assert.deepEqual(requests, [["tester", "0123"], ["request", "012345"], "/onboarding"]);
 });

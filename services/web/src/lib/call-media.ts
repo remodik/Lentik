@@ -4,6 +4,7 @@ export type Signal =
 
 type Peer = {
   pc: RTCPeerConnection;
+  lifetime: AbortController;
   pending: RTCIceCandidateInit[];
   queue: Promise<void>;
 };
@@ -74,8 +75,22 @@ export class CallMedia {
     return ids;
   }
 
-  private senders() {
-    return Array.from(this.peers.values()).flatMap(({ pc }) => pc.getSenders());
+  private replaceTrackForAll(track: MediaStreamTrack) {
+    return Promise.allSettled(Array.from(this.peers.values(), async ({ pc, lifetime }) => {
+      // После close() браузер может оставить replaceTrack незавершённым.
+      // Ждём только до удаления именно этого соединения, даже при повторном входе.
+      const { signal } = lifetime;
+      let onLeave: () => void;
+      const left = new Promise<void>(resolve => {
+        onLeave = resolve;
+        signal.addEventListener("abort", onLeave, { once: true });
+      });
+      try {
+        await Promise.race([left, Promise.all(pc.getSenders().map(s => s.replaceTrack(track)))]);
+      } finally {
+        signal.removeEventListener("abort", onLeave!);
+      }
+    }));
   }
 
   async microphone(deviceId?: string) {
@@ -98,7 +113,7 @@ export class CallMedia {
     const previous = this.stream;
     try {
       // Дожидаемся всех отправителей, чтобы поздняя замена не отменила откат.
-      const results = await Promise.allSettled(this.senders().map(sender => sender.replaceTrack(track)));
+      const results = await this.replaceTrackForAll(track);
       const failed = results.find(result => result.status === "rejected");
       if (failed) throw failed.reason;
       if (this.closed) {
@@ -117,7 +132,7 @@ export class CallMedia {
       track.stop();
       if (previous && !this.closed) {
         const original = previous.getAudioTracks()[0];
-        await Promise.allSettled(this.senders().map(sender => sender.replaceTrack(original)));
+        await this.replaceTrackForAll(original);
       }
       throw e;
     } finally {
@@ -133,7 +148,9 @@ export class CallMedia {
   }
 
   remove(id: string) {
-    this.peers.get(id)?.pc.close();
+    const peer = this.peers.get(id);
+    peer?.lifetime.abort();
+    peer?.pc.close();
     this.peers.delete(id);
     this.unwatch(id);
   }
@@ -142,7 +159,7 @@ export class CallMedia {
     const existing = this.peers.get(id);
     if (existing) return existing;
     const pc = new RTCPeerConnection({ iceServers: this.servers });
-    const peer: Peer = { pc, pending: [], queue: Promise.resolve() };
+    const peer: Peer = { pc, lifetime: new AbortController(), pending: [], queue: Promise.resolve() };
     this.peers.set(id, peer);
     const current = () => this.peers.get(id) === peer;
     pc.onicecandidate = ({ candidate }) => {

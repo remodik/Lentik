@@ -1275,6 +1275,7 @@ export default function ChatView({
     let messagesAtDisconnect: Message[] | undefined;
     let catchUp: AbortController | undefined;
     const deleted = new Set<string>();
+    const partial = new Set<string>();
     type Update = (messages: Message[]) => Message[];
     let pageUpdates: Update[] | undefined;
 
@@ -1296,13 +1297,14 @@ export default function ChatView({
             pageUpdates = [];
             return getMessages(familyId, chat.id, { ...options, signal });
           },
-          rows => {
+          (rows, replace) => {
             let missed = rows.filter(m => m.chat_id === chat.id).map(normalizeMessage);
             for (const update of pageUpdates ?? []) missed = update(missed);
             const removed = new Set(deleted);
-            setMessages(current => mergeHistory(current, missed, removed));
+            setMessages(current => mergeHistory(current, missed, removed, replace));
           },
           signal,
+          partial,
         );
         if (signal.aborted) return;
         messagesAtDisconnect = undefined;
@@ -1313,17 +1315,18 @@ export default function ChatView({
           setRetryCatchUp(() => restoreHistory);
         }
       } finally {
-        if (!signal.aborted) {
-          catchUp = undefined;
-          pageUpdates = undefined;
-        }
+        if (!signal.aborted) clearCatchUp();
       }
+    }
+
+    function clearCatchUp() {
+      catchUp = undefined;
+      pageUpdates = undefined;
     }
 
     function cancelCatchUp() {
       catchUp?.abort();
-      catchUp = undefined;
-      pageUpdates = undefined;
+      clearCatchUp();
       setRetryCatchUp(undefined);
     }
 

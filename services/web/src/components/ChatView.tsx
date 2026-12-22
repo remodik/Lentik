@@ -707,6 +707,7 @@ export default function ChatView({
   const setText = (value: string) => draft.edit({ text: value });
   const setReplyTo = (value: Message | null) => draft.edit({ replyTo: value });
   const [historyError, setHistoryError] = useState(false);
+  const [retryCatchUp, setRetryCatchUp] = useState<() => void>();
   const [attempt, setAttempt] = useState(0);
   const [newMessages, setNewMessages] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1101,7 +1102,11 @@ export default function ChatView({
   const latest = messages[messages.length - 1];
   useLayoutEffect(() => {
     const viewport = messagesViewportRef.current;
-    if (loading || !viewport || !latest || latest.id === lastMessageId.current) return;
+    if (loading || !viewport || !latest) return;
+    if (latest.id === lastMessageId.current) {
+      if (followLatest.current) viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
     const previous = lastMessageId.current;
     lastMessageId.current = latest.id;
     if (!previous || followLatest.current) {
@@ -1267,24 +1272,59 @@ export default function ChatView({
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
-    let disconnectedAt: Message[] | undefined;
+    let messagesAtDisconnect: Message[] | undefined;
     let catchUp: AbortController | undefined;
-    let deleted = new Set<string>();
+    const deleted = new Set<string>();
+    type Update = (messages: Message[]) => Message[];
+    let pageUpdates: Update[] | undefined;
 
-    async function restoreHistory(snapshot: Message[], signal: AbortSignal) {
+    function applyLiveUpdate(update: Update) {
+      // Событие может относиться к сообщению, которое ещё в пути.
+      pageUpdates?.push(update);
+      setMessages(update);
+    }
+
+    async function restoreHistory() {
+      if (!isMounted || !messagesAtDisconnect || catchUp) return;
+      setRetryCatchUp(undefined);
+      catchUp = new AbortController();
+      const { signal } = catchUp;
       try {
-        const rows = await catchUpHistory(snapshot, options =>
-          getMessages(familyId, chat.id, { ...options, signal }),
+        await catchUpHistory(
+          messagesAtDisconnect,
+          options => {
+            pageUpdates = [];
+            return getMessages(familyId, chat.id, { ...options, signal });
+          },
+          rows => {
+            let missed = rows.filter(m => m.chat_id === chat.id).map(normalizeMessage);
+            for (const update of pageUpdates ?? []) missed = update(missed);
+            const removed = new Set(deleted);
+            setMessages(current => mergeHistory(current, missed, removed));
+          },
+          signal,
         );
         if (signal.aborted) return;
-        const missed = rows.filter(m => m.chat_id === chat.id).map(normalizeMessage);
-        const removed = deleted;
-        setMessages(current => mergeHistory(current, missed, removed));
-        disconnectedAt = undefined;
-        deleted = new Set();
+        messagesAtDisconnect = undefined;
+        deleted.clear();
       } catch (error) {
-        if (!signal.aborted) console.error("Не удалось восстановить историю чата", error);
+        if (!signal.aborted) {
+          console.error("Не удалось восстановить историю чата", error);
+          setRetryCatchUp(() => restoreHistory);
+        }
+      } finally {
+        if (!signal.aborted) {
+          catchUp = undefined;
+          pageUpdates = undefined;
+        }
       }
+    }
+
+    function cancelCatchUp() {
+      catchUp?.abort();
+      catchUp = undefined;
+      pageUpdates = undefined;
+      setRetryCatchUp(undefined);
     }
 
     function clearTimers() {
@@ -1309,10 +1349,7 @@ export default function ChatView({
       ws.onopen = () => {
         if (!isMounted) return;
 
-        if (disconnectedAt) {
-          catchUp = new AbortController();
-          void restoreHistory(disconnectedAt, catchUp.signal);
-        }
+        if (messagesAtDisconnect) void restoreHistory();
 
         pingInterval = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) {
@@ -1330,7 +1367,7 @@ export default function ChatView({
           if (d.type === "new_message") {
             receiveMessage(d.message as Message);
           } else if (d.type === "message_edited") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((m) =>
                 m.id === d.message.id
                   ? {
@@ -1345,10 +1382,10 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "message_deleted") {
-            if (disconnectedAt) deleted.add(d.message_id);
+            if (messagesAtDisconnect) deleted.add(d.message_id);
             setMessages((p) => p.filter((m) => m.id !== d.message_id));
           } else if (d.type === "reaction_added") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((message) =>
                 message.id === d.message_id
                   ? appendReactionToMessage(message, d.emoji, d.user_id)
@@ -1356,7 +1393,7 @@ export default function ChatView({
               ),
             );
           } else if (d.type === "reaction_removed") {
-            setMessages((p) =>
+            applyLiveUpdate((p) =>
               p.map((message) =>
                 message.id === d.message_id
                   ? removeReactionFromMessage(message, d.emoji, d.user_id)
@@ -1376,7 +1413,7 @@ export default function ChatView({
             if (!userId || messageIds.length === 0) return;
 
             const affected = new Set(messageIds);
-            setMessages((prev) =>
+            applyLiveUpdate((prev) =>
               prev.map((message) => {
                 if (!affected.has(message.id)) return message;
                 const readers = message.readers ?? [];
@@ -1425,8 +1462,8 @@ export default function ChatView({
         if (!isMounted) return;
 
         // При повторном разрыве продолжаем от исходной границы.
-        disconnectedAt ??= historyRef.current;
-        catchUp?.abort();
+        messagesAtDisconnect ??= historyRef.current;
+        cancelCatchUp();
         clearTimers();
 
         reconnectTimeout = setTimeout(() => {
@@ -1445,7 +1482,7 @@ export default function ChatView({
 
     return () => {
       isMounted = false;
-      catchUp?.abort();
+      cancelCatchUp();
       clearTimers();
       try {
         ws?.close();
@@ -2246,6 +2283,15 @@ export default function ChatView({
                 </p>
               </div>
             </div>
+          </button>
+        </div>
+      )}
+
+      {retryCatchUp && (
+        <div role="alert" className="flex items-center flex-wrap gap-2 px-4 py-2 text-[color:var(--warning-fg-bold)]">
+          Часть сообщений не загрузилась.
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={retryCatchUp}>
+            Повторить
           </button>
         </div>
       )}

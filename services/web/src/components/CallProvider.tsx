@@ -220,6 +220,10 @@ export function CallProvider({
   }
 
   useEffect(() => {
+    function dismissIncoming(callId: string) {
+      setIncoming((old) => old?.call_id === callId ? undefined : old);
+    }
+
     function receive(event: Event) {
       switch (event.type) {
         case "call:offline":
@@ -258,15 +262,11 @@ export function CallProvider({
             media.current?.negotiate(event.from_user_id, event.data);
           return;
         case "call:declined":
-          setIncoming((old) =>
-            old?.call_id === event.call_id ? undefined : old,
-          );
+          dismissIncoming(event.call_id);
           return;
         case "call:ended":
           setList((old) => old.filter((c) => c.call_id !== event.call_id));
-          setIncoming((old) =>
-            old?.call_id === event.call_id ? undefined : old,
-          );
+          dismissIncoming(event.call_id);
           if (
             current.current === event.call_id ||
             pending.current === event.call_id
@@ -293,7 +293,7 @@ export function CallProvider({
         case "call:participant_left":
         case "call:participant_joined":
           if (event.type === "call:participant_joined" && event.user_id === self) {
-            setIncoming((old) => old?.call_id === event.call_id ? undefined : old);
+            dismissIncoming(event.call_id);
             if (pending.current === event.call_id) reset();
           } else if (current.current === event.call_id) {
             media.current?.remove(event.user_id);

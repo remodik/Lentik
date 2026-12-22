@@ -28,7 +28,7 @@ export class CallMedia {
     { source: MediaStreamAudioSourceNode; meter: AnalyserNode }
   >();
   private stream?: MediaStream;
-  private pendingTrack?: MediaStreamTrack;
+  private pendingStream?: MediaStream;
   private servers: RTCIceServer[] = [];
   private closed = false;
   muted = false;
@@ -74,6 +74,10 @@ export class CallMedia {
     return ids;
   }
 
+  private senders() {
+    return Array.from(this.peers.values()).flatMap(({ pc }) => pc.getSenders());
+  }
+
   async microphone(deviceId?: string) {
     const next = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -89,42 +93,43 @@ export class CallMedia {
       return;
     }
     // Пока replaceTrack выполняется, разные участники могут слышать разные треки.
-    this.pendingTrack = track;
+    this.pendingStream = next;
     track.enabled = !this.muted;
     const previous = this.stream;
-    const senders = Array.from(this.peers.values()).flatMap(({ pc }) =>
-      pc.getSenders(),
-    );
     try {
-      await Promise.all(senders.map((sender) => sender.replaceTrack(track)));
+      // Дожидаемся всех отправителей, чтобы поздняя замена не отменила откат.
+      const results = await Promise.allSettled(this.senders().map(sender => sender.replaceTrack(track)));
+      const failed = results.find(result => result.status === "rejected");
+      if (failed) throw failed.reason;
       if (this.closed) {
         track.stop();
         return;
       }
-      this.stream = next;
       this.watch(this.self, next);
+      this.stream = next;
       previous?.getTracks().forEach((t) => t.stop());
       track.onended = () =>
         this.report("Микрофон отключён. Выберите другое устройство.");
       return track.getSettings().deviceId;
     } catch (e) {
+      // За время замены могли подключиться новые собеседники. Откатываем и их.
+      this.pendingStream = undefined;
       track.stop();
-      if (previous)
-        await Promise.allSettled(
-          senders.map((s) => s.replaceTrack(previous.getAudioTracks()[0])),
-        );
+      if (previous && !this.closed) {
+        const original = previous.getAudioTracks()[0];
+        await Promise.allSettled(this.senders().map(sender => sender.replaceTrack(original)));
+      }
       throw e;
     } finally {
-      this.pendingTrack = undefined;
+      this.pendingStream = undefined;
     }
   }
 
   mute(muted: boolean) {
     this.muted = muted;
-    if (this.pendingTrack) this.pendingTrack.enabled = !muted;
-    this.stream?.getAudioTracks().forEach((t) => {
-      t.enabled = !muted;
-    });
+    for (const stream of [this.stream, this.pendingStream]) {
+      stream?.getAudioTracks().forEach(track => { track.enabled = !muted; });
+    }
   }
 
   remove(id: string) {
@@ -154,7 +159,8 @@ export class CallMedia {
           "Не удалось установить голосовую связь. Проверьте сеть и подключитесь заново.",
         );
     };
-    const stream = this.stream!;
+    // Подключение может прийти между вызовом replaceTrack и его завершением.
+    const stream = this.pendingStream ?? this.stream!;
     pc.addTrack(stream.getAudioTracks()[0], stream);
     return peer;
   }
@@ -208,7 +214,7 @@ export class CallMedia {
     this.closed = true;
     this.peers.forEach((_, id) => this.remove(id));
     this.unwatch(this.self);
-    this.pendingTrack?.stop();
+    this.pendingStream?.getTracks().forEach((t) => t.stop());
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.context.close();
   }

@@ -14,7 +14,10 @@ function setup(t) {
     },
     RTCPeerConnection: class {
       constructor() { peers.push(this); }
-      addTrack() {}
+      addTrack(track) {
+        this.sender = { track, async replaceTrack(next) { this.track = next; } };
+      }
+      getSenders() { return [this.sender]; }
       close() { this.closed = true; }
       async createOffer() { return { type: "offer", sdp: "test" }; }
       async setLocalDescription(description) { this.localDescription = description; }
@@ -77,3 +80,41 @@ test("Выключение звука во время смены микрофо�
   media.mute(false);
   assert.equal(next.enabled, true);
 });
+
+for (const fail of [false, true]) {
+  test("Новый участник получает работающий микрофон при " + (fail ? "откате" : "смене устройства"), async t => {
+    const { media, peers, track, browser } = setup(t);
+    t.after(() => media.close());
+    await media.microphone();
+    media.join([], ["first"]);
+    const next = { ...track };
+    browser.navigator.mediaDevices.getUserMedia = async () => ({
+      getAudioTracks: () => [next], getTracks: () => [next],
+    });
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    peers[0].sender.replaceTrack = async function (input) {
+      if (input === next) {
+        started.resolve();
+        await finish.promise;
+        if (fail) throw Error("Нет устройства");
+      }
+      this.track = input;
+    };
+    const switching = media.microphone("second");
+    await started.promise;
+    media.mute(true);
+    media.negotiate("joining", { type: "ice_candidate", candidate: { candidate: "test" } });
+    assert.equal(peers[1].sender.track.enabled, false);
+    finish.resolve();
+    if (fail) await assert.rejects(switching, /Нет устройства/);
+    else await switching;
+    media.mute(false);
+    for (const { sender } of peers) {
+      assert.equal(sender.track, fail ? track : next);
+      assert.equal(sender.track.enabled, true);
+      assert.ok(!sender.track.stopped);
+    }
+    assert.equal((fail ? next : track).stopped, true);
+  });
+}

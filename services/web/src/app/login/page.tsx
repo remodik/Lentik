@@ -10,8 +10,8 @@ import {
   formatBanMessage,
   type ApiError,
 } from "@/lib/api";
+import SecondFactorInput from "@/components/SecondFactorInput";
 import PinInput from "@/components/PinInput";
-import { isValidPin, PIN_ERROR } from "@/lib/pin";
 import { usePinLogin } from "@/app/login/usePinLogin";
 import { useAuthError } from "@/app/login/useAuthError";
 
@@ -20,7 +20,7 @@ export default function LoginPage() {
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
-  const { challenge, code, setCode, reset, authenticate } = usePinLogin();
+  const { challenge, code, setCode, reset, validationError, authenticate } = usePinLogin();
   const [loading, setLoading] = useState(false);
 
   // Если нас сюда привёл force_logout (бан) — сразу показываем подсказку.
@@ -35,17 +35,13 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (loading) return;
-    if (challenge) {
-      if (!code.trim()) return setError("Введите код подтверждения", "second-factor-code");
-    } else {
-      if (!username.trim()) return setError("Введите логин", "username");
-      if (!isValidPin(pin)) return setError(PIN_ERROR, "pin");
-    }
+    const error = validationError(username, pin);
+    if (error) return setError(error.message, error.field);
 
     setError("");
     setLoading(true);
     try {
-      if (!await authenticate(username, pin)) {
+      if (!(await authenticate(username, pin))) {
         setPin("");
         return;
       }
@@ -105,22 +101,13 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} onInput={() => error && setError("")} className="space-y-6">
             {challenge ? (
-              <div>
-                <label htmlFor="second-factor-code" className="field-label">Код подтверждения</label>
-                <input
-                  {...fieldProps("second-factor-code")}
-                  type="text"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  className="glass-input mt-1.5"
-                  autoFocus
-                  autoComplete="one-time-code"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  maxLength={64}
-                  required
-                />
-              </div>
+              <SecondFactorInput
+                {...fieldProps("second-factor-code")}
+                label={`Код подтверждения для ${challenge.username}`}
+                value={code}
+                onChange={setCode}
+                readOnly={loading}
+              />
             ) : (
               <>
                 <div>
@@ -129,6 +116,7 @@ export default function LoginPage() {
                     type="text"
                     {...fieldProps("username")}
                     value={username}
+                    readOnly={loading}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Введите логин"
                     className="glass-input mt-1.5"
@@ -137,7 +125,7 @@ export default function LoginPage() {
                   />
                 </div>
 
-                <PinInput {...fieldProps("pin")} label="PIN-код" current value={pin} onChange={setPin} />
+                <PinInput {...fieldProps("pin")} label="PIN-код" current readOnly={loading} value={pin} onChange={setPin} />
 
               </>
             )}

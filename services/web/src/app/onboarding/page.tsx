@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import SubscriptionModal from "@/components/SubscriptionModal";
 import { FREE_FAMILY_LIMIT, isFamilyLimitError } from "@/lib/families";
+import SecondFactorInput from "@/components/SecondFactorInput";
 import PinInput from "@/components/PinInput";
 import { isValidPin, PIN_ERROR } from "@/lib/pin";
 import { usePinLogin } from "@/app/login/usePinLogin";
@@ -71,7 +72,7 @@ function OnboardingContent() {
   const [displayName, setDisplayName] = useState("");
   const [birthday, setBirthday] = useState("");
   const [pin, setPin] = useState("");
-  const { challenge, code, setCode, reset, authenticate } = usePinLogin();
+  const { challenge, code, setCode, reset, validationError, authenticate } = usePinLogin();
   const [inviteLink, setInviteLink] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
   const [loading, setLoading] = useState(false);
@@ -132,11 +133,14 @@ function OnboardingContent() {
     e.preventDefault();
     if (!token.trim()) return setError("Вставьте ссылку или код приглашения", "token");
     if (checkingSession || loading) return;
-    if (existing && !signedInAs && !username.trim()) return setError("Введите логин", "username");
-    if (!signedInAs && !existing && !displayName.trim()) return setError("Введите ваше имя", "displayName");
-    if (!signedInAs && !existing && !birthday) return setError("Укажите дату рождения", "birthday");
-    if (challenge && !code.trim()) return setError("Введите код подтверждения", "second-factor-code");
-    if (!signedInAs && !challenge && !isValidPin(pin)) return setError(PIN_ERROR, "pin");
+    if (!signedInAs && existing) {
+      const error = validationError(username, pin);
+      if (error) return setError(error.message, error.field);
+    } else if (!signedInAs) {
+      if (!displayName.trim()) return setError("Введите ваше имя", "displayName");
+      if (!birthday) return setError("Укажите дату рождения", "birthday");
+      if (!isValidPin(pin)) return setError(PIN_ERROR, "pin");
+    }
 
     setError("");
     setLoading(true);
@@ -151,10 +155,10 @@ function OnboardingContent() {
 
       if (signedInAs || existing) {
         if (!signedInAs) {
-          const ready = await authenticate(username, pin);
+          const login = await authenticate(username, pin);
           setPin("");
-          if (!ready) return;
-          setSignedInAs(username.trim());
+          if (!login) return;
+          setSignedInAs(login);
         }
         const result = await joinFamilyByToken(t);
         localStorage.setItem("familyId", result.family_id);
@@ -366,20 +370,12 @@ function OnboardingContent() {
             <p role="status">Проверяем вход…</p>
           ) : challenge ? (
             <div>
-              <label htmlFor="second-factor-code" className="block font-semibold mb-2">
-                Код из приложения или резервный код для {username.trim()}
-              </label>
-              <input
+              <SecondFactorInput
                 {...fieldProps("second-factor-code")}
+                label={`Код из приложения или резервный код для ${challenge.username}`}
                 value={code}
-                onChange={(event) => setCode(event.target.value)}
-                autoComplete="one-time-code"
-                autoCapitalize="none"
-                spellCheck={false}
-                autoFocus
-                required
-                maxLength={64}
-                className="glass-input"
+                onChange={setCode}
+                readOnly={loading}
               />
               <button type="button" className="ui-btn ui-btn-subtle mt-2" disabled={loading}
                 onClick={() => { reset(); setError(""); }}>
@@ -403,7 +399,7 @@ function OnboardingContent() {
               {existing ? (
                 <div>
                   <label htmlFor="username" className="block font-semibold mb-2">Логин</label>
-                  <input {...fieldProps("username")} value={username} autoComplete="username"
+                  <input {...fieldProps("username")} value={username} readOnly={loading} autoComplete="username"
                     onChange={(e) => setUsername(e.target.value)} className="glass-input" />
                 </div>
               ) : (
@@ -449,7 +445,7 @@ function OnboardingContent() {
                 </>
               )}
               <PinInput {...fieldProps("pin")} label={existing ? "PIN-код" : "Придумайте PIN-код"}
-                value={pin} onChange={setPin} current={existing} />
+                value={pin} readOnly={loading} onChange={setPin} current={existing} />
             </>
           )}
 

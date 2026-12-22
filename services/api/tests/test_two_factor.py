@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 import pyotp
 import pytest
 
-from app.core.two_factor import _fernet
+from app.core.two_factor import _fernet, decode_challenge
 from app.models.login_throttle import LoginThrottle
 from app.services.login_throttle import MAX_FAILS
 from tests.conftest import auth, make_user, token_for
@@ -174,3 +174,20 @@ async def test_login_challenge_expires(client, db):
     assert (await verify(client, expired, backup_code)).status_code == 410
     await db.refresh(user)
     assert len(user.two_factor_backup_codes_hash) == 8
+
+
+async def test_malformed_challenge_is_rejected(client):
+    cipher = _fernet(b"login")
+    for payload in (
+        b"invalid json",
+        b"null",
+        b'["invalid-uuid", "version"]',
+        b'[1, "version"]',
+        b'["00000000-0000-0000-0000-000000000000", null]',
+        b'{"00000000-0000-0000-0000-000000000000":0, "version":1}',
+    ):
+        challenge = cipher.encrypt(payload).decode()
+        assert decode_challenge(challenge) is None
+        response = await verify(client, challenge, "000000")
+        assert response.status_code == 410
+        assert "set-cookie" not in response.headers

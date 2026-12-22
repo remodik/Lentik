@@ -115,9 +115,14 @@ def create_challenge(user: User) -> str:
 
 def decode_challenge(token: str) -> tuple[UUID, str] | None:
     try:
-        user_id, version = json.loads(
+        payload = json.loads(
             _fernet(b"login").decrypt(token, ttl=CHALLENGE_TTL)
         )
+        if not isinstance(payload, list) or len(payload) != 2:
+            return None
+        user_id, version = payload
+        if not isinstance(user_id, str) or not isinstance(version, str):
+            return None
         return UUID(user_id), version
-    except InvalidToken:
+    except (InvalidToken, ValueError, TypeError):
         return None

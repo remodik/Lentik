@@ -8,6 +8,13 @@ const test = require("node:test");
 const javac = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", "javac") : "javac";
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", "java") : "java";
 
+test("Версия expo-notifications совпадает с патчем и закреплена без диапазона", () => {
+  const version = require("../package.json").dependencies["expo-notifications"];
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(require("../node_modules/expo-notifications/package.json").version, version);
+  assert.ok(require("node:fs").existsSync(join(__dirname, "../patches", `expo-notifications+${version}.patch`)));
+});
+
 test("Android передаёт последнее нажатие при восстановлении Activity до запуска Expo", {
   skip: spawnSync(javac, ["-version"]).error ? "Требуется JDK" : false,
 }, (t) => {

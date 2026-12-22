@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import { useFamilyList } from "../hooks/useFamilyList";
 import {
   ActivityIndicator, Alert, FlatList, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
@@ -17,39 +18,23 @@ import { colors, spacing } from "../theme";
 type Props = NativeStackScreenProps<RootStackParamList, "Notes">;
 type EditorMode = "new" | "view" | "edit";
 
+async function loadNotes(familyId: string, signal: AbortSignal) {
+  return (await listNotes(familyId, signal)).data;
+}
+
 export default function NotesScreen({ navigation }: Props) {
   const { currentFamily } = useFamily();
   const { user } = useAuth();
   const familyId = currentFamily?.family_id;
-  const [items, setItems] = useState<Note[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const { items, setItems, loading, error, reload } = useFamilyList(
+    familyId, loadNotes, "Не удалось загрузить заметки",
+  );
   const [mode, setMode] = useState<EditorMode | null>(null);
   const [selected, setSelected] = useState<Note | null>(null);
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [personal, setPersonal] = useState(false);
   const [busy, setBusy] = useState(false);
-  const reload = () => setRevision((value) => value + 1);
-
-  useEffect(() => {
-    if (!familyId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    void listNotes(familyId, controller.signal)
-      .then(({ data }) => {
-        if (!controller.signal.aborted) setItems(data);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setError(apiErrorMessage(err, "Не удалось загрузить заметки"));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [familyId, revision]);
 
   const open = (note: Note | null) => {
     setSelected(note);

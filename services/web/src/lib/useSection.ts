@@ -1,19 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { AppSection } from "@/components/AppLayout";
-
-const sections = new Set<AppSection>([
-  "chat", "channels", "gallery", "files", "calendar", "notes", "budget",
-  "reminders", "time-capsules", "members", "tree", "bots", "achievements", "wishlists",
-]);
+import { isSection, type AppSection } from "./sections";
 
 function readSection(): AppSection {
   let value = location.hash.slice(1).split("/")[0];
   if (!value) {
     try { value = localStorage.getItem("lentik_section") || ""; } catch {}
   }
-  return sections.has(value as AppSection) ? value as AppSection : "chat";
+  return isSection(value) ? value : "chat";
 }
 
 // Разделы лежат внутри статического /app. Фрагмент работает и после перезагрузки.

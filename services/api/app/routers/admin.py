@@ -32,6 +32,7 @@ from app.schemas.admin import (
     AdminUserRow,
     BanRequest,
 )
+from app.services import calls
 from app.services.audit import log_platform_action
 from app.ws.manager import ws_manager
 
@@ -317,6 +318,12 @@ async def ban_user(
         await ws_manager.force_logout_user(target.id)
     except Exception:  # noqa: BLE001
         pass
+
+    family_ids = await db.scalars(
+        select(Membership.family_id).where(Membership.user_id == target.id)
+    )
+    for family_id in family_ids:
+        await calls.refresh_access(family_id)
 
 
 @router.post("/users/{user_id}/unban", status_code=status.HTTP_204_NO_CONTENT)

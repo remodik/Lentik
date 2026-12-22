@@ -6,29 +6,75 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import case, delete, func, inspect as sa_inspect, select, tuple_
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from sqlalchemy import case, delete, func, select, tuple_
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.auth.deps import get_current_user
 from app.auth.bot_deps import get_current_bot
-from app.core.rate_limit import chat_send_limiter
+from app.auth.deps import get_current_user
+from app.core.file_signatures import enforce_safe_signature
+from app.core.interactions import MODAL_REPLY_TTL_SECONDS, interaction_store
+from app.core.jwt import COOKIE_NAME, decode_access_token
 from app.core.permissions import Perm, has_perm
+from app.core.rate_limit import chat_send_limiter
+from app.core.storage import storage
 from app.core.uploads import (
     ALLOWED_ATTACHMENT_EXT,
     DANGEROUS_CONTENT_TYPES,
     get_upload_root,
     resolve_upload_path,
 )
-from app.core.file_signatures import enforce_safe_signature
-from app.core.storage import storage
 from app.core.ws_security import is_allowed_ws_origin
-from app.core.jwt import COOKIE_NAME, decode_access_token
 from app.core.ws_tickets import ws_ticket_store
 from app.db.deps import get_db
 from app.db.session import AsyncSessionLocal
+from app.models.chat import Chat
+from app.models.membership import Membership
+from app.models.message import Message
+from app.models.message_read import MessageRead
+from app.models.reaction import MessageReaction
+from app.models.user import User
+from app.schemas.bots import BotChatInfo, BotEditMessageRequest, BotSendMessageRequest
+from app.schemas.chats import (
+    EMOJI_PATTERN,
+    ChatCreate,
+    ChatPinRequest,
+    ChatResponse,
+    ChatUpdate,
+    MessageCreate,
+    MessageReactionCreate,
+    MessageReadRequest,
+    MessageResponse,
+    MessageSearchResult,
+    MessageUpdate,
+    PinnedMessagePreview,
+    ReactionSummary,
+    ReaderInfo,
+)
+from app.schemas.components import (
+    BotInteractionResponse,
+    InteractionCreatedResponse,
+    InteractionRequest,
+    ModalSubmitRequest,
+    dump_components,
+    has_component,
+)
+from app.services import calls
 from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
 from app.services.bans import is_banned_now
@@ -39,38 +85,6 @@ from app.services.roles import (
     effective_permissions_for_chats,
     require_chat_perm,
     require_family_perm,
-)
-from app.models.chat import Chat
-from app.models.membership import Membership
-from app.models.message import Message
-from app.models.message_read import MessageRead
-from app.models.reaction import MessageReaction
-from app.models.user import User
-from app.schemas.bots import BotChatInfo, BotEditMessageRequest, BotSendMessageRequest
-from app.schemas.components import (
-    BotInteractionResponse,
-    InteractionCreatedResponse,
-    InteractionRequest,
-    ModalSubmitRequest,
-    dump_components,
-    has_component,
-)
-from app.core.interactions import MODAL_REPLY_TTL_SECONDS, interaction_store
-from app.schemas.chats import (
-    EMOJI_PATTERN,
-    ChatCreate,
-    ChatPinRequest,
-    ChatResponse,
-    ChatUpdate,
-    MessageCreate,
-    MessageSearchResult,
-    MessageReadRequest,
-    MessageReactionCreate,
-    MessageResponse,
-    MessageUpdate,
-    PinnedMessagePreview,
-    ReaderInfo,
-    ReactionSummary,
 )
 from app.ws.manager import ws_manager
 
@@ -406,6 +420,7 @@ def _msg_to_dict(msg: Message) -> dict:
     return {
         "id": str(msg.id),
         "chat_id": str(msg.chat_id),
+        "system_event": msg.system_event,
         "author_id": str(msg.author_id) if msg.author_id else None,
         "author_username": msg.author.username if msg.author else None,
         "author_display_name": msg.author.display_name if msg.author else None,
@@ -425,6 +440,7 @@ def _msg_response(msg: Message, display_name: str | None = None) -> MessageRespo
     return MessageResponse(
         id=msg.id,
         chat_id=msg.chat_id,
+        system_event=msg.system_event,
         author_id=msg.author_id,
         author_username=msg.author.username if msg.author else None,
         author_display_name=display_name or (msg.author.display_name if msg.author else None),
@@ -565,6 +581,8 @@ async def update_chat(
             metadata={"name": chat.name, "changes": changes},
         )
     await db.commit()
+    if "is_18plus" in changes:
+        await calls.refresh_access(family_id, chat_id)
 
     loaded = await _load_chat_with_pin(db, family_id, chat_id)
     if not loaded:
@@ -687,6 +705,7 @@ async def delete_chat(
     )
     await db.delete(chat)
     await db.commit()
+    await calls.refresh_access(family_id, chat_id)
 
 
 async def _load_messages_page(
@@ -1307,6 +1326,20 @@ async def delete_message(
         await ws_manager.broadcast_to_chat(chat_id, _chat_pin_update_payload(chat))
 
 
+async def _require_reaction_access(
+    db: AsyncSession, family_id: UUID, chat_id: UUID, user: User, *extra: Perm
+) -> None:
+    member = await _require_member(family_id, user, db)
+    chat = await db.get(Chat, chat_id)
+    if not chat or chat.family_id != family_id:
+        raise HTTPException(status_code=404, detail="Чат не найден")
+    await require_chat_perm(db, member, chat_id, Perm.VIEW_CHANNEL, *extra)
+    _ensure_age_gate(chat, user)
+    await _ensure_18plus_perm(chat, member, db)
+    if user.is_bot and chat.encryption_protocol:
+        raise HTTPException(status_code=403, detail="Боты недоступны в E2E-чатах")
+
+
 @router.post(
     "/{chat_id}/messages/{message_id}/reactions",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -1319,10 +1352,7 @@ async def add_reaction(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    m = await _require_member(family_id, user, db)
-    # VIEW_CHANNEL обязателен: без него чат скрыт, и реакция не должна давать
-    # обойти это (в т.ч. зондировать существование message_id в скрытом чате).
-    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL, Perm.ADD_REACTIONS)
+    await _require_reaction_access(db, family_id, chat_id, user, Perm.ADD_REACTIONS)
 
     emoji = body.emoji.strip()
     if not EMOJI_RE.fullmatch(emoji):
@@ -1372,9 +1402,7 @@ async def remove_reaction(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    m = await _require_member(family_id, user, db)
-    # Как и на добавлении: взаимодействие с реакциями требует видимости чата.
-    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL)
+    await _require_reaction_access(db, family_id, chat_id, user)
 
     if not EMOJI_RE.fullmatch(emoji):
         raise HTTPException(status_code=422, detail="Emoji must contain exactly one emoji")
@@ -1782,8 +1810,7 @@ async def bot_add_reaction(
     db: AsyncSession = Depends(get_db),
     bot_user: User = Depends(get_current_bot),
 ):
-    m = await _require_member(family_id, bot_user, db)
-    await require_chat_perm(db, m, chat_id, Perm.VIEW_CHANNEL, Perm.ADD_REACTIONS)
+    await _require_reaction_access(db, family_id, chat_id, bot_user, Perm.ADD_REACTIONS)
 
     emoji = body.emoji.strip()
     if not EMOJI_RE.fullmatch(emoji):
@@ -1827,7 +1854,7 @@ async def bot_remove_reaction(
     db: AsyncSession = Depends(get_db),
     bot_user: User = Depends(get_current_bot),
 ):
-    await _require_member(family_id, bot_user, db)
+    await _require_reaction_access(db, family_id, chat_id, bot_user)
 
     if not EMOJI_RE.fullmatch(emoji):
         raise HTTPException(status_code=422, detail="Emoji must contain exactly one emoji")

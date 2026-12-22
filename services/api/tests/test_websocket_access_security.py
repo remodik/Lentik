@@ -4,21 +4,30 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime
-from types import SimpleNamespace
-from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.websockets import WebSocket
 
 from app.core.permissions import Perm
+from app.models.bot import Bot
 from app.models.channel import Channel
 from app.models.permission_override import ChannelPermissionOverride
+from app.models.user import User
 from app.routers import bot_gateway as bot_gateway_module
 from app.services.push import recipients_for_channel
 from app.ws.manager import ConnectionManager, ws_manager
 
-from .conftest import add_member, auth, make_family, make_user, token_for
-
+from .conftest import (
+    add_member,
+    auth,
+    grant_role,
+    make_family,
+    make_user,
+    role_by_slug,
+    token_for,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -33,41 +42,6 @@ class FakeWebSocket:
 
     async def close(self, code: int) -> None:
         self.close_code = code
-
-
-class FakeGatewayWebSocket(FakeWebSocket):
-    def __init__(self) -> None:
-        super().__init__()
-        self.headers = {"authorization": "Bearer lbot_presented"}
-        self.query_params: dict[str, str] = {}
-
-    async def accept(self) -> None:
-        pass
-
-    async def send_json(self, data: dict) -> None:
-        self.messages.append(data)
-
-    async def receive_text(self) -> str:
-        return "ping"
-
-
-class FakeSession:
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, traceback) -> None:
-        pass
-
-    async def scalars(self, statement: Any):
-        return SimpleNamespace(all=list)
-
-
-class FakeRecipientDb:
-    def __init__(self, rows: list[tuple[object, object]]) -> None:
-        self.rows = rows
-
-    async def execute(self, statement: Any):
-        return SimpleNamespace(all=lambda: self.rows)
 
 
 async def test_channel_post_not_delivered_without_view_channel(db, client):
@@ -127,9 +101,7 @@ async def test_channel_post_18plus_filters_age_permission_and_bot(db, client):
     db.add(channel)
     await db.flush()
 
-    sockets = {
-        user.id: FakeWebSocket() for user in (owner, underage, no_access, bot)
-    }
+    sockets = {user.id: FakeWebSocket() for user in (owner, underage, no_access, bot)}
     for user_id, socket in sockets.items():
         await ws_manager.connect_family(family.id, socket, user_id=user_id)
     try:
@@ -234,97 +206,82 @@ async def test_filtered_family_delivery_omits_protected_channel_text():
     assert denied_socket.messages == []
 
 
-async def test_channel_recipients_enforce_view_age_access_and_bot(monkeypatch):
-    family_id = UUID("77777777-7777-7777-7777-777777777777")
-    channel_id = UUID("88888888-8888-8888-8888-888888888888")
-
-    def member(user_id: str, *, family_bits: int = 0):
-        return SimpleNamespace(
-            id=UUID(user_id),
-            user_id=UUID(user_id),
-            role=SimpleNamespace(value="member"),
-            family_bits=family_bits,
+async def test_channel_recipients_enforce_view_age_access_and_bot(db):
+    owner = await make_user(db, "recipient_owner")
+    owner.birthday = date(1990, 1, 1)
+    family = await make_family(db, owner)
+    channel = Channel(
+        family_id=family.id, name="Для взрослых", created_by=owner.id, is_18plus=True
+    )
+    db.add(channel)
+    await db.flush()
+    hidden = await make_user(db, "hidden_member")
+    hidden.birthday = owner.birthday
+    denied = await make_user(db, "no_age_permission")
+    denied.birthday = owner.birthday
+    minor = await make_user(db, "young_member")
+    minor.birthday = date(datetime.now(UTC).year - 10, 1, 1)
+    bot = await make_user(db, "recipient_bot")
+    bot.is_bot = True
+    adult = await make_user(db, "allowed_member")
+    adult.birthday = owner.birthday
+    role = await role_by_slug(db, family.id, "parent")
+    for user in (hidden, denied, minor, bot, adult):
+        membership = await add_member(db, family.id, user)
+        if user is not denied:
+            await grant_role(db, membership, role)
+    db.add(
+        ChannelPermissionOverride(
+            channel_id=channel.id,
+            user_id=hidden.id,
+            allow=0,
+            deny=int(Perm.VIEW_CHANNEL),
         )
-
-    allowed = member(
-        "00000000-0000-0000-0000-000000000001",
-        family_bits=int(Perm.ACCESS_18PLUS),
     )
-    denied_view = member(
-        "00000000-0000-0000-0000-000000000002",
-        family_bits=int(Perm.ACCESS_18PLUS),
-    )
-    underage = member(
-        "00000000-0000-0000-0000-000000000003",
-        family_bits=int(Perm.ACCESS_18PLUS),
-    )
-    denied_18plus = member("00000000-0000-0000-0000-000000000004")
-    bot = member(
-        "00000000-0000-0000-0000-000000000005",
-        family_bits=int(Perm.ACCESS_18PLUS),
-    )
-    rows = [
-        (allowed, SimpleNamespace(birthday=date(1990, 1, 1))),
-        (denied_view, SimpleNamespace(birthday=date(1990, 1, 1))),
-        (
-            underage,
-            SimpleNamespace(birthday=date(datetime.now(UTC).year - 10, 1, 1)),
-        ),
-        (denied_18plus, SimpleNamespace(birthday=date(1990, 1, 1))),
-        (bot, SimpleNamespace(birthday=None, is_bot=True)),
-    ]
-
-    async def target_permissions(db, membership, target_ids):
-        bits = 0 if membership is denied_view else int(Perm.VIEW_CHANNEL)
-        return {channel_id: bits}
-
-    async def family_permissions(db, membership_id):
-        membership = next(row[0] for row in rows if row[0].id == membership_id)
-        return membership.family_bits
-
-    monkeypatch.setattr(
-        "app.services.roles.effective_permissions_for_channels", target_permissions
-    )
-    monkeypatch.setattr("app.services.roles.effective_permissions", family_permissions)
-
+    await db.flush()
     recipients = await recipients_for_channel(
-        FakeRecipientDb(rows),
-        family_id=family_id,
-        channel_id=channel_id,
-        is_18plus=True,
+        db, family_id=family.id, channel_id=channel.id, is_18plus=True
     )
-
-    assert recipients == [allowed.user_id]
+    assert set(recipients) == {owner.id, adult.id}
 
 
 @pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "banned"])
-async def test_bot_gateway_ping_revalidation_closes_4001(monkeypatch, revoked):
-    bot_id = UUID("33333333-3333-3333-3333-333333333333")
-    active_bot = SimpleNamespace(
-        id=bot_id,
-        username="gateway_bot",
-        display_name="Gateway Bot",
-        last_seen_at=None,
-        is_banned=False,
-        ban_expires_at=None,
+async def test_bot_gateway_ping_revalidation_closes_4001(
+    db, client, monkeypatch, revoked
+):
+    owner = await make_user(db, "gateway_owner")
+    family = await make_family(db, owner)
+    created = await _create_bot(client, family.id, owner, "gateway_bot")
+    sessions = async_sessionmaker(
+        db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
     )
-    stale_bot = None
-    if not revoked:
-        stale_bot = SimpleNamespace(
-            id=bot_id,
-            is_banned=True,
-            ban_expires_at=None,
-        )
-    resolutions = iter((active_bot, stale_bot))
+    monkeypatch.setattr(bot_gateway_module, "AsyncSessionLocal", sessions)
+    frames = []
 
-    async def resolve_bot_user(db, token):
-        assert token == "lbot_presented"
-        return next(resolutions)
+    async def send(frame):
+        frames.append(frame)
 
-    monkeypatch.setattr(bot_gateway_module, "AsyncSessionLocal", FakeSession)
-    monkeypatch.setattr(bot_gateway_module, "resolve_bot_user", resolve_bot_user)
-    socket = FakeGatewayWebSocket()
+    async def receive():
+        if not frames:
+            return {"type": "websocket.connect"}
+        assert json.loads(frames[-1]["text"])["type"] == "ready"
+        if revoked:
+            await db.delete(await db.get(Bot, UUID(created["id"])))
+        else:
+            user = await db.get(User, UUID(created["user_id"]))
+            user.is_banned = True
+        await db.commit()
+        return {"type": "websocket.receive", "text": "ping"}
 
+    socket = WebSocket(
+        {
+            "type": "websocket",
+            "headers": [(b"authorization", f"Bearer {created['token']}".encode())],
+        },
+        receive,
+        send,
+    )
     await bot_gateway_module.bot_gateway(socket)
-
-    assert socket.close_code == 4001
+    assert frames[0]["type"] == "websocket.accept"
+    assert frames[-1]["type"] == "websocket.close"
+    assert frames[-1]["code"] == 4001

@@ -9,6 +9,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.core import redis_client
 from app.core.jwt import COOKIE_NAME
 from app.core.permissions import Perm
 from app.main import app
@@ -17,8 +18,9 @@ from app.models.message import Message
 from app.models.permission_override import ChatPermissionOverride
 from app.routers import families
 from app.services import calls
+from app.ws.manager import ws_manager
 
-from .conftest import add_member, make_family, make_user, token_for
+from .conftest import add_member, auth, make_family, make_user, token_for
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -36,14 +38,14 @@ class Client:
             }
         )
 
-    async def receive(self, kind):
+    async def receive(self, *kinds):
         async with asyncio.timeout(4):
             while True:
                 frame = await self.outbox.get()
                 assert frame["type"] == "websocket.send", frame
                 data = json.loads(frame["text"])
                 if data["type"].startswith("call:"):
-                    assert data["type"] == "call:" + kind, data
+                    assert data["type"] in {"call:" + kind for kind in kinds}, data
                     return data
 
 
@@ -89,13 +91,24 @@ async def room(db, monkeypatch):
     chat = Chat(family_id=family.id, name="Семья")
     db.add(chat)
     await db.commit()
-    yield family.id, str(chat.id), a, b
-    for task in list(calls._tasks):
-        task.cancel()
-    calls._local.pop(family.id, None)
+    redis = await redis_client.get_redis()
+    if redis_client.is_enabled():
+        assert redis is not None
+        await ws_manager.start()
+    try:
+        yield family.id, str(chat.id), a, b
+    finally:
+        tasks = list(calls._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        calls._local.pop(family.id, None)
+        if redis:
+            await ws_manager.stop()
+            await redis.delete(f"lentik:calls:{family.id}")
 
 
-async def test_lifecycle(room, db):
+async def test_lifecycle(room, db, client):
     fid, chat, a, b = room
     async with connect(fid, a) as alice, connect(fid, b) as bob:
         assert alice.active == bob.active == []
@@ -125,7 +138,15 @@ async def test_lifecycle(room, db):
         await alice.receive("participant_left")
         assert (await alice.receive("ended"))["reason"] == "empty"
     msg = await db.scalar(select(Message).where(Message.chat_id == chat))
-    assert msg.author_id is None and msg.text.startswith("Голосовой звонок")
+    assert msg.author_id is None and msg.system_event == "call_ended"
+    # Одинаковый текст сообщения удалённого автора не делает его системным.
+    db.add(Message(chat_id=msg.chat_id, author_id=None, text=msg.text))
+    await db.flush()
+    history = await client.get(
+        f"/families/{fid}/chats/{chat}/messages", headers=auth(token_for(a))
+    )
+    assert history.status_code == 200
+    assert {row["system_event"] for row in history.json()} == {None, "call_ended"}
 
 
 async def test_private_and_foreign_chat(room, db):
@@ -177,10 +198,9 @@ async def test_reconnect_and_grace(room, monkeypatch, db):
         await again.send("mute", call_id=cid, muted=True)
         await again.receive("participant_muted")
     await asyncio.sleep(0.3)
-    assert (
-        await db.scalar(select(Message.text).where(Message.chat_id == chat))
-        == "Пропущенный звонок"
-    )
+    msg = await db.scalar(select(Message).where(Message.chat_id == chat))
+    assert msg.text == "Пропущенный звонок"
+    assert msg.system_event == "call_missed"
 
 
 async def test_decline_and_timeout(room, monkeypatch):
@@ -216,3 +236,70 @@ async def test_mesh_limit_and_start_existing(room, db):
             else:
                 joined = await client.receive("joined")
                 assert joined["call_id"] == cid and len(joined["participants"]) == count
+
+
+async def test_override_removes_peer_before_next_join(room, db, client):
+    fid, chat, owner, member = room
+    third = await make_user(db, "call_third")
+    await add_member(db, fid, third)
+    await db.commit()
+    async with connect(fid, owner) as alice, connect(fid, member) as bob:
+        await alice.send("start", chat_id=chat)
+        cid = (await alice.receive("joined"))["call_id"]
+        await bob.receive("incoming")
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        response = await client.put(
+            f"/families/{fid}/chats/{chat}/permissions/members/{member.id}",
+            headers=auth(token_for(owner)),
+            json={"allow": 0, "deny": int(Perm.VIEW_CHANNEL)},
+        )
+        assert response.status_code == 200, response.text
+        assert (await alice.receive("participant_left"))["user_id"] == str(member.id)
+        assert (await bob.receive("ended"))["call_id"] == cid
+        async with connect(fid, third) as carol:
+            await carol.send("join", call_id=cid)
+            joined = await carol.receive("joined")
+            assert {p["user_id"] for p in joined["participants"]} == {
+                str(owner.id),
+                str(third.id),
+            }
+
+
+async def test_signal_rechecks_both_participants(room, db):
+    fid, chat, owner, member = room
+    async with connect(fid, owner) as alice, connect(fid, member) as bob:
+        await alice.send("start", chat_id=chat)
+        cid = (await alice.receive("joined"))["call_id"]
+        await bob.receive("incoming")
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        # Изменение из другой транзакции до уведомления о смене прав.
+        db.add(
+            ChatPermissionOverride(
+                chat_id=chat, user_id=member.id, allow=0, deny=int(Perm.VIEW_CHANNEL)
+            )
+        )
+        await db.commit()
+        await alice.send(
+            "signal",
+            call_id=cid,
+            target_user_id=str(member.id),
+            data={"type": "offer", "sdp": "test"},
+        )
+        # Ответ сокета и событие через Redis доставляются независимо.
+        events = [await alice.receive("participant_left", "error") for _ in range(2)]
+        assert {event["type"] for event in events} == {
+            "call:participant_left",
+            "call:error",
+        }
+        assert (await bob.receive("ended"))["call_id"] == cid
+        await bob.send(
+            "signal",
+            call_id=cid,
+            target_user_id=str(owner.id),
+            data={"type": "answer", "sdp": "test"},
+        )
+        await bob.receive("error")

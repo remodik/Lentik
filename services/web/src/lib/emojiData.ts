@@ -1,12 +1,6 @@
-// Comprehensive emoji dataset.
-//
-// Each entry is a [emoji, keywords] tuple. Keywords are space-separated and
-// lowercase; English terms cover the full set, with Russian aliases added for
-// common emoji so search works in both languages. Category labels are Russian.
-//
-// Only base emoji are listed (no skin-tone variants) — the picker offers them
-// as-is. The backend (schemas/chats.py::EMOJI_PATTERN) accepts every emoji here
-// as a reaction, including ZWJ sequences, flags and keycaps.
+// Базовые эмодзи и ключевые слова в нижнем регистре через пробел.
+// У популярных эмодзи есть и русские названия. Допустимые реакции
+// задаёт EMOJI_PATTERN на сервере, включая флаги и последовательности ZWJ.
 
 export type EmojiEntry = readonly [emoji: string, keywords: string];
 
@@ -1491,8 +1485,7 @@ export function pushRecentEmoji(emoji: string): string[] {
   return next;
 }
 
-// Flat lookup for search: every entry across content categories, de-duplicated
-// by emoji (first keyword wins for the human-readable name).
+// В поиске каждый эмодзи встречается один раз. Первое ключевое слово служит названием.
 const ALL_ENTRIES: readonly EmojiEntry[] = (() => {
   const seen = new Set<string>();
   const out: EmojiEntry[] = [];

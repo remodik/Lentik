@@ -1,80 +1,97 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
-const ts = require("typescript");
+const React = require("react");
+const { act, create } = require("react-test-renderer");
+const load = require("./load-source.cjs");
 
-const sourcePath = path.resolve(__dirname, "../src/navigation/RootNavigator.tsx");
+function harness() {
+  const auth = { user: null, loading: true };
+  const family = {
+    currentFamily: { family_id: "A" }, familyLoaded: true,
+    clearCalls: 0, clearFamily: async () => { family.clearCalls++; },
+  };
+  // Как в React Navigation, изменение navigationKey размонтирует всю группу.
+  const navigator = () => ({
+    Navigator: ({ children }) => children,
+    Group: ({ navigationKey, children }) => React.createElement(React.Fragment, { key: navigationKey }, children),
+    Screen: ({ name, component, children }) => {
+      if (name === "Main" || name === "Chats") return React.createElement(component);
+      if (name !== "Chat") return null;
+      return children({ route: { params: { chatId: "chat", familyId: family.currentFamily.family_id } } });
+    },
+  });
+  const screens = ["Login", "Register", "FamilySelect", "ChatsList", "Chat", "Gallery",
+    "Budget", "Reminders", "Profile", "Calendar", "Notes", "PushReminder"];
+  const { default: Root } = load("navigation/RootNavigator.tsx", {
+    react: React,
+    "react-native": { View: "View", ActivityIndicator: "ActivityIndicator" },
+    "@react-navigation/native-stack": { createNativeStackNavigator: navigator },
+    "@react-navigation/bottom-tabs": { createBottomTabNavigator: navigator },
+    "@expo/vector-icons": {},
+    "./usePushNavigation": { usePushNavigation() {} },
+    "../components/AccessibleModal": { useReducedMotion: () => false },
+    "../context/AuthContext": { useAuth: () => auth },
+    "../context/FamilyContext": { useFamily: () => family },
+    "../context/chatDrafts": load("context/chatDrafts.ts", {}),
+    "../theme": load("theme.ts", {}),
+    ...Object.fromEntries(screens.map(name => ["../screens/" + name + "Screen", name])),
+  });
+  let tree;
+  act(() => { tree = create(React.createElement(Root)); });
+  return {
+    auth, family,
+    render() { act(() => tree.update(React.createElement(Root))); },
+    draft() { return tree.root.findByType("Chat").props.draft; },
+    close() { act(() => tree.unmount()); },
+  };
+}
 
 test("не очищает сохранённую семью до завершения проверки авторизации", () => {
-  let clearCalls = 0;
-  const authState = { user: null, loading: true };
-  const familyState = {
-    currentFamily: {
-      family_id: "family-1",
-      family_name: "Сохранённая семья",
-      role: "member",
-    },
-    familyLoaded: true,
-    clearFamily: async () => {
-      clearCalls += 1;
-    },
-  };
+  const app = harness();
+  assert.equal(app.family.clearCalls, 0);
+  app.auth.loading = false;
+  app.render();
+  assert.equal(app.family.clearCalls, 1);
+  app.close();
+});
 
-  const source = fs.readFileSync(sourcePath, "utf8");
-  const sourceFile = ts.createSourceFile(
-    sourcePath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
-  const declaration = sourceFile.statements.find(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.name?.text === "RootNavigator",
-  );
-  assert.ok(declaration, "RootNavigator должен присутствовать в исходном файле");
+test("черновик переживает смену семьи, но очищается при выходе", () => {
+  const app = harness();
+  app.auth.loading = false;
+  app.auth.user = { id: "me" };
+  app.render();
+  app.draft().edit("Не отправлено");
+  app.family.currentFamily = { family_id: "B" };
+  app.render();
+  assert.equal(app.draft().read().text, "");
+  app.family.currentFamily = { family_id: "A" };
+  app.render();
+  assert.equal(app.draft().read().text, "Не отправлено");
+  app.auth.user = null;
+  app.render();
+  app.auth.user = { id: "me" };
+  app.render();
+  assert.equal(app.draft().read().text, "");
+  app.close();
+});
 
-  const functionSource = declaration
-    .getText(sourceFile)
-    .replace(/^export\s+default\s+/, "");
-  const harnessSource = `
-    const React = { Fragment: Symbol("Fragment"), createElement: () => null };
-    const useEffect = (effect) => effect();
-    const useAuth = () => authState;
-    const usePushNavigation = () => {};
-    const useReducedMotion = () => false;
-    const useFamily = () => familyState;
-    const View = () => null;
-    const ActivityIndicator = () => null;
-    const LoginScreen = () => null;
-    const RegisterScreen = () => null;
-    const FamilySelectScreen = () => null;
-    const MainTabs = () => null;
-    const colors = { background: "#fff", primary: "#000" };
-    const RootStack = { Navigator: () => null, Screen: () => null };
-    ${functionSource}
-  `;
-  const compiled = ts.transpileModule(harnessSource, {
-    compilerOptions: {
-      jsx: ts.JsxEmit.React,
-      module: ts.ModuleKind.None,
-      target: ts.ScriptTarget.ES2020,
-    },
-    fileName: sourcePath,
-  }).outputText;
-  const loadRootNavigator = new Function(
-    "authState",
-    "familyState",
-    `${compiled}\nreturn RootNavigator;`,
-  );
-
-  loadRootNavigator(authState, familyState)();
-
-  assert.equal(
-    clearCalls,
-    0,
-    "выбор семьи нельзя очищать, пока loading=true и валидность токена ещё неизвестна",
-  );
+test("список игнорирует запоздалый ответ предыдущей семьи", async () => {
+  const { useFamilyList } = load("hooks/useFamilyList.ts", {
+    react: React, "../api/errors": { apiErrorMessage: () => "Ошибка" },
+  });
+  const requests = {};
+  const request = (id, signal) => new Promise(resolve => { requests[id] = { signal, resolve }; });
+  let state, tree;
+  function List({ id }) {
+    state = useFamilyList(id, request, "Ошибка");
+    return null;
+  }
+  act(() => { tree = create(React.createElement(List, { id: "A" })); });
+  act(() => tree.update(React.createElement(List, { id: "B" })));
+  assert.equal(requests.A.signal.aborted, true);
+  await act(async () => requests.B.resolve(["Новое"]));
+  await act(async () => requests.A.resolve(["Старое"]));
+  assert.deepEqual(state.items, ["Новое"]);
+  assert.equal(state.loading, false);
+  act(() => tree.unmount());
 });

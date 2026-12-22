@@ -1,35 +1,25 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import Tooltip from "@/components/Tooltip";
 import {
-  AlarmClock,
-  Bot,
   CalendarDays,
   ChevronDown,
   Hourglass,
-  Gift,
   House,
   HousePlus,
-  Images,
   Link2,
   Pencil,
   Settings,
   Info,
   LayoutGrid,
   MessageCircle,
-  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Rss,
-  StickyNote,
-  Trophy,
   UserMinus,
   UserPlus,
-  Users,
-  Wallet,
   X,
 } from "lucide-react";
 import { type Chat, type Channel, type Family, type Me, type MyFamily } from "@/lib/api";
@@ -38,7 +28,7 @@ import ProfileMenu from "@/components/ProfileMenu";
 import { CallProvider } from "./CallProvider";
 import NotificationBell from "@/components/NotificationBell";
 import NotificationCenter from "@/components/NotificationCenter";
-import MobileBottomNav, { type MobileNavCategory } from "@/components/MobileBottomNav";
+import MobileBottomNav from "@/components/MobileBottomNav";
 import MobileProfileSheet from "@/components/MobileProfileSheet";
 import {
   useNotifications,
@@ -46,176 +36,8 @@ import {
   type PresenceUpdateEvent,
 } from "@/components/NotificationSystem";
 
-export type AppSection = "chat" | "gallery" | "files" | "calendar" | "members" | "channels" | "notes" | "wishlists" | "budget" | "reminders" | "tree" | "time-capsules" | "bots" | "achievements";
-
-type NavCategory = "chat" | "plans" | "media" | "family";
-
-type NavItem = {
-  id: AppSection;
-  icon: LucideIcon;
-  label: string;
-  desc: string;
-};
-
-type NavCategoryItem = {
-  id: string;
-  label: string;
-  section?: AppSection;
-  routeOnClick?: AppSection;
-  disabled?: boolean;
-  soon?: boolean;
-};
-
-type NavCategoryGroup = {
-  id: string;
-  label: string;
-  items: NavCategoryItem[];
-};
-
-type SidebarCategory = {
-  id: NavCategory;
-  icon: LucideIcon;
-  label: string;
-  groups: NavCategoryGroup[];
-};
-
-const NAV_ITEMS: NavItem[] = [
-  { id: "chat", icon: MessageCircle, label: "Чат", desc: "Общение семьи" },
-  { id: "gallery", icon: Images, label: "Галерея", desc: "Фото и видео" },
-  {
-    id: "calendar",
-    icon: CalendarDays,
-    label: "Календарь",
-    desc: "События и дни рождения",
-  },
-  { id: "wishlists", icon: Gift, label: "Вишлисты и покупки", desc: "Подарки и общие списки покупок" },
-  { id: "budget", icon: Wallet, label: "Бюджет", desc: "Семейные расходы" },
-  { id: "reminders", icon: AlarmClock, label: "Напоминания", desc: "Дела и события семьи" },
-  { id: "time-capsules", icon: Hourglass, label: "Капсулы времени", desc: "Послания в будущее" },
-  { id: "notes", icon: StickyNote, label: "Заметки", desc: "Личные и семейные заметки" },
-  { id: "channels", icon: Rss, label: "Каналы", desc: "Объявления семьи" },
-  { id: "achievements", icon: Trophy, label: "Достижения", desc: "Личный прогресс и награды семьи" },
-  { id: "members", icon: Users, label: "Участники", desc: "Члены семьи" },
-  { id: "tree", icon: Network, label: "Древо", desc: "Семейное древо" },
-  { id: "bots", icon: Bot, label: "Боты", desc: "Свои боты и токены" },
-];
-
-const SECTION_TO_CATEGORY: Record<AppSection, NavCategory> = {
-  chat: "chat",
-  channels: "chat",
-  calendar: "plans",
-  budget: "plans",
-  notes: "plans",
-  wishlists: "plans",
-  reminders: "plans",
-  "time-capsules": "plans",
-  gallery: "media",
-  files: "media",
-  members: "family",
-  achievements: "family",
-  tree: "family",
-  bots: "family",
-};
-
-const CATEGORY_DEFAULT_SECTION: Record<NavCategory, AppSection> = {
-  chat: "chat",
-  plans: "calendar",
-  media: "gallery",
-  family: "members",
-};
-
-// Короткие подписи категорий для мобильного нижнего меню.
-const MOBILE_CATEGORY_LABELS: Record<NavCategory, string> = {
-  chat: "Чат",
-  plans: "Планы",
-  media: "Медиа",
-  family: "Семья",
-};
-
-const SIDEBAR_CATEGORIES: SidebarCategory[] = [
-  {
-    id: "chat",
-    icon: MessageCircle,
-    label: "Чаты",
-    groups: [
-      {
-        id: "chat-conversations",
-        label: "Беседы",
-        items: [{ id: "chat", label: "Чаты", section: "chat" }],
-      },
-      {
-        id: "chat-channels",
-        label: "Каналы",
-        items: [{ id: "channels", label: "Каналы", section: "channels" }],
-      },
-    ],
-  },
-  {
-    id: "plans",
-    icon: CalendarDays,
-    label: "Планирование",
-    groups: [
-      {
-        id: "plans-main",
-        label: "Планы",
-        items: [
-          { id: "calendar", label: "Календарь", section: "calendar" },
-          { id: "reminders", label: "Напоминания", section: "reminders" },
-          { id: "notes", label: "Заметки", section: "notes" },
-          { id: "budget", label: "Бюджет", section: "budget" },
-          { id: "wishlists", label: "Вишлисты и покупки", section: "wishlists" },
-          { id: "time-capsules", label: "Капсулы времени", section: "time-capsules" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "media",
-    icon: Images,
-    label: "Медиа",
-    groups: [
-      {
-        id: "media-main",
-        label: "Медиа",
-        items: [
-          { id: "gallery", label: "Галерея", section: "gallery" },
-          { id: "files", label: "Файлы", section: "files" },
-        ],
-      },
-    ],
-  },
-  {
-    id: "family",
-    icon: Users,
-    label: "Семья",
-    groups: [
-      {
-        id: "family-main",
-        label: "Семья",
-        items: [
-          { id: "members", label: "Участники", section: "members" },
-          { id: "tree", label: "Древо", section: "tree" },
-          { id: "bots", label: "Боты", section: "bots" },
-          { id: "achievements", label: "Достижения", section: "achievements" },
-        ],
-      },
-    ],
-  },
-];
-
-// Модель навигации для мобильного нижнего меню: 4 категории, в каждой — её
-// доступные разделы.
-const MOBILE_NAV: MobileNavCategory[] = SIDEBAR_CATEGORIES.map((cat) => ({
-  id: cat.id,
-  label: MOBILE_CATEGORY_LABELS[cat.id],
-  icon: cat.icon,
-  sections: cat.groups
-    .flatMap((g) => g.items)
-    .filter((it): it is NavCategoryItem & { section: AppSection } =>
-      Boolean(it.section) && !it.disabled,
-    )
-    .map((it) => ({ id: it.section, label: it.label })),
-}));
+import { navigation, sections, type AppSection, type NavCategory } from "@/lib/sections";
+export type { AppSection } from "@/lib/sections";
 
 type Props = {
   me: Me;
@@ -297,9 +119,10 @@ export default function AppLayout({
   });
 
   const { isAdvanced } = useUserMode();
-  const mobileCategories = isAdvanced ? MOBILE_NAV : MOBILE_NAV.map(cat => ({
+  const visibleCategories = isAdvanced ? navigation : navigation.map(cat => ({
     ...cat, sections: cat.sections.filter(item => item.id !== "bots"),
   }));
+  const mobileCategories = visibleCategories.map(cat => ({ ...cat, label: cat.mobile }));
   useEffect(() => {
     if (!isAdvanced && section === "bots") onSection("members", true);
   }, [isAdvanced, section, onSection]);
@@ -327,10 +150,7 @@ export default function AppLayout({
 
   const meInitial = me.display_name?.[0]?.toUpperCase() ?? "?";
 
-  const current = useMemo(
-    () => NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0],
-    [section],
-  );
+  const current = sections[section];
   const CurrentIcon = current.icon;
 
   const [expandedCategories, setExpandedCategories] = useState<Set<NavCategory>>(() => {
@@ -355,14 +175,8 @@ export default function AppLayout({
     });
   }, []);
 
-  const handleContextItemClick = useCallback((item: NavCategoryItem) => {
-    if (item.disabled) return;
-    const targetSection = item.section ?? item.routeOnClick;
-    if (targetSection && targetSection !== section) onSection(targetSection);
-  }, [section, onSection]);
-
   useEffect(() => {
-    const category = SECTION_TO_CATEGORY[section];
+    const category = sections[section].category;
     setExpandedCategories(prev => prev.has(category) ? prev : new Set([...prev, category]));
   }, [section]);
 
@@ -519,7 +333,7 @@ export default function AppLayout({
           </div>
 
           <nav className="app-sidebar-nav sidebar-scroll" aria-label="Навигация">
-            {SIDEBAR_CATEGORIES.map((category) => {
+            {visibleCategories.map((category) => {
               const isExpanded = expandedCategories.has(category.id);
               const Icon = category.icon;
               return (
@@ -540,25 +354,17 @@ export default function AppLayout({
                   </button>
 
                   <div inert={!isExpanded} className={`nav-accordion-items ${isExpanded ? "expanded" : ""}`}>
-                    {category.groups.map((group) =>
-                      group.items.map((item) => {
-                        if (!isAdvanced && (item.section === "bots" || item.disabled)) return null;
-                        const active = !!item.section && section === item.section;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className={`nav-item ${active ? "active" : ""} ${item.disabled ? "disabled" : ""}`}
-                            onClick={() => handleContextItemClick(item)}
-                            disabled={item.disabled}
-                            aria-current={active ? "page" : undefined}
-                          >
-                            <span className="truncate">{item.label}</span>
-                            {item.soon && <span className="nav-soon-badge">скоро</span>}
-                          </button>
-                        );
-                      })
-                    )}
+                    {category.sections.map(item => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`nav-item ${section === item.id ? "active" : ""}`}
+                        onClick={() => { if (section !== item.id) onSection(item.id); }}
+                        aria-current={section === item.id ? "page" : undefined}
+                      >
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               );

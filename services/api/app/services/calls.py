@@ -61,7 +61,7 @@ _tasks: set[asyncio.Task] = set()
 
 
 @asynccontextmanager
-async def _state(fid: UUID, *, readonly=False):
+async def _state(fid: UUID):
     """Сериализуем переходы внутри семьи, включая одновременный start на разных узлах."""
     redis = await get_redis()
     key = f"lentik:calls:{fid}"
@@ -71,17 +71,18 @@ async def _state(fid: UUID, *, readonly=False):
         else _locks.setdefault(fid, asyncio.Lock())
     )
     async with lock:
+        before = await redis.get(key) if redis else None
         calls = (
-            _registry.validate_json(await redis.get(key) or "{}")
-            if redis
-            else _local.get(fid, {})
+            _registry.validate_json(before or "{}") if redis else _local.get(fid, {})
         )
         yield calls
-        if readonly:
-            return
         if redis:
-            if calls:
-                await redis.set(key, _registry.dump_json(calls), ex=86400)
+            # При сверке прав и пересылке сигналов состав обычно не меняется.
+            after = _registry.dump_json(calls).decode() if calls else None
+            if after == before:
+                return
+            if after:
+                await redis.set(key, after, ex=86400)
             else:
                 await redis.delete(key)
         elif calls:
@@ -90,7 +91,11 @@ async def _state(fid: UUID, *, readonly=False):
             _local.pop(fid, None)
 
 
-async def _audience(fid: UUID, chat_id: UUID) -> tuple[str, list[UUID]]:
+async def _audience(
+    fid: UUID,
+    chat_id: UUID,
+    candidate_ids: set[UUID] | None = None,
+) -> tuple[str, list[UUID]]:
     async with AsyncSessionLocal() as db:
         chat = await db.get(Chat, chat_id)
         if not chat or chat.family_id != fid:
@@ -101,16 +106,18 @@ async def _audience(fid: UUID, chat_id: UUID) -> tuple[str, list[UUID]]:
             target_id=chat_id,
             is_18plus=chat.is_18plus,
             permissions_loader=effective_permissions_for_chats,
+            candidate_ids=candidate_ids,
         )
         return chat.name, users
 
 
 async def active_list(fid: UUID, uid: UUID, ws: WebSocket):
-    async with _state(fid, readonly=True) as calls:
+    async with _state(fid) as calls:
         visible = []
-        for call in calls.values():
+        for call in list(calls.values()):
             _, users = await _audience(fid, call.chat_id)
-            if uid in users:
+            await _remove_revoked(fid, calls, call, users)
+            if uid in users and call.participants:
                 visible.append(call.event("state"))
         await ws.send_json({"type": "call:active_list", "calls": visible})
 
@@ -126,7 +133,14 @@ async def _end(fid, calls, call, users, reason):
         text = f"Голосовой звонок · {minutes:02}:{seconds:02}"
     async with AsyncSessionLocal() as db:
         if await db.get(Chat, call.chat_id):
-            msg = Message(chat_id=call.chat_id, author_id=None, text=text)
+            msg = Message(
+                chat_id=call.chat_id,
+                author_id=None,
+                text=text,
+                system_event="call_missed"
+                if call.answered_at is None
+                else "call_ended",
+            )
             db.add(msg)
             await db.flush()
             await db.refresh(msg, ["author"])
@@ -147,6 +161,34 @@ async def _leave(fid, calls, call, uid, users):
     )
     if not call.participants:
         await _end(fid, calls, call, users, "empty")
+
+
+async def _remove_revoked(fid, calls, call, users):
+    """Исключаем всех сразу, чтобы в уведомлениях остался только актуальный состав."""
+    removed = call.participants.keys() - set(users)
+    if not removed:
+        return
+    for uid in removed:
+        del call.participants[uid]
+    await ws_manager.broadcast_to_family_users(
+        fid, list(removed), {"type": "call:ended", "call_id": str(call.call_id)}
+    )
+    if not call.participants:
+        await _end(fid, calls, call, users, "access_revoked")
+        return
+    for uid in removed:
+        await ws_manager.broadcast_to_family_users(
+            fid, users, call.event("participant_left", user_id=str(uid))
+        )
+
+
+async def refresh_access(fid: UUID, chat_id: UUID | None = None):
+    """После коммита смены прав закрываем соединения, даже если WebRTC уже настроен."""
+    async with _state(fid) as calls:
+        for call in list(calls.values()):
+            if chat_id is None or chat_id == call.chat_id:
+                _, users = await _audience(fid, call.chat_id)
+                await _remove_revoked(fid, calls, call, users)
 
 
 async def _expire(fid, cid, uid=None, connection=None):
@@ -219,7 +261,7 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
         return await error("Некорректная команда звонка")
 
     connection = ws.state.call_connection
-    async with _state(fid, readonly=kind == "call:signal") as calls:
+    async with _state(fid) as calls:
         if kind == "call:start":
             call = next((c for c in calls.values() if c.chat_id == key), None)
             chat_id = key
@@ -239,6 +281,12 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
                 or target == uid
             ):
                 return await error("Участник недоступен")
+            # Для ICE проверяем только пару, без обхода всей семьи на каждый пакет.
+            _, allowed = await _audience(fid, chat_id, {uid, target})
+            if len(allowed) != 2:
+                _, users = await _audience(fid, chat_id)
+                await _remove_revoked(fid, calls, call, users)
+                return await error("Участник недоступен")
             return await ws_manager.broadcast_to_family_users(
                 fid,
                 [target],
@@ -252,7 +300,13 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             )
 
         name, users = await _audience(fid, chat_id)
-        if uid not in users and kind != "call:leave":
+        if call:
+            await _remove_revoked(fid, calls, call, users)
+            if not call.participants:
+                if kind != "call:start":
+                    return await error("Звонок недоступен")
+                call = None
+        if uid not in users:
             return await error("Нет доступа к чату")
         if kind in ("call:start", "call:join"):
             if any(uid in c.participants and c is not call for c in calls.values()):

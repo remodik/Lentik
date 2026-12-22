@@ -716,7 +716,7 @@ export default function ChatView({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [emojiPickerForId, setEmojiPickerForId] = useState<string | null>(null);
   const [emojiPickerAnchorRect, setEmojiPickerAnchorRect] = useState<DOMRect | null>(null);
-  // Composer emoji picker — inserts into the message text.
+  // Вставка эмодзи в текст сообщения.
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [composerEmojiAnchor, setComposerEmojiAnchor] = useState<DOMRect | null>(null);
   const [toolbarPlacement, setToolbarPlacement] = useState<Record<string, ToolbarPlacement>>({});
@@ -841,7 +841,7 @@ export default function ChatView({
 
   const resolveAuthorDisplayName = useCallback(
     (message: Message) => {
-      if (!message.author_id && /^(Пропущенный звонок|Голосовой звонок · )/.test(message.text)) return "Система";
+      if (message.system_event) return "Система";
       const isMine = message.author_id === me.id;
       const authorMember = message.author_id
         ? memberById.get(message.author_id)

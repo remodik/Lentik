@@ -7,6 +7,9 @@ VIEW_CHANNEL прячет чат и даёт 403, а deny READ_HISTORY закр�
 
 from __future__ import annotations
 
+from datetime import date
+from uuid import UUID
+
 import pytest
 
 from app.core.permissions import Perm
@@ -202,3 +205,61 @@ async def test_view_channel_denied_blocks_reactions(db, client):
         headers=headers,
     )
     assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.parametrize("as_bot", [False, True])
+async def test_reactions_require_matching_family_visibility_and_age(db, client, as_bot):
+    owner = await make_user(db, "react_owner")
+    family = await make_family(db, owner)
+    other = await make_family(db, owner, "Другая семья")
+    if as_bot:
+        response = await client.post(
+            f"/families/{family.id}/bots", headers=auth(token_for(owner)),
+            json={"username": "react_bot", "display_name": "Бот"},
+        )
+        assert response.status_code == 201, response.text
+        headers = auth(response.json()["token"])
+        actor_id = UUID(response.json()["user_id"])
+    else:
+        member = await make_user(db, "react_member")
+        member.birthday = date(2019, 1, 1)
+        await add_member(db, family.id, member)
+        headers = auth(token_for(member))
+        actor_id = member.id
+
+    async def check(chat, expected):
+        msg = Message(chat_id=chat.id, author_id=owner.id, text="Проверка")
+        db.add(msg)
+        await db.flush()
+        path = ("/bot" if as_bot else "") + f"/families/{family.id}/chats/{chat.id}/messages/{msg.id}/reactions"
+        post = await client.post(path, headers=headers, json={"emoji": "👍"})
+        remove = await client.delete(f"{path}/👍", headers=headers)
+        assert (post.status_code, remove.status_code) == (expected, expected)
+
+    await check(await _make_chat(db, family.id, owner), 204)
+    await check(await _make_chat(db, other.id, owner), 404)
+    restricted = await _make_chat(db, family.id, owner)
+    restricted.is_18plus = True
+    await check(restricted, 403)
+    if not as_bot:
+        member.birthday = date(1990, 1, 1)
+        await check(restricted, 403)
+    hidden = await _make_chat(db, family.id, owner)
+    db.add(ChatPermissionOverride(chat_id=hidden.id, user_id=actor_id, allow=0, deny=int(Perm.VIEW_CHANNEL)))
+    await check(hidden, 403)
+
+
+@pytest.mark.parametrize("kind", ["chats", "channels"])
+async def test_legacy_name_allows_partial_update_but_not_long_rename(db, client, kind):
+    owner = await make_user(db, "legacy_owner")
+    family = await make_family(db, owner)
+    create = _make_chat if kind == "chats" else _make_channel
+    target = await create(db, family.id, owner)
+    target.name = "я" * 120
+    await db.flush()
+    path = f"/families/{family.id}/{kind}/{target.id}"
+    headers = auth(token_for(owner))
+    result = await client.patch(path, headers=headers, json={"description": "Новое"})
+    assert result.status_code == 200, result.text
+    assert result.json()["name"] == "я" * 120
+    assert (await client.patch(path, headers=headers, json={"name": "а" * 33})).status_code == 422

@@ -169,7 +169,7 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
               return (
                 <article
                   key={c.id}
-                  className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface)] p-4"
+                  className="rounded-[var(--radius-lg)] border border-[color:var(--border-glass)] bg-[color:var(--bg-surface)] p-4"
                 >
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     {opened ? (
@@ -466,7 +466,7 @@ function CapsuleDetail({
                 ) : (
                   <ul className="space-y-2">
                     {capsule.your_sealed_entries.map((entry) => (
-                      <li key={entry.id} className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-3">
+                      <li key={entry.id} className="flex items-center justify-between gap-[var(--space-4)] rounded-[var(--radius-md)] border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-[var(--space-6)]">
                         <span className="text-sm text-ink-700">Добавлена {fmtDate(entry.created_at)}</span>
                         <button
                           type="button"
@@ -507,7 +507,7 @@ function CapsuleDetail({
                     {capsule.entries.map((entry) => (
                       <div
                         key={entry.id}
-                        className="rounded-2xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-4"
+                        className="rounded-[var(--radius-lg)] border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-4"
                       >
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1.5">
                           <span className="text-sm font-semibold text-ink-700">
@@ -679,7 +679,7 @@ function CapsuleComposer({ onSend }: { onSend: (text: string, files: File[]) => 
 
   return (
     <form
-      className="rounded-2xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-subtle)] p-4 mb-5"
+      className="rounded-[var(--radius-lg)] border border-[color:var(--border-glass)] bg-[var(--bg-surface-subtle)] p-4 mb-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && (text.trim() || files.length > 0)) void handleSend();

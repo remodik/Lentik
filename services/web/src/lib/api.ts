@@ -662,6 +662,7 @@ export type MsgSelect = {
 export type MsgActionRow = { type: "row"; components: (MsgButton | MsgSelect)[] };
 
 export type Message = {
+  system_event?: "call_missed" | "call_ended" | null;
   id: string;
   chat_id: string;
   author_id: string | null;

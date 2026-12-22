@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { settingsPatch } from "@/lib/chat-settings";
 import { Hash, Lock, Megaphone, Timer, X } from "lucide-react";
 import {
   updateChannel,
@@ -59,14 +60,10 @@ export default function ChatSettingsModal({
     setError("");
   }, [open, target]);
 
-  const dirty = useMemo(() => {
-    return (
-      name.trim() !== target.name ||
-      (description.trim() || null) !== (target.description ?? null) ||
-      (slowMode || 0) !== (target.slow_mode_seconds ?? 0) ||
-      !!is18plus !== !!target.is_18plus
-    );
-  }, [name, description, slowMode, is18plus, target]);
+  const payload = settingsPatch(target, {
+    name, description, slow_mode_seconds: slowMode, is_18plus: is18plus,
+  });
+  const dirty = Object.keys(payload).length > 0;
 
   if (!open) return null;
 
@@ -79,12 +76,6 @@ export default function ChatSettingsModal({
     setSaving(true);
     setError("");
     try {
-      const payload = {
-        name: name.trim(),
-        description: description.trim() ? description.trim() : null,
-        slow_mode_seconds: slowMode,
-        is_18plus: is18plus,
-      };
       const next =
         kind === "chat"
           ? await updateChat(familyId, target.id, payload)

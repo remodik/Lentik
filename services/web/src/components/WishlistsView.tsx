@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { applyPurchase } from "@/lib/shopping";
 import Modal from "@/components/Modal";
 import {
   shoppingApi, wishlistApi, type FamilyMember, type GiftPriority,
-  type ShoppingList, type Wish, type WishInput,
+  type ShoppingItem, type ShoppingList, type Wish, type WishInput,
 } from "@/lib/api";
 
 const card = "glass rounded-[var(--radius-xl)] p-4";
@@ -252,11 +253,12 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
     setEditor({ entry });
   }
 
-  async function changePurchase(id: string, checked: boolean) {
+  async function changePurchase(original: ShoppingItem, checked: boolean) {
+    const { id } = original;
     setPendingPurchase({ id, checked });
     await actions.run(async () => {
       const updated = await shoppingApi.purchase(familyId, listId, id, checked);
-      setItems((current) => current?.map((item) => item.id === id ? updated : item));
+      setItems((current) => applyPurchase(current, original, updated));
     }, { skipReload: true });
     setPendingPurchase(undefined);
   }
@@ -276,7 +278,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="accent-[var(--accent)]" checked={checked}
                       disabled={actions.busy} onChange={(event) => {
-                        void changePurchase(item.id, event.currentTarget.checked);
+                        void changePurchase(item, event.currentTarget.checked);
                       }} />
                     <span className={checked ? "line-through" : undefined}>{item.title}</span>
                   </label>

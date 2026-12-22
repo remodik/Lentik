@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { useFamilyList } from "../hooks/useFamilyList";
 import {
   ActivityIndicator, Alert, Platform, SectionList, StyleSheet, Text, TextInput, View,
 } from "react-native";
@@ -59,10 +60,12 @@ export default function CalendarScreen({ navigation, route }: Props) {
   const familyId = useFamily().currentFamily?.family_id;
   const targetDate = route.params?.startsAt;
   const [month, setMonth] = useState(() => monthStart(new Date(targetDate ?? Date.now())));
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const loadMonth = useCallback(
+    (id: string, signal: AbortSignal) => eventsInLocalMonth(id, month, signal), [month],
+  );
+  const { items: events, setItems: setEvents, loading, error, reload } = useFamilyList(
+    familyId, loadMonth, "Не удалось загрузить события",
+  );
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [title, setTitle] = useState("");
@@ -77,24 +80,6 @@ export default function CalendarScreen({ navigation, route }: Props) {
       return target.getTime() === current.getTime() ? current : target;
     });
   }, [targetDate]);
-
-  useEffect(() => {
-    if (!familyId) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    void eventsInLocalMonth(familyId, month, controller.signal)
-      .then((items) => {
-        if (!controller.signal.aborted) setEvents(items);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setError(apiErrorMessage(err, "Не удалось загрузить события"));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [familyId, month, revision]);
 
   const openAdd = () => {
     const now = new Date();
@@ -116,7 +101,6 @@ export default function CalendarScreen({ navigation, route }: Props) {
       });
       setAdding(false);
       setEvents([]);
-      setLoading(true);
       setMonth(monthStart(startsAt));
     } catch (err) {
       Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось создать событие"));
@@ -135,7 +119,7 @@ export default function CalendarScreen({ navigation, route }: Props) {
           try {
             await deleteEvent(familyId, event.id);
             setEvents((items) => items.filter((item) => item.id !== event.id));
-            setRevision((value) => value + 1);
+            reload();
           } catch (err) {
             Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось удалить событие"));
           }
@@ -146,7 +130,6 @@ export default function CalendarScreen({ navigation, route }: Props) {
 
   const changeMonth = (amount: number) => {
     setEvents([]);
-    setLoading(true);
     setMonth((value) => shiftMonth(value, amount));
   };
 
@@ -168,11 +151,11 @@ export default function CalendarScreen({ navigation, route }: Props) {
         stickySectionHeadersEnabled={false}
         contentContainerStyle={ui.list}
         refreshing={loading}
-        onRefresh={() => setRevision((value) => value + 1)}
+        onRefresh={reload}
         ListHeaderComponent={error ? (
           <View style={styles.empty}>
             <Text style={ui.text}>{error}</Text>
-            <ActionButton label="Повторить" onPress={() => setRevision((value) => value + 1)} />
+            <ActionButton label="Повторить" onPress={reload} />
           </View>
         ) : null}
         ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : error ? null : (

@@ -73,6 +73,7 @@ def test_reconcile_expo_history(migration_db, source):
         assert MigrationContext.configure(conn).get_current_heads() == tuple(
             ScriptDirectory.from_config(cfg).get_heads()
         )
+        assert "system_event" in {c["name"] for c in sa.inspect(conn).get_columns("messages")}
         assert {"shopping_lists", "shopping_items", "wishlist_items", "user_achievements",
                 "expo_push_receipts"} <= set(sa.inspect(conn).get_table_names())
         assert conn.scalar(sa.text("SELECT expo_push_token FROM push_subscriptions")) == "fixture"

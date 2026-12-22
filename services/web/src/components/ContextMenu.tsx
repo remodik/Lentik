@@ -183,7 +183,7 @@ export default function ContextMenu({
         aria-checked={checked}
         disabled={entry.disabled}
         onClick={() => toggleCheck(key, entry)}
-        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-body transition text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] disabled:opacity-40 disabled:cursor-not-allowed"
+        className="w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {entry.color && (
           <span
@@ -199,9 +199,9 @@ export default function ContextMenu({
           )}
         </span>
         <span
-          className={`w-4 h-4 shrink-0 rounded-[5px] border grid place-items-center transition ${
+          className={`w-4 h-4 shrink-0 rounded-[var(--radius-xs)] border grid place-items-center transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] ${
             checked
-              ? "bg-ink-900 border-ink-900 text-white"
+              ? "bg-ink-900 border-ink-900 text-ink-100"
               : "border-[color:var(--border-glass-strong)] text-transparent"
           }`}
           aria-hidden
@@ -241,7 +241,7 @@ export default function ContextMenu({
           entry.onClick();
           handleClose();
         }}
-        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-body transition text-left disabled:opacity-40 disabled:cursor-not-allowed ${
+        className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left disabled:opacity-40 disabled:cursor-not-allowed ${
           entry.danger
             ? "text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]"
             : "text-ink-700 hover:bg-[var(--bg-surface-strong)]"
@@ -274,7 +274,7 @@ export default function ContextMenu({
   return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[600] min-w-[210px] max-w-[280px] rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-1.5 shadow-[0_20px_60px_var(--scrim-4)] ${closing ? "context-menu-closing" : "context-menu-enter"}`}
+      className={`fixed z-[600] min-w-[210px] max-w-[280px] rounded-[var(--radius-lg)] border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-[var(--space-3)] shadow-[var(--shadow-float)] ${closing ? "context-menu-closing" : "context-menu-enter"}`}
       style={{ left, top }}
       role="menu"
     >
@@ -304,7 +304,7 @@ export default function ContextMenu({
                   const row = e.currentTarget.parentElement as HTMLElement;
                   setOpenSub(isOpen ? null : { index: i, rowTop: row.offsetTop });
                 }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-body transition text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] ${
+                className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] ${
                   isOpen ? "bg-[var(--bg-surface-strong)]" : ""
                 }`}
               >
@@ -319,7 +319,7 @@ export default function ContextMenu({
                   // absolute относительно корня меню: он position:fixed и
                   // является containing block, а transform из анимации входа
                   // не ломает координаты (в отличие от вложенного fixed).
-                  className="absolute rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-1.5 shadow-[0_20px_60px_var(--scrim-4)] overflow-y-auto sidebar-scroll context-menu-enter"
+                  className="absolute rounded-[var(--radius-lg)] border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-[var(--space-3)] shadow-[var(--shadow-float)] overflow-y-auto sidebar-scroll context-menu-enter"
                   style={{
                     top: -6,
                     width: SUBMENU_WIDTH,
@@ -358,7 +358,7 @@ export default function ContextMenu({
               entry.onClick();
               handleClose();
             }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-body transition text-left disabled:opacity-40 disabled:cursor-not-allowed ${
+            className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left disabled:opacity-40 disabled:cursor-not-allowed ${
               entry.danger
                 ? "text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]"
                 : "text-ink-700 hover:bg-[var(--bg-surface-strong)]"

@@ -54,6 +54,7 @@ async def _recipients_with_view_access(
     target_id: UUID,
     is_18plus: bool,
     permissions_loader,
+    candidate_ids: set[UUID] | None = None,
     exclude_user_id: UUID | None = None,
 ) -> list[UUID]:
     """Участники, которым разрешено видеть чат/канал и его 18+ контент."""
@@ -62,6 +63,7 @@ async def _recipients_with_view_access(
     from app.core.permissions import Perm, has_perm
     from app.models.membership import Membership
     from app.models.user import User
+    from app.services.bans import is_banned_now
     from app.services.roles import effective_permissions
 
     query = (
@@ -69,6 +71,8 @@ async def _recipients_with_view_access(
         .join(User, User.id == Membership.user_id)
         .where(Membership.family_id == family_id)
     )
+    if candidate_ids is not None:
+        query = query.where(Membership.user_id.in_(candidate_ids))
     if exclude_user_id is not None:
         query = query.where(Membership.user_id != exclude_user_id)
     rows = (await db.execute(query)).all()
@@ -76,6 +80,8 @@ async def _recipients_with_view_access(
     recipients: list[UUID] = []
     today = datetime.now(timezone.utc).date()
     for membership, user in rows:
+        if is_banned_now(user):
+            continue
         if is_18plus:
             birthday = user.birthday
             if birthday is None:

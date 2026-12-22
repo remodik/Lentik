@@ -255,6 +255,10 @@ cp .env.example .env
 После обновления сверьте `uv run alembic current` с `uv run alembic heads`.
 Откат 043 оставляет объекты 039–041 на месте.
 
+Ревизия `044_message_system_event` добавляет необязательное поле `messages.system_event`
+для новых событий звонков (`call_missed` и `call_ended`). Старые сообщения сохраняют
+текст без автоматического определения автора. При откате 044 удаляется только поле типа события.
+
 ```bash
 # Применить все
 uv run alembic upgrade heads

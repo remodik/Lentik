@@ -32,11 +32,18 @@ export class CallMedia {
   private closed = false;
   muted = false;
 
+  private readonly self: string;
+  private readonly send: (id: string, data: Signal) => void;
+  private readonly report: (text: string) => void;
+
   constructor(
-    private self: string,
-    private send: (id: string, data: Signal) => void,
-    private report: (text: string) => void,
+    self: string,
+    send: (id: string, data: Signal) => void,
+    report: (text: string) => void,
   ) {
+    this.self = self;
+    this.send = send;
+    this.report = report;
     void this.context.resume();
   }
 

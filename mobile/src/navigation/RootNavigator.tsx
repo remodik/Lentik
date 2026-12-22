@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { View, ActivityIndicator } from "react-native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
@@ -35,8 +35,17 @@ const RootStack = createNativeStackNavigator<RootStackParamList>();
 const ChatStack = createNativeStackNavigator<ChatStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-function ChatsStack() {
+const DraftsContext = createContext<ChatDrafts | null>(null);
+
+// Черновики живут до выхода из аккаунта, включая переход по push в другую семью.
+function SessionDrafts({ children }: { children: React.ReactNode }) {
   const [drafts] = useState(() => new ChatDrafts());
+  return <DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider>;
+}
+
+function ChatsStack() {
+  const drafts = useContext(DraftsContext);
+  if (!drafts) throw new Error("Нет хранилища черновиков");
   const reduceMotion = useReducedMotion();
   const { user } = useAuth();
   return (
@@ -121,32 +130,34 @@ export default function RootNavigator() {
   }
 
   return (
-    <RootStack.Navigator
-      screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "slide_from_right" }}
-    >
-      {!user ? (
-        <>
-          <RootStack.Screen name="Login" component={LoginScreen} />
-          <RootStack.Screen name="Register" component={RegisterScreen} />
-        </>
-      ) : (
-        <>
-          {currentFamily ? (
-            <RootStack.Group navigationKey={currentFamily.family_id}>
-              <RootStack.Screen name="Main" component={MainTabs} />
-              <RootStack.Screen name="Calendar" component={CalendarScreen} />
-              <RootStack.Screen name="Notes" component={NotesScreen} />
-            </RootStack.Group>
-          ) : (
-            <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
-          )}
-          <RootStack.Screen
-            name="PushReminder"
-            component={PushReminderScreen}
-            getId={({ params }) => params.reminderId}
-          />
-        </>
-      )}
-    </RootStack.Navigator>
+    <SessionDrafts key={user?.id}>
+      <RootStack.Navigator
+        screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "slide_from_right" }}
+      >
+        {!user ? (
+          <>
+            <RootStack.Screen name="Login" component={LoginScreen} />
+            <RootStack.Screen name="Register" component={RegisterScreen} />
+          </>
+        ) : (
+          <>
+            {currentFamily ? (
+              <RootStack.Group navigationKey={currentFamily.family_id}>
+                <RootStack.Screen name="Main" component={MainTabs} />
+                <RootStack.Screen name="Calendar" component={CalendarScreen} />
+                <RootStack.Screen name="Notes" component={NotesScreen} />
+              </RootStack.Group>
+            ) : (
+              <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
+            )}
+            <RootStack.Screen
+              name="PushReminder"
+              component={PushReminderScreen}
+              getId={({ params }) => params.reminderId}
+            />
+          </>
+        )}
+      </RootStack.Navigator>
+    </SessionDrafts>
   );
 }

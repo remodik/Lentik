@@ -134,6 +134,7 @@ class MessageResponse(BaseModel):
 
     id: UUID
     chat_id: UUID
+    system_event: Literal["call_ended", "call_missed"] | None = None
     author_id: UUID | None
     author_username: str | None
     author_display_name: str | None

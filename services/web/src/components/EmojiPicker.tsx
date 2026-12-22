@@ -27,18 +27,13 @@ const NAV_ITEMS: readonly NavItem[] = [
 ];
 
 export type EmojiPickerProps = {
-  /** Called with the chosen emoji. Recents are updated automatically. */
+  /** Вызывается после выбора. Список недавних эмодзи обновляется автоматически. */
   onPick: (emoji: string) => void;
-  /** Optional close affordance in the header. */
+  /** Кнопка закрытия в заголовке. */
   onClose?: () => void;
 };
 
-/**
- * Emoji picker panel (content only — no portal/positioning).
- * Search across categories (RU + EN keywords), category navigation that
- * scroll-syncs with the body, a "recently used" section backed by localStorage,
- * and a hover/focus preview.
- */
+/** Панель выбора эмодзи с поиском на русском и английском, историей и предпросмотром. */
 export function EmojiPicker({ onPick, onClose }: EmojiPickerProps) {
   const [query, setQuery] = useState("");
   // Lazy init from localStorage (client-only; popover mounts on interaction).

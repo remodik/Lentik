@@ -2,7 +2,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,23 +18,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import get_current_user
 from app.core.config import settings
 from app.core.cookies import set_auth_cookie
-from app.core.jwt import create_access_token
 from app.core.file_signatures import enforce_safe_signature
+from app.core.jwt import create_access_token
 from app.core.security import hash_pin, verify_pin
 from app.core.storage import storage
-from app.services.achievements import evaluate_achievements
-from app.services.push import is_push_enabled
-from app.ws.manager import ws_manager
 from app.db.deps import get_db
 from app.models.family import Family
 from app.models.membership import Membership
 from app.models.push_subscription import PushSubscription
 from app.models.user import User
 from app.schemas.me import (
-    ChangePinRequest, ExpoPushSubscriptionRequest, MeResponse, MyFamilyResponse,
-    PushPublicKeyResponse, PushSubscribeRequest, PushUnsubscribeRequest,
+    ChangePinRequest,
+    ExpoPushSubscriptionRequest,
+    MeResponse,
+    MyFamilyResponse,
+    PushPublicKeyResponse,
+    PushSubscribeRequest,
+    PushUnsubscribeRequest,
     UpdateProfileRequest,
 )
+from app.services import calls
+from app.services.achievements import evaluate_achievements
+from app.services.push import is_push_enabled
+from app.ws.manager import ws_manager
 
 ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_SIZE = 5 * 1024 * 1024
@@ -177,6 +191,7 @@ async def leave_family(
     await db.delete(m)
     await db.commit()
     await ws_manager.kick_user_from_family(family_id, user.id)
+    await calls.refresh_access(family_id)
 
 
 # ─── Web Push (VAPID) подписки ──────────────────────────────────────────────

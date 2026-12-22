@@ -4,14 +4,23 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import delete as sa_delete, select
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from starlette.websockets import WebSocketState
 
 from app.auth.deps import get_current_user
 from app.core.jwt import COOKIE_NAME, decode_access_token
+from app.core.permissions import Perm
 from app.core.uploads import get_upload_root
 from app.core.ws_security import is_allowed_ws_origin
 from app.core.ws_tickets import ws_ticket_store
@@ -29,7 +38,6 @@ from app.schemas.families import (
     FamilyResponse,
     TransferOwnershipRequest,
 )
-from app.core.permissions import Perm
 from app.schemas.moderation import ModerationSettingsResponse, ModerationSettingsUpdate
 from app.services import calls
 from app.services.audit import log_action
@@ -218,6 +226,7 @@ async def _transfer_ownership(
     )
 
     await db.commit()
+    await calls.refresh_access(family_id)
 
     family = await db.scalar(
         select(Family)
@@ -379,6 +388,7 @@ async def delete_family(
     # уровне БД — все нужные внешние ключи объявлены с ondelete="CASCADE".
     await db.execute(sa_delete(Family).where(Family.id == family_id))
     await db.commit()
+    await calls.refresh_access(family_id)
 
     # Файлы чистим только ПОСЛЕ успешного коммита, чтобы не потерять их,
     # если транзакция откатится. Все вложения семьи лежат под upload-root:
@@ -480,6 +490,7 @@ async def kick_member(
     )
 
     await ws_manager.kick_user_from_family(family_id, member_id)
+    await calls.refresh_access(family_id)
 
 
 @router.patch("/{family_id}/members/{member_id}/role", response_model=FamilyMemberResponse)
@@ -526,6 +537,7 @@ async def change_member_role(
 
     m.role = body.role
     await db.commit()
+    await calls.refresh_access(family_id)
     await db.refresh(m)
 
     return FamilyMemberResponse(

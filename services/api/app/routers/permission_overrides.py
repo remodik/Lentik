@@ -7,7 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete as sa_delete, select
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
@@ -28,6 +29,7 @@ from app.models.permission_override import (
 )
 from app.models.role import FamilyRole
 from app.models.user import User
+from app.services import calls
 from app.services.audit import log_action
 from app.services.family import require_membership
 from app.services.roles import (
@@ -312,6 +314,8 @@ async def _upsert_override(
                 ),
             )
             await db.commit()
+            if scope_type == "chat":
+                await calls.refresh_access(family_id, scope_id)
         return OverrideItem(
             subject_type=subject_type,
             role_id=subject_id if subject_type == "role" else None,
@@ -356,6 +360,8 @@ async def _upsert_override(
         ),
     )
     await db.commit()
+    if scope_type == "chat":
+        await calls.refresh_access(family_id, scope_id)
     return _item(existing)
 
 
@@ -401,6 +407,8 @@ async def _delete_override(
         ),
     )
     await db.commit()
+    if scope_type == "chat":
+        await calls.refresh_access(family_id, scope_id)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

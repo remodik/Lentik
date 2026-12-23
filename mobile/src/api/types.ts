@@ -5,6 +5,7 @@ export type UiMode = "simple" | "advanced" | "expert";
 
 // MeResponse (app/schemas/me.py)
 export interface Me {
+  two_factor_enabled?: boolean;
   id: string;
   username: string;
   display_name: string;
@@ -60,6 +61,7 @@ export interface Family {
 }
 
 export interface FamilyMember {
+  is_bot?: boolean;
   user_id: string;
   username: string;
   display_name: string;
@@ -86,6 +88,7 @@ export interface PinnedMessagePreview {
 }
 
 export interface Chat {
+  encryption_protocol?: string | null;
   id: string;
   family_id: string;
   name: string;
@@ -121,6 +124,9 @@ export interface ReaderInfo {
 }
 
 export interface Message {
+  author_avatar_url?: string | null;
+  components?: unknown[] | null;
+  system_event?: "call_missed" | "call_ended" | null;
   id: string;
   chat_id: string;
   author_id: string | null;

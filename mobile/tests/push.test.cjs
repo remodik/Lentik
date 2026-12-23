@@ -11,7 +11,9 @@ test("регистрация заменяет старый токен, выхо�
   const started = new Promise((resolve) => { start = resolve; });
   const finished = new Promise((resolve) => { finish = resolve; });
   const push = load("push.ts", {
-    "react-native": { Platform: { OS: "android" } },
+    "react-native": { Platform: { OS: "android" }, NativeModules: {
+      LentikCalls: { setUser: userId => calls.push(userId) },
+    } },
     "expo-constants": { easConfig: { projectId: "project" } },
     "expo-device": { isDevice: true },
     "expo-notifications": {
@@ -29,19 +31,20 @@ test("регистрация заменяет старый токен, выхо�
     },
     "./api/push": {
       unsubscribeExpoPush: async (value) => calls.push("remove " + value),
-      subscribeExpoPush: async (value) => {
+      subscribeExpoPush: async (value, androidCalls) => {
+        assert.equal(androidCalls, true);
         start();
         await finished;
         calls.push("add " + value);
       },
     },
   });
-  push.startPushRegistration();
+  push.startPushRegistration("user");
   await started;
   const logout = push.stopPushRegistration();
   finish();
   await logout;
-  assert.deepEqual(calls, ["lentik", "remove old", "add new", "remove new"]);
+  assert.deepEqual(calls, ["user", "lentik", "remove old", null, "add new", "remove new"]);
   assert.equal(token, null);
 });
 

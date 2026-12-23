@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { NativeModules, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -18,7 +18,10 @@ if (supportsPush) {
   });
 }
 
-export function startPushRegistration() {
+const androidCalls = Platform.OS === "android" && NativeModules?.LentikCalls;
+
+export function startPushRegistration(userId: string) {
+  if (androidCalls) androidCalls.setUser(userId);
   registration?.abort();
   const controller = new AbortController();
   registration = controller;
@@ -60,7 +63,7 @@ async function register(signal: AbortSignal) {
     if (signal.aborted) return;
     await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
     if (signal.aborted) return;
-    await subscribeExpoPush(token);
+    await subscribeExpoPush(token, !!androidCalls);
   })();
   pendingSubscription = operation;
   try {
@@ -78,6 +81,7 @@ async function removeRegisteredToken() {
 }
 
 export async function stopPushRegistration() {
+  if (androidCalls) androidCalls.setUser(null);
   registration?.abort();
   await pendingSubscription?.catch(() => {});
   await removeRegisteredToken();

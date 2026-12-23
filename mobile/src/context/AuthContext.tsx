@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signedInUserId = user?.id;
   useEffect(() => {
-    if (signedInUserId) return startPushRegistration();
+    if (signedInUserId) return startPushRegistration(signedInUserId);
   }, [signedInUserId]);
 
   const checkAuth = async () => {
@@ -67,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(data);
       }
     } catch {
+      await stopPushRegistration().catch(() => {});
       await SecureStore.deleteItemAsync(TOKEN_KEY);
     } finally {
       setLoading(false);

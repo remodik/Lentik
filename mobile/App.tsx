@@ -1,4 +1,7 @@
 import React, { useEffect, useSyncExternalStore } from "react";
+import { AppRegistry, Platform } from "react-native";
+import LockCallScreen from "./src/calls/LockCallScreen";
+import { declineCall } from "./src/calls/invitation";
 import * as SecureStore from "expo-secure-store";
 import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -7,6 +10,11 @@ import { AuthProvider } from "./src/context/AuthContext";
 import { FamilyProvider } from "./src/context/FamilyContext";
 import RootNavigator from "./src/navigation/RootNavigator";
 import { colors, appearanceKey, applyAppearance, watchAppearance, readAppearance } from "./src/theme";
+
+if (Platform.OS === "android") {
+  AppRegistry.registerComponent("LentikLockCall", () => LockCallScreen);
+  AppRegistry.registerHeadlessTask("LentikDecline", () => declineCall);
+}
 
 export default function App() {
   const appearance = useSyncExternalStore(watchAppearance, readAppearance);

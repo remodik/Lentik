@@ -64,6 +64,7 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
   const storageKey = `lentik_opened_capsules_${familyId}`;
   const [capsules, setCapsules] = useState<TimeCapsule[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<{ id: string; reveal: boolean; animate: boolean } | null>(null);
   const [openedIds, setOpenedIds] = useState<Set<string>>(() => {
     try {
@@ -102,8 +103,9 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
     try {
       setCapsules(await getCapsules(familyId));
       setNow(Date.now());
+      setFailed(false);
     } catch {
-      /* ignore */
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -137,10 +139,10 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+    <div className="h-full min-h-0 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-3xl mx-auto">
         <div className="flex flex-wrap gap-3 items-center justify-between mb-5">
-          <div className="flex items-center gap-2.5">
+          <div className="hidden items-center gap-2.5 sm:flex">
             <Hourglass className="w-6 h-6 text-warm-500" strokeWidth={2} />
             <h2 className="font-display text-2xl text-ink-900">Капсулы времени</h2>
           </div>
@@ -150,12 +152,17 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
             onClick={() => setShowCreate(true)}
           >
             <Plus className="w-4 h-4" strokeWidth={2.2} />
-            Создать
+            Создать капсулу
           </button>
         </div>
 
         {loading ? (
           <p className="text-sm text-ink-400 font-body">Загрузка…</p>
+        ) : failed ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить капсулы.</p>
+            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
+          </div>
         ) : capsules.length === 0 ? (
           <div className="text-center py-16 text-ink-400 font-body">
             <Hourglass className="w-10 h-10 mx-auto mb-3 text-ink-300" strokeWidth={1.8} />
@@ -177,9 +184,9 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
                     ) : (
                       <Lock className="w-4 h-4 text-warm-500" strokeWidth={2.2} />
                     )}
-                    <h3 className="font-semibold text-ink-800 flex-1 min-w-0 break-words">{c.title}</h3>
+                    <h3 className="font-semibold text-ink-800 grow basis-40 min-w-0 break-words">{c.title}</h3>
                     <span
-                      className={`pill whitespace-nowrap tabular-nums ${ready ? "text-[color:var(--success-fg-bold)]" : "pill-muted"}`}
+                      className={`pill max-w-full tabular-nums ${ready ? "text-[color:var(--success-fg-bold)]" : "pill-muted"}`}
                       role={ready ? "status" : "timer"}
                     >
                       {opened ? "Открыта" : ready ? "Готова к открытию" : countdown(c.unlock_at, now)}
@@ -188,10 +195,10 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
                   <p className="text-xs text-ink-400 font-body flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="inline-flex items-center gap-1">
                       <Users className="w-3.5 h-3.5" strokeWidth={2} />
-                      {c.contributors} участн. · {c.total_entries} запис.
+                      Участников {c.contributors} · Записей {c.total_entries}
                     </span>
                     {!ready && (
-                      <span>· вы добавили: {c.your_entries}</span>
+                      <span>Вы добавили {c.your_entries}</span>
                     )}
                     <span>{ready ? "Доступна с" : "Открытие"} {fmtDate(c.unlock_at)}</span>
                   </p>
@@ -283,7 +290,7 @@ function CreateCapsuleModal({
           onChange={(e) => setTitle(e.target.value)}
           maxLength={200}
           placeholder="Например, Новый год"
-          className="input-field"
+          className="glass-input w-full min-w-0"
           required
           data-autofocus
         />
@@ -295,7 +302,7 @@ function CreateCapsuleModal({
           type="datetime-local"
           value={when}
           onChange={(e) => setWhen(e.target.value)}
-          className="input-field"
+          className="glass-input w-full min-w-0"
           required
         />
         <p className="text-sm text-ink-600 mt-2">
@@ -412,7 +419,7 @@ function CapsuleDetail({
   const opened = revealed && capsule?.opened;
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+    <div className="h-full min-h-0 overflow-y-auto p-4 sm:p-6">
       <div className="max-w-3xl mx-auto">
         <button
           type="button"
@@ -434,7 +441,7 @@ function CapsuleDetail({
               ) : (
                 <Lock className="w-5 h-5 text-warm-500 mt-0.5" strokeWidth={2.1} />
               )}
-              <h2 className="font-display text-2xl text-ink-900 flex-1">{capsule.title}</h2>
+              <h2 className="font-display text-2xl text-ink-900 flex-1 min-w-0 [overflow-wrap:anywhere]">{capsule.title}</h2>
               {capsule.created_by === meId && (
                 <button
                   type="button"
@@ -452,7 +459,7 @@ function CapsuleDetail({
               {" · "}{fmtDate(capsule.unlock_at)}
               {!ready && <span role="timer" className="tabular-nums"> · {countdown(capsule.unlock_at, now)}</span>}
               {" · "}
-              {capsule.contributors} участн. · {capsule.total_entries} запис.
+              Участников {capsule.contributors} · Записей {capsule.total_entries}
             </p>
 
             {!ready && (

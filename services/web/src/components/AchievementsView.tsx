@@ -37,12 +37,12 @@ function AchievementCard({ achievement }: { achievement: AchievementProgress }) 
         <p className={`mt-1 text-sm ${secondary}`}>{description}</p>
       </div>
       {unlocked_at ? (
-        <p className="text-xs font-medium text-[color:var(--success-fg-bold)]">
+        <p className="text-sm font-medium text-[color:var(--success-fg-bold)]">
           Получено <time dateTime={unlocked_at}>{dateFormat.format(new Date(unlocked_at))}</time>
         </p>
       ) : (
         <div className="space-y-1">
-          <p aria-hidden="true" className={`text-xs tabular-nums ${secondary}`}>{current} / {target}</p>
+          <p aria-hidden="true" className={`text-sm tabular-nums ${secondary}`}>{current} / {target}</p>
           <progress aria-label={`Прогресс «${name}»`} value={current} max={target} className={progressStyle} />
         </div>
       )}
@@ -53,7 +53,7 @@ function AchievementCard({ achievement }: { achievement: AchievementProgress }) 
 function FamilyLeaderboard({ data }: { data: FamilyAchievements }) {
   const catalog = new Map(data.catalog.map((item) => [item.id, item]));
   return (
-    <ol className="grid gap-3">
+    <ol className="grid grid-cols-1 gap-3">
       {data.leaderboard.map((member) => (
         <li key={member.user_id} className="glass grid gap-3 rounded-[var(--radius-xl)] p-4 sm:grid-cols-[minmax(0,1fr)_2fr] sm:items-center">
           <div className="flex min-w-0 items-center gap-3">
@@ -73,7 +73,7 @@ function FamilyLeaderboard({ data }: { data: FamilyAchievements }) {
                 const item = catalog.get(badge.achievement_id);
                 if (!item) return null;
                 return (
-                  <li key={item.id} title={dateFormat.format(new Date(badge.unlocked_at))} className="inline-flex items-center gap-1.5 rounded-[var(--radius-3xl)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium">
+                  <li key={item.id} title={dateFormat.format(new Date(badge.unlocked_at))} className="inline-flex items-center gap-1.5 rounded-[var(--radius-3xl)] bg-[var(--accent-soft)] px-2.5 py-1 text-sm font-medium">
                     <span aria-hidden="true">{item.icon}</span>
                     {item.name}
                   </li>
@@ -106,7 +106,7 @@ export default function AchievementsView({ familyId }: { familyId: string }) {
 
   const opened = data?.catalog.filter((item) => item.unlocked_at).length ?? 0;
   return (
-    <section aria-label="Достижения" className="min-h-0 flex-1 overflow-y-auto p-4 text-[color:var(--text-primary)] sm:p-6">
+    <section aria-label="Достижения" className="h-full min-h-0 flex-1 overflow-y-auto p-4 text-[color:var(--text-primary)] sm:p-6">
       <div className="mx-auto max-w-5xl space-y-5">
         {failed ? (
           <div className="glass flex flex-wrap items-center gap-3 rounded-[var(--radius-xl)] p-4">

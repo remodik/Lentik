@@ -759,7 +759,7 @@ export default function AppPage() {
         />
       )}
       {section === "notes" && (
-        <NotesView familyId={familyId} meId={me.id} />
+        <NotesView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "budget" && (
         <BudgetView
@@ -773,7 +773,7 @@ export default function AppPage() {
           shoppingRevision={shoppingRevision} />
       )}
       {section === "reminders" && (
-        <RemindersView familyId={familyId} meId={me.id} />
+        <RemindersView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "achievements" && (
         <AchievementsView key={familyId} familyId={familyId} />

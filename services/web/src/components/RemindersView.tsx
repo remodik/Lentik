@@ -133,13 +133,13 @@ function ReminderCard({
   const overdue = isOverdue(reminder.remind_at, reminder.is_done);
   const today = isToday(reminder.remind_at) && !reminder.is_done && !overdue;
   const isAuthor = reminder.author_id === meId;
-  const canModify = isAuthor || canManageOthers;
+  const canModify = isAuthor || (!reminder.is_personal && canManageOthers);
   const repeatShort = REPEAT_SHORT[reminder.repeat_rule];
 
   let leftBorder = "var(--border-warm-dim)";
-  if (overdue) leftBorder = "rgba(220, 38, 38, 0.7)";
-  else if (today) leftBorder = "var(--accent-warm, #C8693A)";
-  else if (reminder.is_done) leftBorder = "rgba(34, 197, 94, 0.45)";
+  if (overdue) leftBorder = "var(--danger-fg-bold)";
+  else if (today) leftBorder = "var(--accent)";
+  else if (reminder.is_done) leftBorder = "var(--success-fg-bold)";
 
   return (
     <div
@@ -154,7 +154,7 @@ function ReminderCard({
       data-testid={`reminder-card-${reminder.id}`}
     >
       <div className="flex items-start gap-3">
-        <button
+        {canModify && <button
           type="button"
           onClick={() => onToggle(reminder)}
           className={`shrink-0 w-11 h-11 rounded-full grid place-items-center border-2 transition ${
@@ -162,7 +162,7 @@ function ReminderCard({
               ? "bg-[var(--success-solid)] border-[color:var(--success-solid)] text-white"
               : "border-ink-300 hover:border-ink-500"
           }`}
-          aria-label={reminder.is_done ? "Снять отметку" : "Отметить выполненным"}
+          aria-label={reminder.is_done ? "Снять отметку" : repeatShort ? "Перенести на следующий период" : "Отметить выполненным"}
           title={
             reminder.is_done
               ? "Снять отметку"
@@ -172,12 +172,12 @@ function ReminderCard({
           }
         >
           {reminder.is_done && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
-        </button>
+        </button>}
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <h3
-              className={`font-semibold text-ink-900 text-[0.97rem] leading-snug break-words min-w-0 flex-1 ${
+              className={`font-semibold text-ink-900 text-[0.97rem] leading-snug break-words min-w-0 grow basis-36 ${
                 reminder.is_done ? "line-through text-ink-400" : ""
               }`}
             >
@@ -188,7 +188,7 @@ function ReminderCard({
                 <button
                   type="button"
                   onClick={() => onEdit(reminder)}
-                  className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
+                  className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-[var(--bg-surface-strong)] transition"
                   title="Редактировать"
                   data-testid={`reminder-edit-${reminder.id}`}
                 >
@@ -268,16 +268,18 @@ export default function RemindersView({
       hasBit(perms.base, PERM.MANAGE_REMINDERS));
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<Filter>("upcoming");
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<ModalMode>("create");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const canChangeVisibility = !editingId || reminders.find((r) => r.id === editingId)?.author_id === meId;
   const [formTitle, setFormTitle] = useState("");
   const [formNotes, setFormNotes] = useState("");
   const [formWhen, setFormWhen] = useState<string>(toLocalInputValue(defaultRemindAt()));
   const [formRepeat, setFormRepeat] = useState<ReminderRepeatRule>("none");
-  const [formPersonal, setFormPersonal] = useState(false);
+  const [formPersonal, setFormPersonal] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -286,8 +288,9 @@ export default function RemindersView({
     try {
       const data = await getReminders(familyId);
       setReminders(data);
-    } catch (e) {
-      console.error("getReminders failed", e);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -310,7 +313,7 @@ export default function RemindersView({
     setFormNotes("");
     setFormWhen(toLocalInputValue(defaultRemindAt()));
     setFormRepeat("none");
-    setFormPersonal(false);
+    setFormPersonal(true);
     setFormError("");
     setModalOpen(true);
   }
@@ -384,11 +387,16 @@ export default function RemindersView({
   }
 
   async function handleToggle(r: Reminder) {
+    if (!r.is_done && r.repeat_rule !== "none" && !await confirm({
+      title: "Пропустить одно напоминание?",
+      description: `«${r.title}» на ${formatLocalDateTime(r.remind_at)}. Остальные повторы сохранятся.`,
+      confirmLabel: "Пропустить",
+    })) return;
     try {
       await toggleReminderDone(r.id);
       await load();
-    } catch (e) {
-      console.error("toggleReminderDone failed", e);
+    } catch {
+      void notify({ title: "Не удалось изменить напоминание", tone: "danger" });
     }
   }
 
@@ -447,6 +455,11 @@ export default function RemindersView({
       <div className="px-5 pb-5">
         {loading ? (
           <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
+        ) : failed ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить напоминания.</p>
+            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
+          </div>
         ) : displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <AlarmClock className="w-10 h-10 text-ink-300" strokeWidth={1.6} />
@@ -519,7 +532,7 @@ export default function RemindersView({
             <input
               id="reminder-title"
               required
-              className="input-field"
+              className="glass-input w-full min-w-0"
               placeholder="Например, позвонить маме"
               value={formTitle}
               onChange={(e) => setFormTitle(e.target.value)}
@@ -531,7 +544,7 @@ export default function RemindersView({
             <label className="block text-sm font-semibold" htmlFor="reminder-content">Заметка (необязательно)</label>
             <textarea
               id="reminder-content"
-              className="input-field min-h-[88px] resize-none"
+              className="glass-input w-full min-w-0 min-h-[88px] resize-none"
               value={formNotes}
               onChange={(e) => setFormNotes(e.target.value)}
               maxLength={2000}
@@ -546,7 +559,7 @@ export default function RemindersView({
                 type="datetime-local"
                 id="reminder-when"
                 required
-                className="input-field"
+                className="glass-input w-full min-w-0"
                 value={formWhen}
                 onChange={(e) => setFormWhen(e.target.value)}
                 data-testid="reminder-form-when"
@@ -574,7 +587,7 @@ export default function RemindersView({
               </div>
             </div>
 
-            <fieldset>
+            {canChangeVisibility && <fieldset>
               <legend className="text-sm font-semibold">Кому видно</legend>
               <div className="flex flex-wrap gap-x-4">
                 {[true, false].map((personal) => (
@@ -590,7 +603,7 @@ export default function RemindersView({
                   </label>
                 ))}
               </div>
-            </fieldset>
+            </fieldset>}
           </form>
         </Modal>
       )}

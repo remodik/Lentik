@@ -11,8 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core import redis_client
+from app.core.config import settings
 from app.core.jwt import COOKIE_NAME
 from app.core.permissions import Perm
+from app.core.ws_tickets import ws_ticket_store
 from app.main import app
 from app.models.access_refresh import AccessRefresh
 from app.models.chat import Chat
@@ -86,8 +88,19 @@ async def connect(fid, user, chat_id=None):
         await asyncio.wait_for(task, 4)
 
 
+@pytest.fixture
+def call_pushes(monkeypatch):
+    queue = asyncio.Queue()
+
+    async def capture(users, data):
+        queue.put_nowait((users, data))
+
+    monkeypatch.setattr(calls, "send_call_push", capture)
+    return queue
+
+
 @pytest_asyncio.fixture(loop_scope="session")
-async def room(db, monkeypatch):
+async def room(db, monkeypatch, call_pushes):
     sessions = async_sessionmaker(
         db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
     )
@@ -115,6 +128,41 @@ async def room(db, monkeypatch):
         if redis:
             await ws_manager.stop()
             await redis.delete(f"lentik:calls:{family.id}")
+
+
+@pytest.mark.parametrize("channel", ["chat", "family"])
+@pytest.mark.parametrize("behind_render", [False, True])
+async def test_android_origin_requires_one_time_ticket(room, channel, behind_render, monkeypatch):
+    fid, chat, user, _ = room
+    ticket, _ = await ws_ticket_store.issue(user.id)
+    if behind_render:
+        monkeypatch.setattr(settings, "render_external_hostname", "api.example:8443")
+
+    async def handshake(origin, *, use_ticket=True, cookie=False):
+        client = Client()
+        scope = socket_scope(fid, user, chat if channel == "chat" else None)
+        scope["scheme"] = "ws" if behind_render else "wss"
+        if not cookie:
+            scope["headers"].clear()
+        scope["headers"].extend([(b"host", b"api.example:8443"), (b"origin", origin)])
+        if use_ticket:
+            scope["query_string"] = f"ticket={ticket}".encode()
+        task = asyncio.create_task(app(scope, client.inbox.get, client.outbox.put))
+        client.inbox.put_nowait({"type": "websocket.connect"})
+        try:
+            return await asyncio.wait_for(client.outbox.get(), 4)
+        finally:
+            client.inbox.put_nowait({"type": "websocket.disconnect", "code": 1000})
+            await asyncio.wait_for(task, 4)
+
+    api = b"https://api.example:8443"
+    # Чужой сайт, другой порт и другая схема отклоняются до расходования билета.
+    for origin in (b"https://other.example:8443", b"https://api.example", b"http://api.example:8443"):
+        assert (await handshake(origin, cookie=True))["code"] == 4403
+    assert (await handshake(api, use_ticket=False, cookie=True))["code"] == 4403
+    assert (await handshake(api))["type"] == "websocket.accept"
+    # Даже с действующей cookie повторно использовать билет нельзя.
+    assert (await handshake(api, cookie=True))["code"] == 4001
 
 
 async def test_lifecycle(room, db, client):
@@ -329,15 +377,26 @@ async def ringing(room):
         yield alice, bob, cid
 
 
-async def test_revoke_unanswered_invitation(room, client):
+async def test_revoke_unanswered_invitation(room, client, call_pushes):
+    fid, _, _, member = room
     async with ringing(room) as (alice, bob, cid):
+        await asyncio.wait_for(call_pushes.get(), 2)
         await deny_view(client, room)
         assert await bob.receive("ended") == {"type": "call:ended", "call_id": cid}
+        assert await asyncio.wait_for(call_pushes.get(), 2) == (
+            {member.id},
+            {"type": "call_ended", "callId": cid, "familyId": str(fid)},
+        )
+        response = await client.get(
+            f"/families/{fid}/calls/{cid}/invitation", headers=auth(token_for(member))
+        )
+        assert response.status_code == 404
         await alice.send("leave", call_id=cid)
         await alice.receive("participant_left")
         await alice.receive("ended")
         await bob.send("join", call_id=cid)
         await bob.receive("error")
+        assert call_pushes.empty()
 
 
 async def test_revoke_filters_open_chat_socket(room, client):
@@ -461,3 +520,143 @@ async def test_join_notifies_other_tabs_without_echo_to_answering_socket(room, c
         await alice.receive("ended")
         await other.send("join", call_id=cid)
         await other.receive("error")
+
+
+async def test_android_invitation_requires_current_access_and_declines_once(
+    room, client, db, call_pushes
+):
+    fid, chat, owner, member = room
+    excluded = await make_user(db, "call_hidden")
+    await add_member(db, fid, excluded)
+    db.add(
+        ChatPermissionOverride(
+            chat_id=chat, user_id=excluded.id, deny=int(Perm.VIEW_CHANNEL), allow=0
+        )
+    )
+    await db.commit()
+    async with ringing(room) as (alice, bob, cid):
+        users, payload = await asyncio.wait_for(call_pushes.get(), 2)
+        assert users == {member.id}
+        expires_at = payload["expiresAt"]
+        assert 40_000 <= expires_at - calls.time() * 1000 <= 45_000
+        assert payload == {
+            "type": "incoming_call",
+            "callId": cid,
+            "familyId": str(fid),
+            "expiresAt": expires_at,
+        }
+        root = f"/families/{fid}/calls/{cid}"
+        url = f"{root}/invitation"
+        assert (await client.get(url)).status_code == 401
+        assert (await client.post(f"{root}/decline")).status_code == 401
+        for other in (owner, excluded):
+            headers = auth(token_for(other))
+            assert (await client.get(url, headers=headers)).status_code == 404
+            assert (
+                await client.post(f"{root}/decline", headers=headers)
+            ).status_code == 404
+        headers = auth(token_for(member))
+        wrong = f"/families/{uuid4()}/calls/{cid}/invitation"
+        assert (await client.get(wrong, headers=headers)).status_code == 404
+        invitation = await client.get(url, headers=headers)
+        assert invitation.headers["Cache-Control"] == "no-store"
+        assert invitation.json() == {
+            **payload,
+            "chatId": chat,
+            "chatName": "Семья",
+            "userId": str(member.id),
+            "callerId": str(owner.id),
+            "callerName": owner.display_name,
+        }
+        response = await client.post(f"{root}/decline", headers=headers)
+        assert response.status_code == 204
+        assert (await bob.receive("declined"))["call_id"] == cid
+        assert await asyncio.wait_for(call_pushes.get(), 2) == (
+            {member.id},
+            {"type": "call_ended", "callId": cid, "familyId": str(fid)},
+        )
+        assert (await client.get(url, headers=headers)).status_code == 404
+        assert (
+            await client.post(f"{root}/decline", headers=headers)
+        ).status_code == 404
+        await bob.send("join", call_id=cid, require_invitation=True)
+        assert "Приглашение" in (await bob.receive("error"))["message"]
+        # Вход в разговор по выбору пользователя в чате по-прежнему возможен.
+        await bob.send("join", call_id=cid)
+        await bob.receive("joined")
+        await alice.receive("participant_joined")
+        assert call_pushes.empty()
+
+
+async def test_push_to_offline_members_and_stop_ringing_individually(
+    room, db, client, call_pushes
+):
+    fid, chat, owner, member = room
+    offline = await make_user(db, "call_offline")
+    await add_member(db, fid, offline)
+    await db.commit()
+    async with connect(fid, owner) as alice:
+        await alice.send("start", chat_id=chat)
+        cid = (await alice.receive("joined"))["call_id"]
+        users, payload = await asyncio.wait_for(call_pushes.get(), 2)
+        assert users == {member.id, offline.id}
+        assert payload["type"] == "incoming_call"
+        url = f"/families/{fid}/calls/{cid}/invitation"
+        async with connect(fid, member) as bob:
+            await bob.send("join", call_id=cid, require_invitation=True)
+            await bob.receive("joined")
+            await alice.receive("participant_joined")
+            ended = {"type": "call_ended", "callId": cid, "familyId": str(fid)}
+            assert await asyncio.wait_for(call_pushes.get(), 2) == ({member.id}, ended)
+            assert (
+                await client.get(url, headers=auth(token_for(member)))
+            ).status_code == 404
+            assert (
+                await client.get(url, headers=auth(token_for(offline)))
+            ).status_code == 200
+            await alice.send("leave", call_id=cid)
+            await alice.receive("participant_left")
+            await bob.receive("participant_left")
+            assert await asyncio.wait_for(call_pushes.get(), 2) == ({offline.id}, ended)
+            assert (
+                await client.get(url, headers=auth(token_for(offline)))
+            ).status_code == 404
+            await bob.send("leave", call_id=cid)
+            await bob.receive("participant_left")
+            await bob.receive("ended")
+            assert call_pushes.empty()
+
+
+async def test_expired_invitation_rejected_before_timeout_task(
+    room, client, monkeypatch
+):
+    fid, _, _, member = room
+    async with ringing(room) as (_, bob, cid):
+        later = calls.time() + calls.RING_SECONDS + 1
+        monkeypatch.setattr(calls, "time", lambda: later)
+        headers = auth(token_for(member))
+        root = f"/families/{fid}/calls/{cid}"
+        assert (
+            await client.get(f"{root}/invitation", headers=headers)
+        ).status_code == 404
+        assert (
+            await client.post(f"{root}/decline", headers=headers)
+        ).status_code == 404
+        await bob.send("join", call_id=cid, require_invitation=True)
+        await bob.receive("error")
+
+
+async def test_slow_expo_does_not_hold_call_lock(room, monkeypatch):
+    blocked, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_send(users, data):
+        blocked.set()
+        await release.wait()
+
+    monkeypatch.setattr(calls, "send_call_push", slow_send)
+    async with ringing(room) as (alice, bob, cid):
+        await asyncio.wait_for(blocked.wait(), 2)
+        await alice.send("leave", call_id=cid)
+        await bob.receive("participant_left")
+        assert (await bob.receive("ended"))["reason"] == "empty"
+        release.set()

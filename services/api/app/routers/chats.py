@@ -29,7 +29,6 @@ from app.auth.bot_deps import get_current_bot
 from app.auth.deps import get_current_user
 from app.core.file_signatures import enforce_safe_signature
 from app.core.interactions import MODAL_REPLY_TTL_SECONDS, interaction_store
-from app.core.jwt import COOKIE_NAME, decode_access_token
 from app.core.permissions import Perm, has_perm
 from app.core.rate_limit import chat_send_limiter
 from app.core.storage import storage
@@ -39,8 +38,7 @@ from app.core.uploads import (
     get_upload_root,
     resolve_upload_path,
 )
-from app.core.ws_security import is_allowed_ws_origin
-from app.core.ws_tickets import ws_ticket_store
+from app.core.ws_security import authenticate_websocket
 from app.db.deps import get_db
 from app.db.session import AsyncSessionLocal
 from app.models.chat import Chat
@@ -423,6 +421,7 @@ def _msg_to_dict(msg: Message) -> dict:
         "author_id": str(msg.author_id) if msg.author_id else None,
         "author_username": msg.author.username if msg.author else None,
         "author_display_name": msg.author.display_name if msg.author else None,
+        "author_avatar_url": msg.author.avatar_url if msg.author else None,
         "text": msg.text,
         "edited": msg.edited,
         "reply_to_id": str(msg.reply_to_id) if msg.reply_to_id else None,
@@ -443,6 +442,7 @@ def _msg_response(msg: Message, display_name: str | None = None) -> MessageRespo
         author_id=msg.author_id,
         author_username=msg.author.username if msg.author else None,
         author_display_name=display_name or (msg.author.display_name if msg.author else None),
+        author_avatar_url=msg.author.avatar_url if msg.author else None,
         text=msg.text,
         edited=msg.edited,
         reply_to_id=msg.reply_to_id,
@@ -913,6 +913,16 @@ async def mark_messages_read(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+async def _check_reply(db: AsyncSession, chat_id: UUID, reply_to_id: UUID | None) -> None:
+    if reply_to_id is None:
+        return
+    original = await db.scalar(
+        select(Message.id).where(Message.id == reply_to_id, Message.chat_id == chat_id)
+    )
+    if original is None:
+        raise HTTPException(status_code=404, detail="Сообщение для ответа больше недоступно.")
+
+
 @router.post("/{chat_id}/messages", response_model=MessageResponse, status_code=status.HTTP_201_CREATED)
 async def send_message(
     family_id: UUID,
@@ -933,6 +943,7 @@ async def send_message(
     await require_chat_perm(db, membership, chat_id, Perm.VIEW_CHANNEL, Perm.SEND_MESSAGES)
     await _enforce_slow_mode(chat, user, membership, db)
 
+    await _check_reply(db, chat_id, body.reply_to_id)
     if chat.encryption_protocol:
         # E2E-чат: text — непрозрачный конверт (см. EncryptedEnvelope на
         # клиенте). Сервер НЕ МОЖЕТ его прочитать, поэтому модерация и парсинг
@@ -990,6 +1001,7 @@ async def send_message_with_attachments(
     chat_id: UUID,
     files: list[UploadFile] = File(...),
     text: str | None = Form(default=None),
+    reply_to_id: UUID | None = Form(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -1001,6 +1013,7 @@ async def send_message_with_attachments(
         raise HTTPException(status_code=404, detail="Chat not found")
 
     _ensure_age_gate(chat, user)
+    await _ensure_18plus_perm(chat, membership, db)
     await require_chat_perm(
         db, membership, chat_id,
         Perm.VIEW_CHANNEL, Perm.SEND_MESSAGES, Perm.ATTACH_FILES,
@@ -1014,6 +1027,7 @@ async def send_message_with_attachments(
             status_code=400, detail="Вложения пока не поддерживаются в E2E-чатах"
         )
 
+    await _check_reply(db, chat_id, reply_to_id)
     clean_files = [f for f in files if f.filename]
     if not clean_files:
         raise HTTPException(status_code=400, detail="No files provided")
@@ -1072,6 +1086,7 @@ async def send_message_with_attachments(
         chat_id=chat_id,
         author_id=user.id,
         text=body_text,
+        reply_to_id=reply_to_id,
         mentions=mentions,
         attachments=attachments,
     )
@@ -1114,6 +1129,7 @@ async def send_voice_message(
     family_id: UUID,
     chat_id: UUID,
     file: UploadFile = File(...),
+    reply_to_id: UUID | None = Form(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -1135,9 +1151,8 @@ async def send_voice_message(
             status_code=400, detail="Голосовые пока не поддерживаются в E2E-чатах"
         )
 
-    # Голосовое всегда сохраняется как .webm и отдаётся как audio/webm + nosniff,
-    # так что XSS невозможен; но опасный заявленный тип всё равно отклоняем, а
-    # сам тип ограничиваем аудио — чтобы эндпоинт не превращался в обход allowlist.
+    await _check_reply(db, chat_id, reply_to_id)
+    # Мобильный диктофон записывает AAC в M4A, браузеры также используют WebM и Ogg.
     declared = (file.content_type or "").split(";")[0].strip().lower()
     if declared in DANGEROUS_CONTENT_TYPES:
         raise HTTPException(
@@ -1154,12 +1169,19 @@ async def send_voice_message(
     if len(payload) > MAX_VOICE_SIZE:
         raise HTTPException(status_code=413, detail="Голосовое сообщение слишком большое (макс. 10 МБ)")
 
-    stored_name = f"voice_{uuid.uuid4()}.webm"
+    if declared in {"audio/mp4", "audio/x-m4a", "audio/m4a"}:
+        ext, content_type = ".m4a", "audio/mp4"
+    elif declared == "audio/ogg":
+        ext, content_type = ".ogg", "audio/ogg"
+    else:
+        ext, content_type = ".webm", "audio/webm"
+    enforce_safe_signature(ext, payload)
+    stored_name = f"voice_{uuid.uuid4()}{ext}"
     try:
         await storage.save(
             f"chat_files/{chat_id}/{stored_name}",
             payload,
-            file.content_type or "audio/webm",
+            content_type,
         )
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Failed to save voice message") from exc
@@ -1169,13 +1191,14 @@ async def send_voice_message(
         "url": f"/static/uploads/chat_files/{chat_id}/{stored_name}",
         "file_name": stored_name,
         "file_size": len(payload),
-        "content_type": file.content_type or "audio/webm",
+        "content_type": content_type,
     }
 
     msg = Message(
         chat_id=chat_id,
         author_id=user.id,
         text="",
+        reply_to_id=reply_to_id,
         attachments=[attachment],
     )
     db.add(msg)
@@ -1544,22 +1567,10 @@ async def chat_ws(
     family_id: UUID,
     chat_id: UUID,
 ):
-    # Defense-in-depth против CSWSH: чужой Origin не пускаем (L8).
-    if not is_allowed_ws_origin(websocket):
-        await websocket.close(code=4403)
+    identity = await authenticate_websocket(websocket)
+    if identity is None:
         return
-
-    token = websocket.cookies.get(COOKIE_NAME)
-    decoded = decode_access_token(token) if token else None
-    user_id = decoded[0] if decoded else None
-    token_iat = decoded[1] if decoded else None
-    if not user_id:
-        ticket = websocket.query_params.get("ticket")
-        if ticket:
-            user_id = await ws_ticket_store.consume(ticket)
-    if not user_id:
-        await websocket.close(code=4001)
-        return
+    user_id, token_iat = identity
 
     async with AsyncSessionLocal() as db:
         user = await db.scalar(select(User).where(User.id == user_id))

@@ -256,11 +256,20 @@ async def subscribe_expo_push(
 ):
     await db.execute(
         insert(PushSubscription)
-        .values(expo_push_token=body.expo_push_token, user_id=user.id)
+        .values(
+            expo_push_token=body.expo_push_token,
+            user_id=user.id,
+            android_calls=body.android_calls,
+        )
         .on_conflict_do_update(
             constraint="uq_push_subscriptions_expo_token",
-            set_={"user_id": user.id, "created_at": func.now()},
-            where=PushSubscription.user_id != user.id,
+            set_={
+                "user_id": user.id,
+                "created_at": func.now(),
+                "android_calls": body.android_calls,
+            },
+            where=(PushSubscription.user_id != user.id)
+            | (PushSubscription.android_calls != body.android_calls),
         )
     )
     await db.commit()

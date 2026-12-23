@@ -1,12 +1,20 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-
 
 PUSH_TRANSPORT_CHECK = (
     "(expo_push_token IS NULL AND endpoint IS NOT NULL AND p256dh IS NOT NULL AND auth IS NOT NULL)"
@@ -37,6 +45,7 @@ class PushSubscription(Base):
     p256dh: Mapped[str | None] = mapped_column(Text)
     auth: Mapped[str | None] = mapped_column(Text)
     expo_push_token: Mapped[str | None] = mapped_column(Text)
+    android_calls: Mapped[bool] = mapped_column(Boolean, server_default=false())
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -14,45 +14,28 @@ from app.models.user import User
 from app.schemas.notes import NoteCreate, NoteResponse, NoteUpdate
 from app.services.achievements import evaluate_achievements
 from app.services.audit import log_action
+from app.services.family import require_membership
 from app.services.roles import effective_permissions
 
 family_router = APIRouter(prefix="/families/{family_id}/notes", tags=["notes"])
 note_router = APIRouter(prefix="/notes", tags=["notes"])
 
 
-async def _require_member(family_id: UUID, user: User, db: AsyncSession) -> Membership:
-    m = await db.scalar(
-        select(Membership).where(
-            Membership.family_id == family_id,
-            Membership.user_id == user.id,
-        )
-    )
-    if not m:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a family member")
-    return m
-
-
-async def _ensure_can_modify_note(note: Note, user: User, db: AsyncSession) -> Membership | None:
-    """Проверка прав на правку/удаление заметки.
-
-    Автор может всегда. Чужую заметку — только owner или MANAGE_NOTES (и только
-    если заметка принадлежит семье). Возвращает membership актора, если он
-    действует как модератор (для логирования), иначе None.
-    """
-    is_own = note.author_id == user.id
-
-    # Заметка вне семьи (family_id NULL) — доступ строго у автора.
+async def _note_for_update(
+    note_id: UUID, user: User, db: AsyncSession
+) -> tuple[Note, Membership | None]:
+    """Блокируем запись до проверки видимости. Для модерации возвращаем участника для аудита."""
+    note = await db.get(Note, note_id, with_for_update=True, populate_existing=True)
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    if note.author_id != user.id and (note.is_personal or note.family_id is None):
+        raise HTTPException(status_code=403, detail="Заметка вам не принадлежит")
     if note.family_id is None:
-        if not is_own:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Заметка вам не принадлежит",
-            )
-        return None
+        return note, None
 
-    m = await _require_member(note.family_id, user, db)
-    if is_own:
-        return None
+    m = await require_membership(note.family_id, user, db)
+    if note.author_id == user.id:
+        return note, None
 
     if m.role.value != "owner":
         bits = await effective_permissions(db, m.id)
@@ -61,7 +44,7 @@ async def _ensure_can_modify_note(note: Note, user: User, db: AsyncSession) -> M
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Недостаточно прав для изменения чужих заметок",
             )
-    return m  # действует как модератор
+    return note, m
 
 
 @family_router.get("", response_model=list[NoteResponse])
@@ -70,7 +53,7 @@ async def list_notes(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_member(family_id, user, db)
+    await require_membership(family_id, user, db)
 
     notes = await db.scalars(
         select(Note)
@@ -93,7 +76,7 @@ async def create_note(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_member(family_id, user, db)
+    await require_membership(family_id, user, db)
 
     note = Note(
         family_id=family_id,
@@ -117,11 +100,9 @@ async def update_note(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    note = await db.get(Note, note_id)
-    if not note:
-        raise HTTPException(status_code=404, detail="Note not found")
-
-    moderator = await _ensure_can_modify_note(note, user, db)
+    note, moderator = await _note_for_update(note_id, user, db)
+    if moderator is not None and body.is_personal:
+        raise HTTPException(status_code=403, detail="Менять видимость заметки может только автор")
 
     if body.title is not None:
         note.title = body.title
@@ -150,8 +131,8 @@ async def update_note(
 
     if was_personal and not note.is_personal and note.family_id and note.author_id:
         await evaluate_achievements(db, note.family_id, note.author_id, metric="notes")
+    # После снятия блокировки автор уже может сохранить новое личное содержимое.
     await db.commit()
-    await db.refresh(note)
     return note
 
 
@@ -161,11 +142,7 @@ async def delete_note(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    note = await db.get(Note, note_id)
-    if not note:
-        raise HTTPException(status_code=404, detail="Note not found")
-
-    moderator = await _ensure_can_modify_note(note, user, db)
+    note, moderator = await _note_for_update(note_id, user, db)
 
     if moderator is not None and note.family_id is not None:
         author = await db.get(User, note.author_id) if note.author_id else None

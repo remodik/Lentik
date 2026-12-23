@@ -24,26 +24,29 @@ from app.services.family import require_membership
 from app.services.roles import effective_permissions
 
 
-async def _ensure_can_modify_reminder(
-    r: Reminder, user: User, db: AsyncSession
-) -> Membership | None:
-    """Автор может всегда. Чужое напоминание — owner или MANAGE_REMINDERS (и
-    только если оно принадлежит семье). Возвращает membership модератора для
-    логирования, иначе None.
-    """
-    is_own = r.author_id == user.id
-
+async def _visible_reminder(
+    reminder_id: UUID, user: User, db: AsyncSession, *, lock: bool = False
+) -> tuple[Reminder, Membership | None]:
+    """Видимость проверяется по текущей версии записи, для изменений держим блокировку."""
+    r = await db.get(
+        Reminder, reminder_id, options=[selectinload(Reminder.author)],
+        with_for_update=lock, populate_existing=True,
+    )
+    if not r:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    if r.author_id != user.id and (r.is_personal or r.family_id is None):
+        raise HTTPException(status_code=403, detail="Personal reminder is not yours")
     if r.family_id is None:
-        if not is_own:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Напоминание вам не принадлежит",
-            )
-        return None
+        return r, None
+    return r, await require_membership(r.family_id, user, db)
 
-    m = await require_membership(r.family_id, user, db)
-    if is_own:
-        return None
+
+async def _reminder_for_update(
+    reminder_id: UUID, user: User, db: AsyncSession
+) -> tuple[Reminder, Membership | None]:
+    r, m = await _visible_reminder(reminder_id, user, db, lock=True)
+    if r.author_id == user.id or m is None:
+        return r, None
 
     if m.role.value != "owner":
         bits = await effective_permissions(db, m.id)
@@ -52,7 +55,8 @@ async def _ensure_can_modify_reminder(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Недостаточно прав для изменения чужих напоминаний",
             )
-    return m
+    return r, m
+
 
 family_router = APIRouter(prefix="/families/{family_id}/reminders", tags=["reminders"])
 reminder_router = APIRouter(prefix="/reminders", tags=["reminders"])
@@ -183,17 +187,7 @@ async def get_reminder(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    r = await db.scalar(
-        select(Reminder)
-        .where(Reminder.id == reminder_id)
-        .options(selectinload(Reminder.author))
-    )
-    if not r:
-        raise HTTPException(status_code=404, detail="Reminder not found")
-    if r.family_id is not None:
-        await require_membership(r.family_id, user, db)
-    if r.is_personal and r.author_id != user.id:
-        raise HTTPException(status_code=403, detail="Personal reminder is not yours")
+    r, _ = await _visible_reminder(reminder_id, user, db)
     return _to_response(r)
 
 
@@ -204,15 +198,9 @@ async def update_reminder(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    r = await db.scalar(
-        select(Reminder)
-        .where(Reminder.id == reminder_id)
-        .options(selectinload(Reminder.author))
-    )
-    if not r:
-        raise HTTPException(status_code=404, detail="Reminder not found")
-
-    moderator = await _ensure_can_modify_reminder(r, user, db)
+    r, moderator = await _reminder_for_update(reminder_id, user, db)
+    if moderator is not None and body.is_personal:
+        raise HTTPException(status_code=403, detail="Менять видимость напоминания может только автор")
 
     updated = body.model_fields_set
     reset_dispatch = False
@@ -237,7 +225,6 @@ async def update_reminder(
         r.reminder_sent_at = None
 
     if moderator is not None and r.family_id is not None:
-        author = await db.get(User, r.author_id) if r.author_id else None
         await log_action(
             db,
             family_id=r.family_id,
@@ -247,15 +234,18 @@ async def update_reminder(
             target_id=r.id,
             metadata={
                 "title": r.title,
-                "author_name": author.display_name if author else None,
+                "author_name": r.author.display_name if r.author else None,
             },
         )
 
     if was_personal and not r.is_personal and r.family_id and r.author_id:
         await evaluate_achievements(db, r.family_id, r.author_id, metric="reminders")
+    # Забираем серверную дату изменения до снятия блокировки.
+    await db.flush()
+    await db.refresh(r, ["updated_at"])
+    result = _to_response(r)
     await db.commit()
-    await db.refresh(r, ["author"])
-    return _to_response(r)
+    return result
 
 
 @reminder_router.post(
@@ -272,12 +262,7 @@ async def toggle_done(
     Для повторяющихся напоминаний вместо «выполнено» переносит remind_at
     на следующий период и сбрасывает reminder_sent_at, чтобы шедулер сработал снова.
     """
-    r = await db.get(Reminder, reminder_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Reminder not found")
-    await _ensure_can_modify_reminder(r, user, db)
-    if r.is_personal and r.author_id != user.id:
-        raise HTTPException(status_code=403, detail="Personal reminder is not yours")
+    r, _ = await _reminder_for_update(reminder_id, user, db)
 
     rule_value = _repeat_value(r.repeat_rule)
     next_at: datetime | None = None
@@ -310,14 +295,9 @@ async def delete_reminder(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    r = await db.get(Reminder, reminder_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Reminder not found")
-
-    moderator = await _ensure_can_modify_reminder(r, user, db)
+    r, moderator = await _reminder_for_update(reminder_id, user, db)
 
     if moderator is not None and r.family_id is not None:
-        author = await db.get(User, r.author_id) if r.author_id else None
         await log_action(
             db,
             family_id=r.family_id,
@@ -327,7 +307,7 @@ async def delete_reminder(
             target_id=r.id,
             metadata={
                 "title": r.title,
-                "author_name": author.display_name if author else None,
+                "author_name": r.author.display_name if r.author else None,
             },
         )
 

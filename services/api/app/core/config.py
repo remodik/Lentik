@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = Field(default=7 * 24 * 60, gt=0)
     upload_dir: str = "uploads"
     is_production: bool = False
+    render_external_hostname: str | None = None
     strict_migrations: bool = False
     cors_origins: list[str] = [
         "http://localhost:3000",

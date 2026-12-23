@@ -1,10 +1,19 @@
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 MIN_REMINDER_MINUTES = 1
 MAX_REMINDER_MINUTES = 60 * 24 * 30  # 30 days
+
+
+def _with_timezone(value: datetime) -> datetime:
+    # Как и в календарной ленте, дату без смещения считаем временем UTC.
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+CalendarTime = Annotated[datetime, AfterValidator(_with_timezone)]
 
 
 def _validate_reminder_minutes(value: int | None) -> int | None:
@@ -20,8 +29,8 @@ def _validate_reminder_minutes(value: int | None) -> int | None:
 class CalendarEventCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=1000)
-    starts_at: datetime
-    ends_at: datetime | None = None
+    starts_at: CalendarTime
+    ends_at: CalendarTime | None = None
     color: str = Field(default="blue", pattern=r"^(red|green|blue|yellow|purple|orange)$")
     reminder_minutes: int | None = Field(default=None)
 
@@ -34,8 +43,8 @@ class CalendarEventCreate(BaseModel):
 class CalendarEventUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: CalendarTime | None = None
+    ends_at: CalendarTime | None = None
     color: str | None = Field(default=None, pattern=r"^(red|green|blue|yellow|purple|orange)$")
     reminder_minutes: int | None = Field(default=None)
 

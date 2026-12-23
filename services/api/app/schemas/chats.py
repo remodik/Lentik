@@ -138,6 +138,7 @@ class MessageResponse(BaseModel):
     author_id: UUID | None
     author_username: str | None
     author_display_name: str | None
+    author_avatar_url: str | None = None
     text: str
     edited: bool
     reply_to_id: UUID | None

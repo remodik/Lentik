@@ -2,7 +2,7 @@
 
 Каждые N секунд опрашивает таблицу `reminders`, выбирает все записи с
 `remind_at <= now()` и `reminder_sent_at IS NULL` и `is_done = false`,
-рассылает WS-уведомление в семейный канал, после чего:
+отправляет WebSocket и push автору личной записи или участникам семьи, после чего:
 
 * для одноразового напоминания (`repeat_rule == 'none'`) — фиксирует
   `reminder_sent_at = now()`;
@@ -13,8 +13,10 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import AsyncSessionLocal
@@ -65,15 +67,16 @@ def _next_occurrence(remind_at: datetime, rule) -> datetime | None:
     return nxt
 
 
-async def _push_reminder(db, r: Reminder) -> None:
-    """Web Push по напоминанию. Личное (или без семьи) — только автору,
-    семейное — всем участникам. Ошибки не пробрасываем."""
-    if r.family_id is None or r.is_personal:
-        recipients = [r.author_id] if r.author_id else []
-    else:
-        recipients = await recipients_for_family(db, r.family_id)
-    if not recipients:
-        return
+async def _recipients(db: AsyncSession, r: Reminder) -> list[UUID]:
+    if r.family_id is None:
+        return [r.author_id] if r.author_id else []
+    members = await recipients_for_family(db, r.family_id)
+    if r.is_personal:
+        return [r.author_id] if r.author_id and r.author_id in members else []
+    return members
+
+
+async def _push_reminder(recipients: list[UUID], r: Reminder) -> None:
     try:
         await send_push_to_users(
             recipients,
@@ -130,16 +133,13 @@ async def dispatch_due_reminders() -> int:
                     "repeat_rule": _repeat_value(r.repeat_rule),
                 }
 
-                # Доставка в реальном времени (WS).
-                if r.family_id is not None:
-                    await ws_manager.broadcast_to_family(r.family_id, payload)
-                elif r.author_id is not None:
-                    # Личное напоминание без семьи — раньше молча терялось
-                    # (не было канала рассылки). Теперь шлём автору лично.
-                    await ws_manager.broadcast_to_user(r.author_id, payload)
-
-                # Доставка вне приложения (Web Push), best-effort.
-                await _push_reminder(db, r)
+                recipients = await _recipients(db, r)
+                if recipients:
+                    if r.family_id is not None:
+                        await ws_manager.broadcast_to_family_users(r.family_id, recipients, payload)
+                    elif r.author_id is not None:
+                        await ws_manager.broadcast_to_user(r.author_id, payload)
+                    await _push_reminder(recipients, r)
 
                 rule_value = _repeat_value(r.repeat_rule)
                 if rule_value == "none":

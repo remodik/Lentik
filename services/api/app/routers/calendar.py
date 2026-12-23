@@ -34,6 +34,11 @@ async def _require_member(family_id: UUID, user: User, db: AsyncSession) -> Memb
     return m
 
 
+def _validate_event_range(starts_at: datetime, ends_at: datetime | None) -> None:
+    if ends_at is not None and ends_at <= starts_at:
+        raise HTTPException(status_code=422, detail="Конец события должен быть позже начала")
+
+
 def _to_response(event: CalendarEvent) -> CalendarEventResponse:
     return CalendarEventResponse(
         id=event.id,
@@ -93,6 +98,7 @@ async def create_event(
     user: User = Depends(get_current_user),
 ):
     await _require_member(family_id, user, db)
+    _validate_event_range(body.starts_at, body.ends_at)
 
     event = CalendarEvent(
         family_id=family_id,
@@ -141,6 +147,9 @@ async def update_event(
         select(CalendarEvent)
         .where(CalendarEvent.id == event_id, CalendarEvent.family_id == family_id)
         .options(selectinload(CalendarEvent.creator))
+        # Одновременные переносы начала и окончания должны видеть правки друг друга.
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -150,6 +159,11 @@ async def update_event(
             raise HTTPException(status_code=403, detail="Недостаточно прав для изменения чужих событий")
 
     updated_fields = body.model_fields_set
+    if body.starts_at is not None or "ends_at" in updated_fields:
+        _validate_event_range(
+            body.starts_at or event.starts_at,
+            body.ends_at if "ends_at" in updated_fields else event.ends_at,
+        )
     reset_reminder = False
 
     if "title" in updated_fields and body.title is not None:

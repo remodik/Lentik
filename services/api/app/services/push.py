@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from time import time
 from typing import Iterable
 from uuid import UUID
 
@@ -13,9 +14,9 @@ import httpx
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.models.push_subscription import ExpoPushReceipt, PushSubscription
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
+from app.models.push_subscription import ExpoPushReceipt, PushSubscription
 
 logger = logging.getLogger(__name__)
 
@@ -202,21 +203,43 @@ async def _delete_expired_subscription(db, subscription_id: UUID, created_at: da
     )
 
 
-async def _send_expo(subscriptions: list[PushSubscription], target: dict) -> None:
+async def send_call_push(user_ids: set[UUID], target: dict) -> None:
+    """События звонка обрабатывает только нативный клиент Android с поддержкой звонков."""
+    query = select(PushSubscription).where(
+        PushSubscription.user_id.in_(user_ids),
+        PushSubscription.expo_push_token.is_not(None),
+        PushSubscription.android_calls.is_(True),
+    )
+    async with AsyncSessionLocal() as db:
+        subscriptions = list(await db.scalars(query))
+    if subscriptions:
+        await _send_expo(subscriptions, target, call=True)
+
+
+async def _send_expo(
+    subscriptions: list[PushSubscription], target: dict, *, call: bool = False
+) -> None:
     # Содержимое общих чатов и личных напоминаний остаётся внутри приложения.
     title, body = _EXPO_PREVIEWS.get(target.get("type"), ("Лентик", "Новое уведомление"))
     async with httpx.AsyncClient(timeout=10) as client:
         for start in range(0, len(subscriptions), 100):
             batch = subscriptions[start : start + 100]
+            if call:
+                # Экран звонка показывает сам Android-клиент. Имена он получает
+                # после авторизованной проверки приглашения. У отзыва отдельный TTL.
+                ttl = int(target["expiresAt"] / 1000 - time()) if "expiresAt" in target else 60
+                if ttl <= 0:
+                    return
+                options = {"priority": "high", "ttl": ttl}
+            else:
+                options = {"title": title, "body": body, "channelId": _EXPO_CHANNEL}
             tickets = await _expo_post(
                 client,
                 "send",
                 [
                     {
                         "to": sub.expo_push_token,
-                        "title": title,
-                        "body": body,
-                        "channelId": _EXPO_CHANNEL,
+                        **options,
                         "data": {**target, "userId": str(sub.user_id)},
                     }
                     for sub in batch

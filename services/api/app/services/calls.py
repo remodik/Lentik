@@ -5,19 +5,23 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from time import time
+from typing import Literal
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from fastapi import WebSocket
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic.alias_generators import to_camel
 from redis.exceptions import RedisError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.redis_client import get_redis
 from app.db.session import AsyncSessionLocal
 from app.models.chat import Chat
 from app.models.message import Message
-from app.services.push import recipients_for_chat
+from app.models.user import User
+from app.services.push import recipients_for_chat, send_call_push
 from app.ws.manager import ws_manager
 
 logger = logging.getLogger(__name__)
@@ -33,14 +37,42 @@ class Participant(BaseModel):
     disconnected: bool = False
 
 
+class Invitation(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    type: Literal["incoming_call"] = "incoming_call"
+    family_id: UUID
+    user_id: UUID
+    call_id: UUID
+    chat_id: UUID
+    chat_name: str
+    caller_id: UUID
+    caller_name: str
+    expires_at: int
+
+
 class Call(BaseModel):
     call_id: UUID
     chat_id: UUID
     chat_name: str
     started_at: float
+    # В Redis могут ещё оставаться звонки прежней версии без caller_id.
+    caller_id: UUID | None = None
     answered_at: float | None = None
     participants: dict[UUID, Participant] = {}
     invited: set[UUID] = set()
+
+    @property
+    def expires_at(self) -> int:
+        return int((self.started_at + RING_SECONDS) * 1000)
+
+    def can_answer(self, uid: UUID) -> bool:
+        return (
+            uid in self.invited
+            and self.caller_id in self.participants
+            and len(self.participants) < LIMIT
+            and self.expires_at > time() * 1000
+        )
 
     def event(self, kind: str, **extra) -> dict:
         return {
@@ -118,10 +150,73 @@ async def active_list(fid: UUID, uid: UUID, ws: WebSocket):
         await ws.send_json({"type": "call:active_list", "calls": visible})
 
 
+def _push(fid: UUID, call: Call, users: set[UUID], *, incoming: bool = False):
+    if not users:
+        return
+    # Даже если Expo доставит приглашение после отзыва, в нём нет имён и чата.
+    # Снимок получателей нельзя менять вместе с call.invited в фоновой задаче.
+    data: dict[str, str | int] = {
+        "type": "incoming_call" if incoming else "call_ended",
+        "callId": str(call.call_id),
+        "familyId": str(fid),
+    }
+    if incoming:
+        data["expiresAt"] = call.expires_at
+    _schedule(send_call_push(users.copy(), data))
+
+
+def _dismiss(fid: UUID, call: Call, users: set[UUID]) -> set[UUID]:
+    pending = call.invited.intersection(users)
+    call.invited.difference_update(pending)
+    _push(fid, call, pending)
+    return pending
+
+
+async def _decline(fid: UUID, call: Call, users: set[UUID]):
+    """Снять приглашение на всех устройствах, оставив групповой разговор открытым."""
+    pending = _dismiss(fid, call, users)
+    if pending:
+        await ws_manager.broadcast_to_family_users(
+            fid, list(pending), {"type": "call:declined", "call_id": str(call.call_id)}
+        )
+
+
+async def invitation(
+    db: AsyncSession, fid: UUID, cid: UUID, uid: UUID, *, decline: bool = False
+) -> Invitation | None:
+    """Проверяем права и актуальность под той же блокировкой, что и ответ по WS."""
+    async with _state(fid) as calls:
+        call = calls.get(cid)
+        if not call or not call.caller_id or not call.can_answer(uid):
+            return None
+        chat = await db.get(Chat, call.chat_id)
+        if not chat or chat.family_id != fid:
+            return None
+        allowed = await recipients_for_chat(db, chat, {uid, call.caller_id})
+        if uid not in allowed or call.caller_id not in allowed:
+            return None
+        caller = await db.get(User, call.caller_id)
+        if not caller or not call.can_answer(uid):
+            return None
+        if decline:
+            await _decline(fid, call, {uid})
+        return Invitation(
+            family_id=fid,
+            user_id=uid,
+            call_id=cid,
+            chat_id=chat.id,
+            chat_name=chat.name,
+            caller_id=caller.id,
+            caller_name=caller.display_name,
+            expires_at=call.expires_at,
+        )
+
+
 async def _end(fid, calls, call, users, reason):
     from app.routers.chats import _msg_to_dict
 
     await _cancel_invitations(fid, call, users)
+    _dismiss(fid, call, call.invited)
     calls.pop(call.call_id)
     if call.answered_at is None:
         text = "Пропущенный звонок"
@@ -158,6 +253,8 @@ async def _leave(fid, calls, call, uid, users):
     )
     if not call.participants:
         await _end(fid, calls, call, users, "empty")
+    elif uid == call.caller_id:
+        await _decline(fid, call, call.invited)
 
 
 async def _cancel_invitations(fid, call, users):
@@ -168,7 +265,7 @@ async def _cancel_invitations(fid, call, users):
         await ws_manager.broadcast_to_family_users(
             fid, list(revoked), {"type": "call:ended", "call_id": str(call.call_id)}
         )
-        call.invited.difference_update(revoked)
+        _dismiss(fid, call, revoked)
 
 
 async def _remove_revoked(fid, calls, call, users):
@@ -185,6 +282,8 @@ async def _remove_revoked(fid, calls, call, users):
     if not call.participants:
         await _end(fid, calls, call, users, "access_revoked")
         return
+    if call.caller_id in removed:
+        await _decline(fid, call, call.invited)
     for uid in removed:
         await ws_manager.broadcast_to_family_users(
             fid, users, call.event("participant_left", user_id=str(uid))
@@ -240,12 +339,19 @@ async def _expire(fid, cid, uid=None, connection=None):
         elif call.answered_at is None:
             _, users = await _audience(fid, call.chat_id)
             await _end(fid, calls, call, users, "timeout")
+        else:
+            await _decline(fid, call, call.invited)
 
 
-def _schedule(*args):
-    task = asyncio.create_task(_expire(*args))
+def _schedule(job):
+    def done(task):
+        _tasks.discard(task)
+        if not task.cancelled() and task.exception():
+            logger.error("Ошибка фоновой задачи звонка", exc_info=task.exception())
+
+    task = asyncio.create_task(job)
     _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    task.add_done_callback(done)
 
 
 async def disconnect(fid, uid, ws):
@@ -256,7 +362,7 @@ async def disconnect(fid, uid, ws):
         participant = call and call.participants.get(uid)
         if participant and participant.connection == ws.state.call_connection:
             participant.disconnected = True
-            _schedule(fid, call.call_id, uid, participant.connection)
+            _schedule(_expire(fid, call.call_id, uid, participant.connection))
 
 
 async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
@@ -339,6 +445,12 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
         if uid not in users:
             return await error("Нет доступа к чату")
         if kind in ("call:start", "call:join"):
+            if (
+                kind == "call:join"
+                and cmd.get("require_invitation") is True
+                and not call.can_answer(uid)
+            ):
+                return await error("Приглашение больше не действует")
             if any(uid in c.participants and c is not call for c in calls.values()):
                 return await error("Сначала завершите текущий звонок")
             if (
@@ -350,13 +462,17 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             created = call is None
             if created:
                 call = Call(
-                    call_id=uuid4(), chat_id=chat_id, chat_name=name, started_at=time()
+                    call_id=uuid4(),
+                    chat_id=chat_id,
+                    chat_name=name,
+                    started_at=time(),
+                    caller_id=uid,
                 )
                 calls[call.call_id] = call
-                _schedule(fid, call.call_id)
+                _schedule(_expire(fid, call.call_id))
             if not participant and len(call.participants) >= LIMIT:
                 return await error("В звонке уже 6 участников")
-            call.invited.discard(uid)
+            _dismiss(fid, call, {uid})
             call.participants[uid] = Participant(
                 connection=connection, muted=cmd.get("muted") is True
             )
@@ -369,6 +485,7 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
             if created:
                 others = [user for user in users if user != uid]
                 call.invited.update(others)
+                _push(fid, call, call.invited, incoming=True)
                 await ws_manager.broadcast_to_family_users(
                     fid, others, call.event("incoming", from_user_id=str(uid))
                 )
@@ -380,11 +497,10 @@ async def handle(fid: UUID, uid: UUID, ws: WebSocket, raw: str):
                     call.event("participant_joined", user_id=str(uid)),
                     exclude_connection_id=connection,
                 )
+                if len(call.participants) >= LIMIT:
+                    await _decline(fid, call, call.invited)
         elif kind == "call:decline" and not participant:
-            call.invited.discard(uid)
-            await ws_manager.broadcast_to_family_users(
-                fid, [uid], call.event("declined", user_id=str(uid))
-            )
+            await _decline(fid, call, {uid})
         elif not participant or participant.connection != connection:
             return await error("Вы не участвуете в звонке")
         elif kind == "call:leave":

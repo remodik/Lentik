@@ -2,12 +2,14 @@ import secrets
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Response,
     WebSocket,
     WebSocketDisconnect,
     status,
@@ -19,11 +21,9 @@ from sqlalchemy.orm import selectinload
 from starlette.websockets import WebSocketState
 
 from app.auth.deps import get_current_user
-from app.core.jwt import COOKIE_NAME, decode_access_token
 from app.core.permissions import Perm
 from app.core.uploads import get_upload_root
-from app.core.ws_security import is_allowed_ws_origin
-from app.core.ws_tickets import ws_ticket_store
+from app.core.ws_security import authenticate_websocket
 from app.db.deps import get_db
 from app.db.session import AsyncSessionLocal
 from app.models.chat import Chat
@@ -573,27 +573,41 @@ async def transfer_ownership(
     return updated_family
 
 
+@router.get("/{family_id}/calls/{call_id}/invitation", response_model=calls.Invitation)
+async def get_call_invitation(
+    family_id: UUID,
+    call_id: UUID,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    invitation = await calls.invitation(db, family_id, call_id, user.id)
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Приглашение больше не действует")
+    response.headers["Cache-Control"] = "no-store"
+    return invitation
+
+
+@router.post("/{family_id}/calls/{call_id}/decline", status_code=status.HTTP_204_NO_CONTENT)
+async def decline_call_invitation(
+    family_id: UUID,
+    call_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    if not await calls.invitation(db, family_id, call_id, user.id, decline=True):
+        raise HTTPException(status_code=404, detail="Приглашение больше не действует")
+
+
 @router.websocket("/{family_id}/ws")
 async def family_ws(
     websocket: WebSocket,
     family_id: UUID,
 ):
-    # Defense-in-depth против CSWSH: чужой Origin не пускаем (L8).
-    if not is_allowed_ws_origin(websocket):
-        await websocket.close(code=4403)
+    identity = await authenticate_websocket(websocket)
+    if identity is None:
         return
-
-    token = websocket.cookies.get(COOKIE_NAME)
-    decoded = decode_access_token(token) if token else None
-    user_id = decoded[0] if decoded else None
-    token_iat = decoded[1] if decoded else None
-    if not user_id:
-        ticket = websocket.query_params.get("ticket")
-        if ticket:
-            user_id = await ws_ticket_store.consume(ticket)
-    if not user_id:
-        await websocket.close(code=4001)
-        return
+    user_id, token_iat = identity
 
     async with AsyncSessionLocal() as db:
         user = await db.scalar(select(User).where(User.id == user_id))

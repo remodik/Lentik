@@ -412,11 +412,11 @@ export default function AppLayout({
       <div className="app-column flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <header className="app-topbar glass-topbar glossy">
           <div className="flex items-center gap-3 min-w-0">
-            <Tooltip content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
+            <Tooltip className="hidden md:block" content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
               <button
                 type="button"
                 onClick={toggleSidebar}
-                className="ui-btn ui-btn-icon hidden md:inline-flex shrink-0"
+                className="ui-btn ui-btn-icon shrink-0"
                 aria-label={isSidebarCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель"}
                 aria-pressed={isSidebarCollapsed}
               >

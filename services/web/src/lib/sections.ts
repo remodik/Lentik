@@ -20,7 +20,7 @@ export const sections = {
   reminders: { category: "plans", icon: AlarmClock, label: "Напоминания", desc: "Дела и события семьи" },
   notes: { category: "plans", icon: StickyNote, label: "Заметки", desc: "Личные и семейные заметки" },
   budget: { category: "plans", icon: Wallet, label: "Бюджет", desc: "Семейные расходы" },
-  wishlists: { category: "plans", icon: Gift, label: "Вишлисты и покупки", desc: "Подарки и общие списки покупок" },
+  wishlists: { category: "plans", icon: Gift, label: "Подарки и покупки", desc: "Желания семьи и общие списки" },
   "time-capsules": { category: "plans", icon: Hourglass, label: "Капсулы времени", desc: "Послания в будущее" },
   gallery: { category: "media", icon: Images, label: "Галерея", desc: "Фото и видео" },
   files: { category: "media", icon: Files, label: "Файлы", desc: "Семейные файлы" },

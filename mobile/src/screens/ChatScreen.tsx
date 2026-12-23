@@ -1,282 +1,305 @@
-import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View,
   Text,
   FlatList,
-  TextInput,
+  Alert, type ViewToken,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { getMessages, sendMessage } from "../api/chats";
-import { getWsTicket } from "../api/auth";
+import { markRead } from "../api/chats";
+import { useChatHistory } from "../hooks/useChatHistory";
 import type { ChatDraft } from "../context/chatDrafts";
-import { API_BASE_URL } from "../config";
 import { useAuth } from "../context/AuthContext";
 import MessageBubble from "../components/MessageBubble";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import type { Message } from "../api/types";
+import { useIsFocused } from "@react-navigation/native";
+import { useFamilyDetails } from "../hooks/useFamilyDetails";
+import { useFamilyEvent } from "../hooks/useFamilyEvent";
+import { CallButton } from "../components/CallProvider";
+import ChatActions, { reactTo } from "../components/ChatActions";
+import ChatComposer from "../components/ChatComposer";
+import { BotDialog } from "../components/BotActions";
+import { MemberProfile } from "./ProfileScreen";
+import { themedStyles, colors, fontSize, spacing, touchMin } from "../theme";
+import RoomAccess from "../components/RoomAccess";
+import type { Chat, Message } from "../api/types";
 import type { ChatStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<ChatStackParamList, "Chat"> & { draft: ChatDraft };
 
-export default function ChatScreen({ route, navigation, draft }: Props) {
+export default function ChatScreen(props: Props) {
+  const { route, navigation } = props;
+  const { chatId } = route.params;
+  const [chat, setChat] = useState(route.params.chat);
+  useEffect(() => { setChat(route.params.chat); }, [route.params.chat]);
+  useFamilyEvent(event => {
+    if (event.type === "chat_settings_updated" && event.chat_id === chatId) {
+      setChat(old => old && { ...old, ...event });
+    }
+  });
+  return <RoomAccess room={chat} back={() => navigation.goBack()}>
+    <Conversation {...props} chat={chat} setChat={setChat} />
+  </RoomAccess>;
+}
+
+function Conversation({ route, navigation, draft, chat, setChat }: Props & {
+  chat?: Chat; setChat: React.Dispatch<React.SetStateAction<Chat | undefined>>;
+}) {
   const { chatId, chatName, familyId, pushKey } = route.params;
   const { user } = useAuth();
-  const [messages, setMessages] = useState<Message[]>([]);
-  const { text, sending, error } = useSyncExternalStore(draft.subscribe, draft.read);
+  const [menu, setMenu] = useState<string>();
+  const [profile, setProfile] = useState<string>();
+  const [reply, setReply] = useState<string>();
+  const [target, setTarget] = useState<string>();
+  const [highlight, setHighlight] = useState<string>();
+  const attempts = useRef(0);
+  const retryScroll = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(retryScroll.current), []);
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(undefined), 2500);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+  const [visible, setVisible] = useState<string[]>([]);
+  const seen = useRef(new Set<string>());
+  const focused = useIsFocused();
+  const { detail, rights, loading: checking, reload: retryAccess } = useFamilyDetails(familyId);
+  const permissions = rights?.is_owner || rights?.is_administrator ? 0x7fffffff :
+    rights?.chats?.[chatId] ?? rights?.base ?? 0;
+  const canWrite = !!(permissions & 4);
+  const canRecord = !!(permissions & 128);
+  const members = useMemo(() => new Map(detail?.members.map(m => [m.user_id, m])), [detail]);
+  const member = profile && members.get(profile);
+  const path = "/families/" + familyId + "/chats/" + chatId;
   const followLatest = useRef(true);
   const [hasNew, setHasNew] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [wsConnected, setWsConnected] = useState(false);
   const flatListRef = useRef<FlatList<Message>>(null);
-  const loadId = useRef(0);
-  const wsRef = useRef<WebSocket | null>(null);
-  const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  // Экран размонтирован, пока летел async getWsTicket(): не открываем сокет.
-  const cancelledRef = useRef(false);
-
-  const receive = useCallback((message: Message) => {
-    if (message.chat_id !== chatId || cancelledRef.current) return;
+  const onNew = useCallback(() => {
     if (!followLatest.current) setHasNew(true);
-    setMessages(prev => prev.some(m => m.id === message.id) ? prev : [message, ...prev]);
-  }, [chatId]);
+  }, []);
+  const { messages, connection, more, loading, loadError, reload, loadOlder, receive, change } =
+    useChatHistory(familyId, chatId, pushKey, onNew, pin => setChat(old => old && { ...old, ...pin }));
+  const byId = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
+  function openMenu(item: string) {
+    Keyboard.dismiss();
+    setMenu(item);
+  }
+  useEffect(() => {
+    if (menu && menu !== "chat" && !byId.has(menu)) setMenu(undefined);
+  }, [menu, byId]);
+  const onVisible = useCallback(({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    setVisible(viewableItems.map(token => token.item.id));
+  }, []);
+  const viewConfig = useRef({ minimumViewTime: 450, itemVisiblePercentThreshold: 40 });
+  useEffect(() => {
+    if (!focused || menu || profile || chat?.encryption_protocol || connection === "denied") return;
+    const ids = visible.filter(id => {
+      const row = byId.get(id);
+      return row && !seen.current.has(id) && row.author_id !== user?.id &&
+        !row.readers?.some(reader => reader.user_id === user?.id);
+    });
+    if (!ids.length) return;
+    ids.forEach(id => seen.current.add(id));
+    void markRead(familyId, chatId, ids).catch(() => ids.forEach(id => seen.current.delete(id)));
+  }, [visible, focused, menu, profile, byId, chatId, familyId, user?.id, chat?.encryption_protocol, connection]);
+  const status = {
+    online: "На связи", connecting: "Подключаемся…",
+    offline: "Восстанавливаем связь…", denied: "Нет доступа",
+  }[connection];
 
-  const loadMessages = useCallback(async () => {
-    const id = ++loadId.current;
-    setLoadError(false);
-    setLoading(true);
-    try {
-      const { data } = await getMessages(familyId, chatId);
-      if (id !== loadId.current) return;
-      // В инвертированном списке новые сообщения идут первыми. Сохраняем
-      // сообщения, полученные по WebSocket за время загрузки истории.
-      const rows = data.filter(m => m.chat_id === chatId).reverse();
-      const known = new Set(rows.map(m => m.id));
-      setMessages(prev => [...prev.filter(m => !known.has(m.id) &&
-        (!rows.length || m.created_at > rows[0].created_at)), ...rows]);
-    } catch {
-      if (id === loadId.current) setLoadError(true);
-    } finally {
-      if (id === loadId.current) setLoading(false);
-    }
-  }, [familyId, chatId]);
-
-  // Навигатор переиспользует экран того же чата. При новом нажатии обновляем историю.
   useEffect(() => {
     followLatest.current = true;
     setHasNew(false);
-    void loadMessages();
-    return () => { loadId.current++; };
-  }, [loadMessages, pushKey]);
+    setTarget(undefined);
+  }, [pushKey]);
 
-  // Подключение WebSocket. Бэкенд для WS принимает cookie или ?ticket= (НЕ ?token=),
-  // поэтому берём одноразовый тикет по Bearer и подключаемся с ним.
-  const connectWs = useCallback(async () => {
-    try {
-      const ticket = await getWsTicket();
-      // Экран мог размонтироваться, пока летел запрос тикета — не открываем сокет.
-      if (cancelledRef.current || !ticket) return;
-      const wsBase = API_BASE_URL.replace(/^http/, "ws");
-      const url = `${wsBase}/families/${familyId}/chats/${chatId}/ws?ticket=${encodeURIComponent(
-        ticket,
-      )}`;
-      const ws = new WebSocket(url);
-      wsRef.current = ws;
-      // Если cleanup успел отработать до присвоения wsRef — закрываем сами.
-      if (cancelledRef.current) {
-        ws.close();
-        wsRef.current = null;
-        return;
-      }
-
-      ws.onopen = () => {
-        if (cancelledRef.current) {
-          ws.close();
-          return;
-        }
-        setWsConnected(true);
-        pingRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, 25000);
-      };
-
-      ws.onmessage = (event) => {
-        const raw = event.data as string;
-        if (raw === "pong") return;
-        try {
-          const payload = JSON.parse(raw);
-          if (payload.type === "new_message") {
-            receive(payload.message as Message);
-          } else if (payload.type === "message_deleted") {
-            setMessages((prev) => prev.filter((m) => m.id !== payload.message_id));
-          } else if (payload.type === "message_edited") {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === payload.message.id
-                  ? { ...m, text: payload.message.text, edited: true }
-                  : m,
-              ),
-            );
-          }
-        } catch {}
-      };
-
-      ws.onerror = () => setWsConnected(false);
-      ws.onclose = () => {
-        setWsConnected(false);
-        if (pingRef.current) clearInterval(pingRef.current);
-      };
-    } catch {}
-  }, [familyId, chatId, receive]);
+  function jump(id: string) {
+    clearTimeout(retryScroll.current);
+    attempts.current = 0;
+    setMenu(undefined);
+    followLatest.current = false;
+    setTarget(id);
+  }
 
   useEffect(() => {
-    cancelledRef.current = false;
-    void connectWs();
-    return () => {
-      cancelledRef.current = true;
-      if (pingRef.current) clearInterval(pingRef.current);
-      if (wsRef.current) wsRef.current.close();
-    };
-  }, [loadMessages, connectWs]);
-
-  const handleSend = () => draft.send(async value => {
-    const { data } = await sendMessage(familyId, chatId, value);
-    receive(data);
-  });
+    if (!target || loading || loadError) return;
+    const index = messages.findIndex(m => m.id === target);
+    if (index >= 0) {
+      flatListRef.current?.scrollToIndex({ index, viewPosition: 0.5 });
+      setHighlight(target);
+      setTarget(undefined);
+    } else if (more) loadOlder();
+    else {
+      Alert.alert("Сообщение недоступно", "Возможно, оно было удалено.");
+      setTarget(undefined);
+    }
+  }, [target, loading, loadError, more, messages, loadOlder]);
 
   function scrollIfFollowing() {
     if (followLatest.current) flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.back} accessibilityRole="button" accessibilityLabel="К списку чатов" onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={28} color={colors.primary} />
+          <Ionicons name="arrow-back" size={26} color={colors.primary} />
         </TouchableOpacity>
         <View style={styles.headerMid}>
           <Text style={styles.chatName} numberOfLines={1}>
-            {chatName}
+            {connection === "denied" ? "Чат" : chat?.name || chatName}
           </Text>
           <View style={styles.wsStatus}>
             <View
               style={[
                 styles.wsDot,
-                { backgroundColor: wsConnected ? colors.online : colors.offline },
+                { backgroundColor: connection === "online" ? colors.online : colors.offline },
               ]}
             />
-            <Text style={styles.wsText}>{wsConnected ? "онлайн" : "оффлайн"}</Text>
+            <Text style={styles.wsText}>{status}</Text>
           </View>
         </View>
+        {connection !== "denied" && !chat?.encryption_protocol && <>
+          <CallButton chatId={chatId} chatName={chat?.name || chatName} />
+          <TouchableOpacity style={styles.back} accessibilityRole="button" accessibilityLabel="Поиск и настройки чата" onPress={() => openMenu("chat")}>
+            <Ionicons name="ellipsis-horizontal" size={24} color={colors.primary} />
+          </TouchableOpacity>
+        </>}
       </View>
 
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={0}
-      >
-        {loadError && (
-          <TouchableOpacity accessibilityRole="button" onPress={loadMessages} style={styles.notice}>
-            <Text style={{ color: colors.error }}>Не удалось загрузить историю. Повторить</Text>
-          </TouchableOpacity>
-        )}
-        {loading ? (
-          <ActivityIndicator size="large" color={colors.primary} style={{ flex: 1 }} />
-        ) : loadError && !messages.length ? <View style={styles.empty} /> : messages.length === 0 ? (
-          <View style={styles.empty}>
-            <Ionicons name="chatbubble-outline" size={56} color={colors.primaryLight} />
-            <Text style={styles.emptyText}>Нет сообщений. Напишите первым!</Text>
-          </View>
-        ) : (
-          <FlatList
-            ref={flatListRef}
-            key={pushKey}
-            inverted
-            data={messages}
-            keyExtractor={(m) => m.id}
-            renderItem={({ item }) => (
-              <MessageBubble message={item} isOwn={item.author_id === user?.id} />
-            )}
-            contentContainerStyle={styles.messageList}
-            onScroll={({ nativeEvent: e }) => {
-              followLatest.current = e.contentOffset.y < 48;
-              if (followLatest.current) setHasNew(false);
-            }}
-            scrollEventThrottle={32}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
-
-        {hasNew && (
-          <TouchableOpacity accessibilityRole="button" style={styles.notice} onPress={() => {
-            followLatest.current = true;
-            setHasNew(false);
-            scrollIfFollowing();
-          }}>
-            <Text style={{ color: colors.primary }}>Новые сообщения ↓</Text>
-          </TouchableOpacity>
-        )}
-        {error && <Text accessibilityRole="alert" style={{ color: colors.error, padding: spacing.sm }}>
-          Не удалось отправить. Текст сохранён, попробуйте ещё раз.
-        </Text>}
-        <View style={styles.inputRow}>
-          <TextInput
-            style={styles.input}
-            accessibilityLabel="Сообщение"
-            value={text}
-            onChangeText={draft.edit}
-            editable={!sending}
-            placeholder="Сообщение..."
-            placeholderTextColor={colors.textMuted}
-            multiline
-            maxLength={4000}
-            returnKeyType="default"
-          />
-          <TouchableOpacity
-            style={[styles.sendBtn, (!text.trim() || sending) && styles.sendDisabled]}
-            accessibilityLabel="Отправить сообщение"
-            accessibilityRole="button"
-            onPress={handleSend}
-            disabled={!text.trim() || sending}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name={sending ? "hourglass-outline" : "send"}
-              size={26}
-              color={colors.white}
-            />
-          </TouchableOpacity>
+      {chat?.encryption_protocol ? <View style={styles.empty}>
+        <Text style={styles.emptyText}>Для этого чата нужно устройство с настроенным шифрованием.</Text>
+      </View> : connection === "denied" ? (
+        <View style={styles.empty}>
+          <Text accessibilityRole="alert" style={styles.emptyText}>
+            Чат недоступен. Вернитесь к списку чатов.
+          </Text>
         </View>
-      </KeyboardAvoidingView>
+      ) : (
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={0}
+        >
+          {!!chat?.pinned_message_id && chat.pinned_message && (
+            <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={() => jump(chat.pinned_message_id!)}>
+              <Text style={styles.link} numberOfLines={2}>Закреплено · {chat.pinned_message.preview_text}</Text>
+            </TouchableOpacity>
+          )}
+          {target && <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={() => setTarget(undefined)}>
+            <Text style={styles.link}>Ищем в истории… Отменить</Text>
+          </TouchableOpacity>}
+          {loadError && (
+            <TouchableOpacity accessibilityRole="button" onPress={reload} style={styles.notice}>
+              <Text style={{ color: colors.error }}>Не удалось загрузить историю. Повторить</Text>
+            </TouchableOpacity>
+          )}
+          {loading && !messages.length ? (
+            <ActivityIndicator size="large" color={colors.primary} style={{ flex: 1 }} />
+          ) : loadError && !messages.length ? <View style={styles.empty} /> : messages.length === 0 ? (
+            <View style={styles.empty}>
+              <Ionicons name="chatbubble-outline" size={56} color={colors.primaryLight} />
+              <Text style={styles.emptyText}>{canWrite ? "Нет сообщений. Напишите первым!" : "В этом чате пока нет сообщений."}</Text>
+            </View>
+          ) : (
+            <FlatList
+              ref={flatListRef}
+              key={pushKey}
+              inverted
+              keyboardShouldPersistTaps="handled"
+              data={messages}
+              keyExtractor={(m) => m.id}
+              viewabilityConfig={viewConfig.current}
+              onViewableItemsChanged={onVisible}
+              onScrollToIndexFailed={({ index, averageItemLength }) => {
+                flatListRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+                if (attempts.current++ < 3) {
+                  const id = messages[index]?.id;
+                  retryScroll.current = setTimeout(() => setTarget(id), 280);
+                }
+              }}
+              renderItem={({ item, index }) => {
+                const day = new Date(item.created_at);
+                const previous = messages[index + 1];
+                return <View collapsable={false} style={highlight === item.id && { backgroundColor: colors.primaryLight }}>
+                  {(!previous || new Date(previous.created_at).toDateString() !== day.toDateString()) &&
+                    <Text style={[styles.link, { marginVertical: spacing.sm }]}>{day.toLocaleDateString("ru-RU")}</Text>}
+                  <MessageBubble message={item} isOwn={item.author_id === user?.id} path={path} userId={user?.id}
+                    member={members.get(item.author_id ?? "")} original={byId.get(item.reply_to_id ?? "")}
+                    onJump={jump} onPress={() => openMenu(item.id)}
+                    onProfile={() => item.author_id && members.has(item.author_id) ? setProfile(item.author_id) : openMenu(item.id)}
+                    onReact={emoji => { if (user && (permissions & 32)) void reactTo(path, item, emoji, user.id, change); }} />
+                </View>;
+              }}
+              contentContainerStyle={styles.messageList}
+              ListFooterComponent={more && !loadError ? (
+                <TouchableOpacity accessibilityRole="button" onPress={loadOlder} disabled={loading} style={styles.notice}>
+                  <Text style={styles.link}>{loading ? "Загрузка…" : "Показать предыдущие сообщения"}</Text>
+                </TouchableOpacity>
+              ) : null}
+              onScroll={({ nativeEvent: e }) => {
+                followLatest.current = e.contentOffset.y < 48;
+                if (followLatest.current) setHasNew(false);
+              }}
+              scrollEventThrottle={32}
+              showsVerticalScrollIndicator={false}
+            />
+          )}
+
+          {hasNew && (
+            <TouchableOpacity accessibilityRole="button" style={styles.notice} onPress={() => {
+              followLatest.current = true;
+              setHasNew(false);
+              scrollIfFollowing();
+            }}>
+              <Text style={{ color: colors.primary }}>Новые сообщения ↓</Text>
+            </TouchableOpacity>
+          )}
+          {canWrite || canRecord ? <ChatComposer canWrite={canWrite} canRecord={canRecord}
+            members={detail?.members} canAttach={canWrite && !!(permissions & 8)} draft={draft} familyId={familyId} chatId={chatId}
+            reply={byId.get(reply ?? "")} cancelReply={() => setReply(undefined)}
+            receive={message => { followLatest.current = true; setHasNew(false); receive(message); scrollIfFollowing(); }} /> :
+            rights || checking ? <Text style={styles.callout}>{rights ? "Можно только читать" : "Проверяем права…"}</Text> :
+            <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={retryAccess}>
+              <Text style={styles.link}>Не удалось проверить права. Повторить</Text>
+            </TouchableOpacity>}
+          {menu && (menu === "chat" || byId.has(menu)) && <ChatActions path={path} message={byId.get(menu)}
+            userId={user?.id} chat={chat} update={setChat} permissions={permissions} onDelete={() => navigation.goBack()}
+            change={change} close={() => setMenu(undefined)} jump={jump} reply={message => setReply(message.id)} />}
+          {member && <MemberProfile familyId={familyId} member={member} onClose={() => setProfile(undefined)} />}
+          {focused && <BotDialog path={path} chatId={chatId} />}
+        </KeyboardAvoidingView>
+      )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 2,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
     backgroundColor: colors.surface,
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
-  back: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  link: { fontSize: fontSize.sm, color: colors.primary, fontWeight: "600", textAlign: "center" },
+  back: { minWidth: 48, minHeight: 50, alignItems: "center", justifyContent: "center" },
   headerMid: { flex: 1 },
   chatName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   wsStatus: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   wsDot: { width: 8, height: 8, borderRadius: 4 },
-  wsText: { fontSize: fontSize.xs, color: colors.textSecondary },
+  wsText: { flexShrink: 1, fontSize: fontSize.sm, color: colors.textSecondary },
   messageList: { paddingVertical: spacing.sm, paddingBottom: spacing.md },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md },
   emptyText: {
@@ -285,44 +308,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: spacing.xl,
   },
-  notice: { minHeight: 48, justifyContent: "center", alignItems: "center" },
-  inputRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.surface,
-    gap: spacing.sm,
-  },
-  input: {
-    flex: 1,
-    backgroundColor: colors.inputBg,
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
-    paddingTop: Platform.OS === "ios" ? 14 : 10,
-    paddingBottom: Platform.OS === "ios" ? 14 : 10,
-    fontSize: fontSize.base,
-    color: colors.text,
-    maxHeight: 140,
-    minHeight: buttonH,
-    lineHeight: 24,
-  },
-  sendBtn: {
-    width: buttonH,
-    height: buttonH,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 2,
-    shadowColor: colors.primaryDark,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.3,
-    shadowRadius: 3,
-  },
-  sendDisabled: { backgroundColor: colors.primaryLight },
-});
+  callout: { padding: spacing.md, color: colors.textSecondary, textAlign: "center", fontSize: fontSize.sm },
+  notice: { minHeight: touchMin, justifyContent: "center", alignItems: "center" },
+}));

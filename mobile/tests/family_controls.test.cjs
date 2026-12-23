@@ -139,7 +139,7 @@ test("Ошибка загрузки чатов отличается от пус�
     "../context/Notifications": { useUnread: () => 0 },
     "@react-navigation/native": { useNavigation: () => ({}), useIsFocused: () => true },
     "../hooks/useFamilyEvent": { useFamilyEvent() {} },
-    "../hooks/useFamilyManagement": { useFamilyManagement: () => true },
+    "../hooks/useFamilyDetails": { useFamilyDetails: () => ({ rights: { is_owner: true }, reload() {} }) },
     "../hooks/useFamilyList": load("hooks/useFamilyList.ts", {
       react: React, "../api/errors": { apiErrorMessage: (_, message) => message },
     }),
@@ -168,5 +168,10 @@ test("Карточка чата не объявляет историю пуст�
     tree = create(React.createElement(Row, { chat: { name: "Семейный чат", pinned_message: null } }));
   });
   assert.deepEqual(tree.root.findAllByType("Text").map(node => node.children.join("")), ["Семейный чат"]);
+  const chat = { name: "Семейный чат", pinned_message: { preview_text: "Текст закрепления" } };
+  act(() => tree.update(React.createElement(Row, { chat, canReadHistory: false })));
+  assert.deepEqual(tree.root.findAllByType("Text").map(node => node.children.join("")), ["Семейный чат"]);
+  act(() => tree.update(React.createElement(Row, { chat, canReadHistory: true })));
+  assert.equal(tree.root.findAllByType("Text")[1].children.join(""), "Закреплено · Текст закрепления");
   act(() => tree.unmount());
 });

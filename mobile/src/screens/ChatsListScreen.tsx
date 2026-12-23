@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
-import { useFamilyManagement } from "../hooks/useFamilyManagement";
+import { useFamilyDetails } from "../hooks/useFamilyDetails";
 import { useFamilyEvent } from "../hooks/useFamilyEvent";
 import { useUnread } from "../context/Notifications";
 import RoomEditor from "../components/RoomEditor";
@@ -29,7 +29,10 @@ export default function ChatsListScreen({ navigation }: Props) {
   const familyId = currentFamily?.family_id;
   const { items, loading, error, reload } = useFamilyList(familyId, loadChats, "Не удалось загрузить чаты");
   const root = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const canCreate = useFamilyManagement("channels");
+  const { rights, reload: reloadAccess } = useFamilyDetails(familyId);
+  const admin = rights?.is_owner || rights?.is_administrator;
+  const canCreate = admin || !!((rights?.base ?? 0) & 1024);
+  const refresh = () => { reload(); void reloadAccess(); };
   const [creating, setCreating] = useState(false);
   const unread = useUnread();
   const focused = useIsFocused();
@@ -47,7 +50,7 @@ export default function ChatsListScreen({ navigation }: Props) {
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <FlatList
         data={error ? [] : items}
-        onRefresh={reload}
+        onRefresh={refresh}
         refreshing={loading && items.length > 0}
         contentContainerStyle={styles.list}
         keyExtractor={(chat) => chat.id}
@@ -86,7 +89,7 @@ export default function ChatsListScreen({ navigation }: Props) {
             {loading ? <ActivityIndicator size="large" color={colors.primary} /> : error ? (
               <>
                 <Text accessibilityRole="alert" style={styles.emptyText}>{error}</Text>
-                <ActionButton label="Повторить" onPress={reload} />
+                <ActionButton label="Повторить" onPress={refresh} />
               </>
             ) : (
               <>
@@ -97,13 +100,14 @@ export default function ChatsListScreen({ navigation }: Props) {
                     ? "Нажмите «Создать чат», чтобы начать разговор."
                     : "Попросите владельца семьи создать чат или открыть вам доступ."}
                 </Text>
-                <ActionButton label="Обновить список" onPress={reload} />
+                <ActionButton label="Обновить список" onPress={refresh} />
               </>
             )}
           </View>
         }
         renderItem={({ item }) => (
-          <ChatListItem chat={item} onPress={() =>
+          <ChatListItem chat={item} canReadHistory={!!admin || ((rights?.chats?.[item.id] ?? rights?.base ?? 0) & 3) === 3}
+            onPress={() =>
             navigation.navigate("Chat", { chat: item, chatId: item.id, chatName: item.name, familyId })}
           />
         )}

@@ -145,6 +145,7 @@ test("Упоминания других участников не попадаю
   const event = { type: "mention", chat_id: "chat", text: "Привет", mentions: ["maya"] };
   assert.equal(noticeFor(event, "ivan"), undefined);
   assert.equal(noticeFor(event, "maya").chat, "chat");
+  assert.ok(!noticeFor(event, "maya").body.includes(event.text));
 });
 
 test("Содержимое 18+ монтируется только после проверки даты рождения и согласия для этого раздела", async t => {

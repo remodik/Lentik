@@ -13,7 +13,8 @@ export function noticeFor(event: any, username?: string): Notice | undefined {
   switch (event.type) {
     case "mention":
       if (!username || !event.mentions?.includes(username)) return;
-      return { title: (event.from || "Участник") + " упоминает вас", body: event.text, chat: event.chat_id };
+      // В событии нет признака 18+. Текст открываем только в самом чате после проверки доступа.
+      return { title: (event.from || "Участник") + " упоминает вас", body: "Откройте чат, чтобы прочитать сообщение.", chat: event.chat_id };
     case "member_joined": return { title: "Новый участник семьи", body: event.display_name };
     case "member_kicked": return { title: "Больше не в семье", body: event.display_name };
     case "ownership_transferred": return { title: "Новый владелец семьи", body: event.new_owner_name };

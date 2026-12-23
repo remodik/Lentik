@@ -59,6 +59,7 @@ function applyChange(rows: Map<string, Message>, change: Change) {
 }
 
 export function useChatHistory(familyId: string, chatId: string, pushKey: string | undefined, onNew: () => void,
+  canReadHistory: boolean,
   onPin?: (event: Pick<import("../api/types").Chat, "pinned_message" | "pinned_message_id">) => void,
 ) {
   const pin = useRef(onPin);
@@ -66,7 +67,7 @@ export function useChatHistory(familyId: string, chatId: string, pushKey: string
   const [messages, setMessages] = useState<Message[]>([]);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [more, setMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canReadHistory);
   const [loadError, setLoadError] = useState<"reload" | "older" | null>(null);
   const actions = useRef<{ load: (older?: boolean) => void; receive: (change: Change) => void }>();
 
@@ -117,7 +118,7 @@ export function useChatHistory(familyId: string, chatId: string, pushKey: string
     // Перечитываем показанный диапазон до прежней границы, даже если её удалили.
     // Более свежий запрос заменяет предыдущий. События поверх снимка применяем по порядку.
     async function load(older = false) {
-      if (stopped || (older && pending)) return;
+      if (!canReadHistory || stopped || (older && pending)) return;
       const changes: Change[] = [];
       pending = changes;
       const boundary = oldest;
@@ -213,7 +214,7 @@ export function useChatHistory(familyId: string, chatId: string, pushKey: string
           try {
             const event = JSON.parse(data);
             if (event.type === "force_logout") deny();
-            else if (event.type === "chat_pin_updated" && event.chat_id === chatId) pin.current?.(event);
+            else if (canReadHistory && event.type === "chat_pin_updated" && event.chat_id === chatId) pin.current?.(event);
             else if (["new_message", "message_edited", "message_deleted", "messages_read",
               "reaction_added", "reaction_removed"].includes(event.type)) receive(event);
           } catch {}
@@ -251,7 +252,7 @@ export function useChatHistory(familyId: string, chatId: string, pushKey: string
       subscription.remove();
       stop();
     };
-  }, [familyId, chatId, onNew]);
+  }, [familyId, chatId, onNew, canReadHistory]);
 
   // Первый запрос не зависит от доступности сокета. Повторный push не пересоздаёт соединение.
   useEffect(() => { actions.current?.load(); }, [familyId, chatId, pushKey]);

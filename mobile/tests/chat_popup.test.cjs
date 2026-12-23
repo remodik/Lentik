@@ -39,6 +39,17 @@ function menu(t, props = {}, api = {}) {
   return { tree, button, events, alerts };
 }
 
+test("Настройки комнаты и управление правами семьи проверяются раздельно", t => {
+  const local = menu(t, { permissions: 1 | 1024, canManageAccess: false });
+  assert.equal(local.tree.root.findAllByType("Export").length, 0);
+  assert.equal(local.tree.root.findAllByType("Input").length, 0);
+  act(() => local.button("Настроить чат").props.onPress());
+  assert.equal(local.tree.root.findByType("RoomEditor").props.canManageAccess, false);
+  const family = menu(t, { permissions: 1, canManageAccess: true });
+  act(() => family.button("Настроить доступ").props.onPress());
+  assert.equal(family.tree.root.findByType("RoomEditor").props.accessOnly, true);
+});
+
 test("Меню закрывается по фону, «Назад», крестиком или жестом, команды не закрывают его случайно", t => {
   const { tree, button, events } = menu(t, { message });
   const modal = tree.root.findByType("Modal");

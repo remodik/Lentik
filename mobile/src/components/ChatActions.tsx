@@ -16,7 +16,7 @@ import { colors, fontSize, radius, spacing, themedStyles } from "../theme";
 
 type SearchItem = { id: string; snippet: string; author_display_name: string; created_at: string };
 type Props = {
-  permissions: number; path: string; chat?: Chat; message?: Message; userId?: string;
+  permissions: number; canManageAccess: boolean; path: string; chat?: Chat; message?: Message; userId?: string;
   close: () => void; onDelete: () => void; update: (chat: Chat) => void; change: (event: Change) => void;
   reply: (message: Message) => void; jump: (id: string) => void;
 };
@@ -35,11 +35,10 @@ export async function reactTo(path: string, message: Message, emoji: string, use
   }
 }
 
-export default function ChatActions({ permissions, path, chat, message, userId, close, onDelete, update, change, reply, jump }: Props) {
+export default function ChatActions({ permissions, canManageAccess, path, chat, message, userId, close, onDelete, update, change, reply, jump }: Props) {
   const { user } = useAuth();
   const manage = !!(permissions & 512);
   const settings = !!(permissions & 1024);
-  const roles = !!(permissions & 2048);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(message?.text ?? "");
   const [busy, setBusy] = useState(false);
@@ -68,7 +67,7 @@ export default function ChatActions({ permissions, path, chat, message, userId, 
   }
   const problem = !!error && <Text accessibilityRole="alert" style={ui.error}>{error}</Text>;
   if (!message) {
-    if (editing && chat) return <RoomEditor accessOnly={!settings} room={chat} kind="chats" onClose={close}
+    if (editing && chat && (settings || canManageAccess)) return <RoomEditor accessOnly={!settings} canManageAccess={canManageAccess} room={chat} kind="chats" onClose={close}
       saved={room => { if (room) update(room as Chat); else onDelete(); close(); }} />;
     const resetQuery = (value: string) => { setText(value); setResults(undefined); setError(""); };
     return <ChatPopup title={chat?.name || "Чат"} placement="top" onClose={close}>
@@ -99,7 +98,7 @@ export default function ChatActions({ permissions, path, chat, message, userId, 
         {!!(permissions & 2) && chat && <ChatExport chat={chat} />}
         {user?.ui_mode === "expert" && chat && <ChatMenuItem icon="copy-outline" label="Скопировать ID чата"
           onPress={() => void run(() => Clipboard.setStringAsync(chat.id))} />}
-        {(settings || roles) && chat && <ChatMenuItem icon="settings-outline" label={settings ? "Настроить чат" : "Настроить доступ"}
+        {(settings || canManageAccess) && chat && <ChatMenuItem icon="settings-outline" label={settings ? "Настроить чат" : "Настроить доступ"}
           onPress={() => setEditing(true)} />}
       </View>
     </ChatPopup>;

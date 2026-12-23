@@ -37,6 +37,10 @@ type Props = NativeStackScreenProps<ChatStackParamList, "Chat"> & { draft: ChatD
 export default function ChatScreen(props: Props) {
   const { route, navigation } = props;
   const { chatId } = route.params;
+  const { detail, rights, loading, reload } = useFamilyDetails(route.params.familyId);
+  const admin = rights?.is_owner || rights?.is_administrator;
+  const permissions = admin ? 0x7fffffff : rights?.chats?.[chatId] ?? rights?.base ?? 0;
+  const canManageAccess = !!admin || !!((rights?.base ?? 0) & (1024 | 2048));
   const [chat, setChat] = useState(route.params.chat);
   useEffect(() => { setChat(route.params.chat); }, [route.params.chat]);
   useFamilyEvent(event => {
@@ -44,13 +48,29 @@ export default function ChatScreen(props: Props) {
       setChat(old => old && { ...old, ...event });
     }
   });
+  if (!rights || !(permissions & 1)) return <SafeAreaView style={styles.safe}>
+    <TouchableOpacity style={styles.back} accessibilityRole="button" accessibilityLabel="К списку чатов" onPress={() => navigation.goBack()}>
+      <Ionicons name="arrow-back" size={26} color={colors.primary} />
+    </TouchableOpacity>
+    <View style={styles.empty}>
+      {rights ? <Text style={styles.emptyText}>Чат недоступен. Вернитесь к списку чатов.</Text> :
+        loading ? <ActivityIndicator size="large" color={colors.primary} /> :
+        <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={reload}>
+          <Text style={styles.link}>Не удалось проверить права. Повторить</Text>
+        </TouchableOpacity>}
+    </View>
+  </SafeAreaView>;
+  // При смене режима сбрасываем старые сообщения и открытые результаты поиска.
   return <RoomAccess room={chat} back={() => navigation.goBack()}>
-    <Conversation {...props} chat={chat} setChat={setChat} />
+    <Conversation key={chatId + ":" + (permissions & 2)} {...props} chat={chat} setChat={setChat}
+      detail={detail} permissions={permissions} canManageAccess={canManageAccess} reloadAccess={reload} />
   </RoomAccess>;
 }
 
-function Conversation({ route, navigation, draft, chat, setChat }: Props & {
+function Conversation({ route, navigation, draft, chat, setChat, permissions, canManageAccess, detail, reloadAccess }: Props & {
   chat?: Chat; setChat: React.Dispatch<React.SetStateAction<Chat | undefined>>;
+  permissions: number; canManageAccess: boolean; detail: ReturnType<typeof useFamilyDetails>["detail"];
+  reloadAccess: () => void;
 }) {
   const { chatId, chatName, familyId, pushKey } = route.params;
   const { user } = useAuth();
@@ -70,9 +90,7 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
   const [visible, setVisible] = useState<string[]>([]);
   const seen = useRef(new Set<string>());
   const focused = useIsFocused();
-  const { detail, rights, loading: checking, reload: retryAccess } = useFamilyDetails(familyId);
-  const permissions = rights?.is_owner || rights?.is_administrator ? 0x7fffffff :
-    rights?.chats?.[chatId] ?? rights?.base ?? 0;
+  const canReadHistory = !!(permissions & 2);
   const canWrite = !!(permissions & 4);
   const canRecord = !!(permissions & 128);
   const members = useMemo(() => new Map(detail?.members.map(m => [m.user_id, m])), [detail]);
@@ -85,7 +103,11 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
     if (!followLatest.current) setHasNew(true);
   }, []);
   const { messages, connection, more, loading, loadError, reload, loadOlder, receive, change } =
-    useChatHistory(familyId, chatId, pushKey, onNew, pin => setChat(old => old && { ...old, ...pin }));
+    useChatHistory(familyId, chatId, pushKey, onNew, canReadHistory, pin => setChat(old => old && { ...old, ...pin }));
+  // После отказа API заново проверяем права. Могло пропасть только чтение истории.
+  useEffect(() => {
+    if (connection === "denied") reloadAccess();
+  }, [connection, reloadAccess]);
   const byId = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
   function openMenu(item: string) {
     Keyboard.dismiss();
@@ -99,7 +121,7 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
   }, []);
   const viewConfig = useRef({ minimumViewTime: 450, itemVisiblePercentThreshold: 40 });
   useEffect(() => {
-    if (!focused || menu || profile || chat?.encryption_protocol || connection === "denied") return;
+    if (!canReadHistory || !focused || menu || profile || chat?.encryption_protocol || connection === "denied") return;
     const ids = visible.filter(id => {
       const row = byId.get(id);
       return row && !seen.current.has(id) && row.author_id !== user?.id &&
@@ -108,7 +130,7 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
     if (!ids.length) return;
     ids.forEach(id => seen.current.add(id));
     void markRead(familyId, chatId, ids).catch(() => ids.forEach(id => seen.current.delete(id)));
-  }, [visible, focused, menu, profile, byId, chatId, familyId, user?.id, chat?.encryption_protocol, connection]);
+  }, [canReadHistory, visible, focused, menu, profile, byId, chatId, familyId, user?.id, chat?.encryption_protocol, connection]);
   const status = {
     online: "На связи", connecting: "Подключаемся…",
     offline: "Восстанавливаем связь…", denied: "Нет доступа",
@@ -188,7 +210,7 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           keyboardVerticalOffset={0}
         >
-          {!!chat?.pinned_message_id && chat.pinned_message && (
+          {canReadHistory && !!chat?.pinned_message_id && chat.pinned_message && (
             <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={() => jump(chat.pinned_message_id!)}>
               <Text style={styles.link} numberOfLines={2}>Закреплено · {chat.pinned_message.preview_text}</Text>
             </TouchableOpacity>
@@ -206,7 +228,8 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
           ) : loadError && !messages.length ? <View style={styles.empty} /> : messages.length === 0 ? (
             <View style={styles.empty}>
               <Ionicons name="chatbubble-outline" size={56} color={colors.primaryLight} />
-              <Text style={styles.emptyText}>{canWrite ? "Нет сообщений. Напишите первым!" : "В этом чате пока нет сообщений."}</Text>
+              <Text style={styles.emptyText}>{!canReadHistory ? "Здесь будут видны только новые сообщения." :
+                canWrite ? "Нет сообщений. Напишите первым!" : "В этом чате пока нет сообщений."}</Text>
             </View>
           ) : (
             <FlatList
@@ -266,11 +289,9 @@ function Conversation({ route, navigation, draft, chat, setChat }: Props & {
             members={detail?.members} canAttach={canWrite && !!(permissions & 8)} draft={draft} familyId={familyId} chatId={chatId}
             reply={byId.get(reply ?? "")} cancelReply={() => setReply(undefined)}
             receive={message => { followLatest.current = true; setHasNew(false); receive(message); scrollIfFollowing(); }} /> :
-            rights || checking ? <Text style={styles.callout}>{rights ? "Можно только читать" : "Проверяем права…"}</Text> :
-            <TouchableOpacity style={styles.notice} accessibilityRole="button" onPress={retryAccess}>
-              <Text style={styles.link}>Не удалось проверить права. Повторить</Text>
-            </TouchableOpacity>}
+            <Text style={styles.callout}>Можно только читать</Text>}
           {menu && (menu === "chat" || byId.has(menu)) && <ChatActions path={path} message={byId.get(menu)}
+            canManageAccess={canManageAccess}
             userId={user?.id} chat={chat} update={setChat} permissions={permissions} onDelete={() => navigation.goBack()}
             change={change} close={() => setMenu(undefined)} jump={jump} reply={message => setReply(message.id)} />}
           {member && <MemberProfile familyId={familyId} member={member} onClose={() => setProfile(undefined)} />}

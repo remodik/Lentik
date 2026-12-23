@@ -6,11 +6,12 @@ import type { Chat } from "../api/types";
 
 interface Props {
   chat: Chat;
+  canReadHistory: boolean;
   onPress: () => void;
 }
 
-export default function ChatListItem({ chat, onPress }: Props) {
-  const pinned = chat.pinned_message;
+export default function ChatListItem({ chat, canReadHistory, onPress }: Props) {
+  const pinned = canReadHistory && chat.pinned_message;
 
   return (
     <TouchableOpacity accessibilityRole="button" style={styles.container} onPress={onPress} activeOpacity={0.75}>

@@ -132,7 +132,7 @@ function rows(count) {
   return Array.from({ length: count }, (_, i) => message(i));
 }
 
-async function chat(t, history, { getMessages, getWsTicket } = {}) {
+async function chat(t, history, { getMessages, getWsTicket, rights = { base: 7 }, room, reload = () => {} } = {}) {
   const sockets = [];
   const original = global.WebSocket;
   global.WebSocket = class {
@@ -175,7 +175,10 @@ async function chat(t, history, { getMessages, getWsTicket } = {}) {
     "../context/AuthContext": { useAuth: () => ({ user: { id: "me" } }) },
     "../components/MessageBubble": "MessageBubble",
     "@react-navigation/native": { useIsFocused: () => true },
-    "../hooks/useFamilyDetails": { useFamilyDetails: () => ({}) },
+    "../hooks/useFamilyDetails": { useFamilyDetails: () => {
+      const [, refresh] = React.useReducer(n => n + 1, 0);
+      return { rights, reload: React.useCallback(() => { reload(); refresh(); }, []) };
+    } },
     "../hooks/useFamilyEvent": { useFamilyEvent() {} },
     "../components/CallProvider": { CallButton: "CallButton" },
     "../components/ChatActions": "ChatActions",
@@ -186,7 +189,7 @@ async function chat(t, history, { getMessages, getWsTicket } = {}) {
     "../theme": load("theme.ts", {}),
   });
   const screen = (pushKey) => React.createElement(Chat, {
-    draft, route: { params: { chatId: "chat", familyId: "family", chatName: "Чат", pushKey } },
+    draft, route: { params: { chatId: "chat", familyId: "family", chatName: "Чат", pushKey, chat: room } },
   });
   let root;
   await act(async () => { root = create(screen("first")); });
@@ -307,6 +310,63 @@ test("при отказе в доступе закрывает чат и игн�
   assert.equal(root.root.findAllByType("TextInput").length, 0);
 });
 
+test("Без права на историю доступны только новые сообщения и разрешённая отправка", async t => {
+  let requests = 0;
+  const rights = { base: 7, chats: { chat: 5 } };
+  const room = { id: "chat", pinned_message_id: "old", pinned_message: { preview_text: "Старый текст" } };
+  const { root, sockets, list, push, resume } = await chat(t, [], {
+    rights, room, getMessages: async () => { requests++; return { data: rows(1) }; },
+  });
+  await resume();
+  await push("second");
+  assert.equal(requests, 0);
+  assert.ok(!JSON.stringify(root.toJSON()).includes("Старый текст"));
+  act(() => sockets[0].event({ type: "new_message", message: message(2) }));
+  act(() => root.root.findByType("ChatComposer").props.receive(message(3)));
+  assert.deepEqual(list().props.data.map(row => row.id), ["3", "2"]);
+  rights.chats.chat = 0;
+  await push("third");
+  assert.equal(sockets[0].readyState, 3);
+  assert.equal(root.root.findAllByType("ChatComposer").length, 0);
+  assert.equal(root.root.findAllByType("FlatList").length, 0);
+});
+
+test("Отзыв истории удаляет прошлые сообщения и закрывает поиск без запрета отправки", async t => {
+  const rights = { base: 7 };
+  const { root, sockets, push, list } = await chat(t, rows(2), { rights });
+  assert.equal(list().props.data.length, 2);
+  act(() => root.root.findByProps({ accessibilityLabel: "Поиск и настройки чата" }).props.onPress());
+  rights.base = 5;
+  await push("again");
+  assert.equal(sockets[0].readyState, 3);
+  assert.equal(root.root.findAllByType("FlatList").length, 0);
+  assert.equal(root.root.findAllByType("ChatActions").length, 0);
+  assert.ok(root.root.findByType("ChatComposer").props.canWrite);
+});
+
+test("При возврате из фона отказ в истории вызывает перепроверку прав перед возобновлением отправки", async t => {
+  const rights = { base: 7 };
+  let allowed = true, checks = 0;
+  const { root, sockets, resume, list } = await chat(t, [], {
+    rights,
+    getMessages: async () => {
+      if (!allowed) throw { isAxiosError: true, response: { status: 403 } };
+      return { data: rows(2) };
+    },
+    reload: () => { checks++; rights.base = 5; },
+  });
+  assert.equal(list().props.data.length, 2);
+  allowed = false;
+  await resume();
+  assert.equal(checks, 1);
+  assert.equal(sockets[0].readyState, 3);
+  assert.equal(root.root.findAllByType("FlatList").length, 0);
+  assert.ok(root.root.findByType("ChatComposer").props.canWrite);
+  act(() => sockets[1].open());
+  act(() => sockets[1].event({ type: "new_message", message: message(4) }));
+  assert.deepEqual(list().props.data.map(row => row.id), ["4"]);
+});
+
 test("HTTP 403 при обновлении скрывает прежние сообщения и прекращает подключение", async t => {
   let allowed = true;
   const { root, sockets, push } = await chat(t, [], { getMessages: async () => {
@@ -317,7 +377,7 @@ test("HTTP 403 при обновлении скрывает прежние со�
   await push("again");
   assert.equal(sockets[0].readyState, 3);
   assert.equal(root.root.findAllByType("FlatList").length, 0);
-  assert.equal(root.root.findAllByType("TextInput").length, 0);
+  assert.equal(root.root.findAllByType("ChatComposer").length, 0);
 });
 
 test("после сбоя выдачи тикета приложение повторяет попытку и сверяет историю при возврате из фона", async t => {

@@ -1,19 +1,30 @@
-import React from "react";
-import { NavigationContainer } from "@react-navigation/native";
+import React, { useEffect, useSyncExternalStore } from "react";
+import * as SecureStore from "expo-secure-store";
+import { NavigationContainer, DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider } from "./src/context/AuthContext";
 import { FamilyProvider } from "./src/context/FamilyContext";
 import RootNavigator from "./src/navigation/RootNavigator";
-import { colors } from "./src/theme";
+import { colors, appearanceKey, applyAppearance, watchAppearance, readAppearance } from "./src/theme";
 
 export default function App() {
+  const appearance = useSyncExternalStore(watchAppearance, readAppearance);
+  useEffect(() => {
+    const initial = readAppearance();
+    void SecureStore.getItemAsync(appearanceKey).then(value => {
+      if (value && initial === readAppearance()) applyAppearance(JSON.parse(value));
+    }).catch(() => {});
+  }, []);
+  const dark = appearance.theme === "dark" || appearance.theme === "cyberpunk";
+  const base = dark ? DarkTheme : DefaultTheme;
+  const theme = { ...base, colors: { ...base.colors, background: colors.background, card: colors.surface, text: colors.text } };
   return (
     <SafeAreaProvider style={{ backgroundColor: colors.background }}>
-      <StatusBar style="dark" />
+      <StatusBar style={dark ? "light" : "dark"} backgroundColor={colors.background} />
       <AuthProvider>
         <FamilyProvider>
-          <NavigationContainer>
+          <NavigationContainer theme={theme}>
             <RootNavigator />
           </NavigationContainer>
         </FamilyProvider>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Linking, RefreshControl, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
@@ -45,34 +45,61 @@ function Publication({ path, close, published }: { path: string; close: () => vo
   </EditModal>;
 }
 
-function Posts({ path, id, write, family }: {
-  path: string; id: string; write: boolean; family: ReturnType<typeof useFamilyDetails>["detail"];
+function Posts({ channelsPath, room, read, write, family, updateRooms }: {
+  channelsPath: string; room: Room; read: boolean; write: boolean; family: ReturnType<typeof useFamilyDetails>["detail"];
+  updateRooms: (apply: (rooms: Room[]) => Room[]) => void;
 }) {
-  const state = useFamilyResource<Post[]>(path + "?limit=50");
-  const [older, setOlder] = useState<Post[]>([]);
+  const path = channelsPath + "/" + room.id + "/posts";
+  const [posts, setPosts] = useState<Post[]>([]);
   const [more, setMore] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [fetching, setFetching] = useState(read);
+  const [error, setError] = useState("");
   const [posting, setPosting] = useState(false);
-  useEffect(() => { setOlder([]); setMore(state.data?.length === 50); }, [state.data]);
-  useFamilyEvent(e => {
-    if ((e.type === "channel_post" && e.channel_id === id) || e.type === "permissions_changed") state.reload();
-  });
-  async function loadOlder() {
-    const offset = (state.data?.length ?? 0) + older.length;
+  const pending = useRef<AbortController>();
+  const load = useCallback(async (offset = 0) => {
+    if (!read) return;
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    const { signal } = request;
     setFetching(true);
+    setError("");
     try {
-      const { data } = await client.get<Post[]>(path, { params: { limit: 50, offset } });
-      setOlder(previous => [...previous, ...data]);
+      const { data } = await client.get<Post[]>(path, { params: { limit: 50, offset }, signal });
+      if (signal.aborted) return;
+      // API не присылает отдельное событие о смене 18+. Проверяем канал после
+      // загрузки страницы, чтобы не показать её до подтверждения в RoomAccess.
+      const { data: rooms } = await client.get<Room[]>(channelsPath, { signal });
+      if (signal.aborted) return;
+      const current = rooms.find(item => item.id === room.id);
+      if (!current || current.is_18plus !== room.is_18plus) {
+        updateRooms(() => rooms);
+        return;
+      }
+      setPosts(previous => offset ? [...new Map([...previous, ...data].map(post => [post.id, post])).values()] : data);
       setMore(data.length === 50);
-    } catch { Alert.alert("Не удалось загрузить публикации", "Попробуйте ещё раз."); }
-    finally { setFetching(false); }
-  }
-  const posts = [...new Map([...(state.data ?? []), ...older].map(p => [p.id, p])).values()];
+    } catch (e) {
+      if (signal.aborted) return;
+      setPosts([]);
+      setMore(false);
+      setError(apiErrorMessage(e, "Не удалось загрузить публикации. Попробуйте ещё раз."));
+    } finally {
+      if (!signal.aborted) setFetching(false);
+    }
+  }, [path, channelsPath, room, read, updateRooms]);
+  useEffect(() => {
+    void load();
+    return () => pending.current?.abort();
+  }, [load]);
+  useFamilyEvent(e => {
+    if (e.type === "channel_post" && e.channel_id === room.id) void load();
+  });
   return <>
-    <FamilyResourceStatus {...state} />
-    {write && !!state.data && <ActionButton label="Написать в канал" onPress={() => setPosting(true)} />}
-    {!state.data?.length && !state.loading && !state.error && <Text style={ui.text}>В этом канале ещё нет публикаций.</Text>}
-    {!!state.data && posts.map(post => {
+    {write && <ActionButton label="Написать в канал" onPress={() => setPosting(true)} />}
+    {!read ? <Text style={ui.text}>История публикаций недоступна.</Text> :
+      <FamilyResourceStatus data={posts.length || undefined} loading={fetching} error={error} reload={() => void load()} />}
+    {read && !posts.length && !fetching && !error && <Text style={ui.text}>В этом канале ещё нет публикаций.</Text>}
+    {read && posts.map(post => {
       const author = family?.members.find(m => m.user_id === post.author_id);
       const name = author?.display_name || "Участник";
       return <View style={ui.row} key={post.id}>
@@ -91,8 +118,11 @@ function Posts({ path, id, write, family }: {
           </TouchableOpacity>)}
       </View>;
     })}
-    {more && !!state.data && <ActionButton label="Предыдущие публикации" secondary disabled={fetching} onPress={() => void loadOlder()} />}
-    {posting && <Publication path={path} close={() => setPosting(false)} published={() => { setPosting(false); state.reload(); }} />}
+    {read && more && <ActionButton label="Предыдущие публикации" secondary disabled={fetching} onPress={() => void load(posts.length)} />}
+    {write && posting && <Publication path={path} close={() => setPosting(false)} published={() => {
+      setPosting(false);
+      if (!pending.current?.signal.aborted) void load();
+    }} />}
   </>;
 }
 
@@ -100,33 +130,52 @@ export default function ChannelsScreen() {
   const { currentFamily } = useFamily();
   const navigation = useNavigation();
   const familyId = currentFamily!.family_id;
-  const { detail, rights } = useFamilyDetails(familyId);
+  const { detail, rights, loading, reload } = useFamilyDetails(familyId);
   const path = "/families/" + familyId + "/channels";
   const state = useFamilyResource<Room[]>(path);
   const [selected, setSelected] = useState<string>();
-  const [editing, setEditing] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState<string>();
   const room = state.data?.find(r => r.id === selected);
-  const manage = !!rights && allowed(rights, 2 ** 10);
-  const manageAccess = !!rights && allowed(rights, familyPermission.roles);
-  const write = !!room && !!rights && allowed({ ...rights, base: rights.channels?.[room.id] ?? rights.base }, 2 ** 2);
+  // Создание и настройка доступа проверяются по правам семьи. Для изменения
+  // конкретного канала, чтения и публикации API учитывает ещё и его исключения.
+  const create = !!rights && allowed(rights, 2 ** 10);
+  const manageAccess = create || (!!rights && allowed(rights, familyPermission.roles));
+  const channelRights = room && rights && { ...rights, base: rights.channels?.[room.id] ?? rights.base };
+  const can = (bit: number) => !!channelRights && allowed(channelRights, bit);
+  const manage = can(2 ** 10);
+  const visible = can(1) && (!room?.is_18plus || (!!rights && allowed(rights, 2 ** 16)));
+  function refresh() {
+    state.reload();
+    void reload();
+  }
+  function closeEditor() {
+    setEditing(undefined);
+    refresh();
+  }
+  const editor = <RoomEditor kind="channels" accessOnly={!!room && !manage} canManageAccess={manageAccess}
+    room={room} onClose={closeEditor} saved={updated => { setSelected(updated?.id); closeEditor(); }} />;
   useFamilyEvent(event => {
     if (["permissions_changed", "channel_settings_updated"].includes(event.type)) state.reload();
   });
   return <SafeAreaView style={ui.safe}>
     <ScreenHeader title={room?.name || "Каналы"} onClose={() => room ? setSelected(undefined) : navigation.goBack()} />
     <ScrollView key={room?.id || "all"} contentContainerStyle={ui.list}
-      refreshControl={<RefreshControl refreshing={state.loading} onRefresh={() => {
-        state.reload(); setRevision(n => n + 1);
-      }} />}>
+      refreshControl={<RefreshControl refreshing={state.loading} onRefresh={refresh} />}>
       <FamilyResourceStatus {...state} />
-      {room ? <RoomAccess room={room} inline back={() => setSelected(undefined)}>
+      {!rights && <FamilyResourceStatus loading={loading} error={loading ? undefined : "Не удалось проверить права."} reload={refresh} />}
+      {room && rights && !visible && <Text style={ui.text}>Нет доступа к этому каналу.</Text>}
+      {room && visible && <RoomAccess room={room} inline back={() => setSelected(undefined)}>
         {!!room.description && <Text style={ui.text}>{room.description}</Text>}
-        {(manage || manageAccess) && <ActionButton secondary label={manage ? "Настроить канал" : "Настроить доступ"} onPress={() => setEditing(true)} />}
-        <Posts key={revision} path={path + "/" + room.id + "/posts"} id={room.id} write={write} family={detail} />
-      </RoomAccess> : <>
+        {(manage || manageAccess) && <>
+          <ActionButton secondary label={manage ? "Настроить канал" : "Настроить доступ"} onPress={() => setEditing(room.id)} />
+          {editing === room.id && editor}
+        </>}
+        <Posts channelsPath={path} room={room} read={can(2)} write={can(4)} family={detail} updateRooms={state.update} />
+      </RoomAccess>}
+      {!room && <>
         <Text style={ui.text}>Новости и объявления семьи</Text>
-        {manage && <ActionButton label="Создать канал" onPress={() => setEditing(true)} />}
+        {create && <ActionButton label="Создать канал" onPress={() => setEditing("new")} />}
+        {create && editing === "new" && editor}
         {state.data?.length === 0 && <Text style={ui.text}>Каналов пока нет.</Text>}
         {state.data?.map(item => <TouchableOpacity key={item.id} accessibilityRole="button"
           style={[ui.row, { flexDirection: "row", alignItems: "center" }]} onPress={() => setSelected(item.id)}>
@@ -138,7 +187,5 @@ export default function ChannelsScreen() {
         </TouchableOpacity>)}
       </>}
     </ScrollView>
-    {editing && <RoomEditor kind="channels" accessOnly={!manage} room={room} onClose={() => setEditing(false)}
-      saved={updated => { setEditing(false); setSelected(updated?.id); state.reload(); }} />}
   </SafeAreaView>;
 }

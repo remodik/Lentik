@@ -59,8 +59,9 @@ function Access({ path, familyId, onClose }: { path: string; familyId: string; o
       })}
     </> : <>
       <Text style={ui.text}>«Как в семье» оставляет общие правила. Изменения действуют только здесь.</Text>
+      <Text style={ui.text}>Доступ к разделам 18+ задаётся в ролях семьи. Чтобы скрыть этот раздел, запретите «Видеть канал».</Text>
       <FamilyResourceStatus {...catalog} />
-      {catalog.data?.groups.flatMap(group => group.perms).filter(p => p.bit <= 2 ** 10 || p.bit === 2 ** 16)
+      {catalog.data?.groups.flatMap(group => group.perms).filter(p => p.bit <= 2 ** 10)
         .map(({ bit, label }) => <View style={ui.row} key={bit}>
           <Text style={ui.label}>{label}</Text>
           <View style={ui.choices}>
@@ -82,10 +83,10 @@ function Access({ path, familyId, onClose }: { path: string; familyId: string; o
 
 type Props = {
   kind: "chats" | "channels"; room?: Room; onClose: () => void;
-  saved: (room?: Room) => void; accessOnly?: boolean;
+  saved: (room?: Room) => void; accessOnly?: boolean; canManageAccess?: boolean;
 };
 
-export default function RoomEditor({ room, kind, onClose, saved, accessOnly }: Props) {
+export default function RoomEditor({ room, kind, onClose, saved, accessOnly, canManageAccess = true }: Props) {
   const { currentFamily } = useFamily();
   const familyId = currentFamily!.family_id;
   const [name, setName] = useState(room?.name || "");
@@ -119,7 +120,7 @@ export default function RoomEditor({ room, kind, onClose, saved, accessOnly }: P
     finally { setBusy(false); }
   }
 
-  if (room && (access || accessOnly)) return <Access path={path} familyId={familyId}
+  if (room && canManageAccess && (access || accessOnly)) return <Access path={path} familyId={familyId}
     onClose={accessOnly ? onClose : () => setAccess(false)} />;
   return <EditModal title={(room ? "Настроить " : "Создать ") + noun} onClose={onClose} dirty={dirty} busy={busy}>
     <Field label="Название" maxLength={32} value={name} onChangeText={setName} />
@@ -134,7 +135,7 @@ export default function RoomEditor({ room, kind, onClose, saved, accessOnly }: P
     {!!error && <Text style={ui.error} accessibilityRole="alert">{error}</Text>}
     <ActionButton label={room ? "Сохранить" : "Создать " + noun} disabled={busy || !name.trim()} onPress={() => void submit()} />
     {room && <>
-      <ActionButton label="Кто может читать и писать" disabled={busy} secondary onPress={() => setAccess(true)} />
+      {canManageAccess && <ActionButton label="Кто может читать и писать" disabled={busy} secondary onPress={() => setAccess(true)} />}
       <ActionButton label={"Удалить " + noun} disabled={busy} danger onPress={() => Alert.alert(
         "Удалить «" + room.name + "»?", "Вся история будет удалена для всех участников семьи.", [
           { text: "Отмена", style: "cancel" }, { text: "Удалить", style: "destructive", onPress: () => void submit(true) },

@@ -113,6 +113,10 @@ function defaultRemindAt(): Date {
   return d;
 }
 
+function byReminderTime(a: Reminder, b: Reminder) {
+  return new Date(a.remind_at).getTime() - new Date(b.remind_at).getTime();
+}
+
 // ---------- card ----------
 
 function ReminderCard({
@@ -356,11 +360,7 @@ export default function RemindersView({
           is_personal: formPersonal,
           repeat_rule: formRepeat,
         });
-        setReminders((prev) =>
-          [...prev, created].sort(
-            (a, b) => new Date(a.remind_at).getTime() - new Date(b.remind_at).getTime(),
-          ),
-        );
+        setReminders((prev) => [...prev, created].sort(byReminderTime));
       } else if (editingId) {
         const updated = await updateReminder(editingId, {
           title: formTitle.trim(),
@@ -370,11 +370,7 @@ export default function RemindersView({
           repeat_rule: formRepeat,
         });
         setReminders((prev) =>
-          prev
-            .map((r) => (r.id === updated.id ? updated : r))
-            .sort(
-              (a, b) => new Date(a.remind_at).getTime() - new Date(b.remind_at).getTime(),
-            ),
+          prev.map((r) => (r.id === updated.id ? updated : r)).sort(byReminderTime),
         );
       }
       if (modalMode === "create" && filter === "done") setFilter("upcoming");
@@ -393,7 +389,13 @@ export default function RemindersView({
       confirmLabel: "Пропустить",
     })) return;
     try {
-      await toggleReminderDone(r.id);
+      const { is_done, next_remind_at } = await toggleReminderDone(r.id);
+      setReminders((prev) =>
+        prev.map((item) => item.id === r.id
+          ? { ...item, is_done, remind_at: next_remind_at ?? item.remind_at }
+          : item
+        ).sort(byReminderTime),
+      );
       await load();
     } catch {
       void notify({ title: "Не удалось изменить напоминание", tone: "danger" });
@@ -444,6 +446,7 @@ export default function RemindersView({
         <button
           type="button"
           onClick={openCreate}
+          disabled={loading}
           className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 shrink-0"
           data-testid="reminder-create-btn"
         >
@@ -453,14 +456,15 @@ export default function RemindersView({
       </div>
 
       <div className="px-5 pb-5">
-        {loading ? (
-          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
-        ) : failed ? (
+        {!loading && failed && (
           <div className="flex flex-wrap items-center gap-3">
-            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить напоминания.</p>
+            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить все напоминания.</p>
             <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
           </div>
-        ) : displayed.length === 0 ? (
+        )}
+        {loading ? (
+          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
+        ) : !failed && displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <AlarmClock className="w-10 h-10 text-ink-300" strokeWidth={1.6} />
             <p className="text-ink-800 font-semibold font-display text-base">

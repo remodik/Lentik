@@ -29,6 +29,84 @@ function load(file, dependencies = {}) {
   return exports;
 }
 
+for (const [view, kind, label] of [
+  ["NotesView", "note", "заметка"],
+  ["RemindersView", "reminder", "напоминание"],
+]) {
+  test(`После сбоя загрузки видна новая запись (${label}), повтор восстанавливает список`, async t => {
+    let available = false;
+    let created;
+    const list = async () => {
+      if (!available) throw Error("Нет связи");
+      return [created, { ...created, id: "previous", title: "Ранее сохранено" }];
+    };
+    const save = async (familyId, entry) => {
+      created = {
+        ...entry, family_id: familyId, id: "new", author_id: "me",
+        updated_at: new Date().toISOString(), is_done: false,
+      };
+      return created;
+    };
+    const { default: View } = load(`components/${view}.tsx`, {
+      "@/components/Modal": "modal",
+      "@/components/ConfirmDialog": { useConfirm: () => ({}) },
+      "@/lib/usePermissions": { usePermissions: () => ({ perms: null }) },
+      "@/lib/markdown": { stripMarkdown: text => text },
+      "@/lib/api": { getNotes: list, createNote: save, getReminders: list, createReminder: save },
+    });
+    let tree;
+    await act(async () => { tree = create(React.createElement(View, { familyId: "family", meId: "me" })); });
+    t.after(() => act(() => tree.unmount()));
+    const byId = suffix => tree.root.findByProps({ "data-testid": kind + "-" + suffix });
+    const retry = () => tree.root.findByProps({ role: "alert" }).parent.findByType("button").props.onClick();
+    assert.ok(tree.root.findByProps({ role: "alert" }));
+    assert.equal(byId("create-btn").props.disabled, false);
+    act(() => byId("create-btn").props.onClick());
+    act(() => byId("form-title").props.onChange({ target: { value: "Позвонить" } }));
+    await act(async () => tree.root.findByType("form").props.onSubmit({ preventDefault() {} }));
+    assert.equal(created.title, "Позвонить");
+    assert.equal(created.is_personal, true);
+    assert.ok(byId("card-new"));
+    await act(async () => retry());
+    assert.ok(byId("card-new"));
+    available = true;
+    await act(async () => retry());
+    assert.equal(tree.root.findAllByProps({ role: "alert" }).length, 0);
+    assert.ok(byId("card-new"));
+    assert.ok(byId("card-previous"));
+  });
+}
+
+test("Сбой обновления списка не отменяет отметку о выполнении напоминания", async t => {
+  let done = false;
+  const { default: View } = load("components/RemindersView.tsx", {
+    "@/components/Modal": "modal",
+    "@/components/ConfirmDialog": { useConfirm: () => ({}) },
+    "@/lib/usePermissions": { usePermissions: () => ({ perms: null }) },
+    "@/lib/api": {
+      async getReminders() {
+        if (done) throw Error("Нет связи");
+        return [{
+          id: "one", title: "Звонок", author_id: "me", is_personal: true,
+          is_done: false, remind_at: "2030-01-01T10:00:00Z", repeat_rule: "none",
+        }];
+      },
+      async toggleReminderDone(id) {
+        done = true;
+        return { id, is_done: done, next_remind_at: null };
+      },
+    },
+  });
+  let tree;
+  await act(async () => { tree = create(React.createElement(View, { familyId: "family", meId: "me" })); });
+  t.after(() => act(() => tree.unmount()));
+  await act(async () => tree.root.findByProps({ "aria-label": "Отметить выполненным" }).props.onClick());
+  assert.ok(tree.root.findByProps({ role: "alert" }));
+  assert.equal(tree.root.findAllByProps({ "data-testid": "reminder-card-one" }).length, 0);
+  act(() => tree.root.findByProps({ "data-testid": "reminders-tab-done" }).props.onClick());
+  assert.ok(tree.root.findByProps({ "aria-label": "Снять отметку" }));
+});
+
 const { menuPlacement, default: ContextMenu } = load("components/ContextMenu.tsx", {
   "react-dom": { createPortal: element => element },
 });

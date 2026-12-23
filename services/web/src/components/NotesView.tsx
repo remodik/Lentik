@@ -239,6 +239,7 @@ export default function NotesView({
         <button
           type="button"
           onClick={openCreate}
+          disabled={loading}
           className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 shrink-0"
           data-testid="note-create-btn"
         >
@@ -248,14 +249,15 @@ export default function NotesView({
       </div>
 
       <div className="px-5 pb-5">
-        {loading ? (
-          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
-        ) : failed ? (
+        {!loading && failed && (
           <div className="flex flex-wrap items-center gap-3">
-            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить заметки.</p>
+            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить все заметки.</p>
             <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
           </div>
-        ) : displayed.length === 0 ? (
+        )}
+        {loading ? (
+          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
+        ) : !failed && displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <p className="text-ink-800 font-semibold font-display text-base">
               {tab === "personal" ? "Личных заметок нет" : "Семейных заметок нет"}

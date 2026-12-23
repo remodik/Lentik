@@ -1,7 +1,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, fontSize, radius, spacing, touchMin } from "../theme";
+import { themedStyles, colors, fontSize, radius, spacing, touchMin } from "../theme";
 import type { Chat } from "../api/types";
 
 interface Props {
@@ -13,20 +13,20 @@ export default function ChatListItem({ chat, onPress }: Props) {
   const pinned = chat.pinned_message;
 
   return (
-    <TouchableOpacity style={styles.container} onPress={onPress} activeOpacity={0.75}>
+    <TouchableOpacity accessibilityRole="button" style={styles.container} onPress={onPress} activeOpacity={0.75}>
       <View style={styles.icon}>
         <Ionicons name="chatbubble-ellipses" size={28} color={colors.primary} />
       </View>
       <View style={styles.content}>
-        <Text style={styles.name} numberOfLines={1}>
-          {chat.name}
+        <Text style={styles.name} numberOfLines={2}>
+          {chat.name}{chat.is_18plus ? " · 18+" : ""}
         </Text>
-        {pinned ? (
-          <Text style={styles.preview} numberOfLines={1}>
-            {pinned.preview_text}
+        {chat.is_18plus || chat.encryption_protocol ? null : pinned ? (
+          <Text style={styles.preview} numberOfLines={2}>
+            Закреплено · {pinned.preview_text}
           </Text>
         ) : (
-          <Text style={styles.noMsg}>Нет сообщений</Text>
+          chat.description ? <Text style={styles.preview} numberOfLines={2}>{chat.description}</Text> : null
         )}
       </View>
       <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
@@ -34,7 +34,7 @@ export default function ChatListItem({ chat, onPress }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   container: {
     flexDirection: "row",
     alignItems: "center",
@@ -57,5 +57,4 @@ const styles = StyleSheet.create({
   content: { flex: 1 },
   name: { fontSize: fontSize.base, fontWeight: "700", color: colors.text, marginBottom: 2 },
   preview: { fontSize: fontSize.sm, color: colors.textSecondary },
-  noMsg: { fontSize: fontSize.sm, color: colors.textMuted, fontStyle: "italic" },
-});
+}));

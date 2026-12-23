@@ -9,12 +9,24 @@ export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Calendar: { startsAt?: string } | undefined;
   Notes: undefined;
-  PushReminder: { reminderId: string };
+  Reminders: undefined;
+  Budget: undefined;
+  Wishlists: undefined;
+  TimeCapsules: undefined;
+  Achievements: undefined;
+  FamilySettings: undefined;
+  Account: undefined;
+  Tree: undefined;
+  Bots: undefined;
+  Admin: undefined;
+  Channels: undefined;
+  Notifications: undefined;
+  PushReminder: { reminderId: string; pushKey: string };
 };
 
 export type ChatStackParamList = {
   ChatsList: undefined;
-  Chat: { chatId: string; chatName: string; familyId: string; pushKey?: string };
+  Chat: { chat?: import("../api/types").Chat; chatId: string; chatName: string; familyId: string; pushKey?: string };
 };
 
 export type MainTabParamList = {

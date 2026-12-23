@@ -92,12 +92,17 @@ test("холодный старт, смена семьи, фильтрация �
   let root;
   await act(async () => { root = create(React.createElement(Screen)); });
   assert.equal(routes[0][0], "Main");
-  assert.deepEqual(routes[0][1].params.params, { familyId, chatId, chatName: "Чат", pushKey: "1:1" });
+  assert.deepEqual(routes[0][1].params.params, { familyId, chatId, chatName: "Чат", pushKey: "1:1", chat: { id: chatId, name: "Чат" } });
   await act(async () => listener(initial));
   await act(async () => listener(response("2", { userId: "other", type: "reminder", reminderId })));
   await act(async () => listener(response("3", { type: "calendar", familyId, startsAt })));
   await act(async () => listener(response("4", { type: "reminder", reminderId })));
-  assert.deepEqual(routes.slice(1), [["Calendar", { startsAt }], ["PushReminder", { reminderId }]]);
+  await act(async () => listener(response("5", { type: "reminder", reminderId })));
+  assert.deepEqual(routes.slice(1), [
+    ["Calendar", { startsAt }],
+    ["PushReminder", { reminderId, pushKey: "4:1" }],
+    ["PushReminder", { reminderId, pushKey: "5:1" }],
+  ]);
   await act(async () => root.unmount());
   assert.equal(listener, null);
 });

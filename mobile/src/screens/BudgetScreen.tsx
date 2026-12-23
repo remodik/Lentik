@@ -12,6 +12,9 @@ import {
   ScrollView,
   Switch,
 } from "react-native";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import type { RootStackParamList } from "../navigation/types";
+import { ActionButton, ScreenHeader } from "../components/FamilyScreenControls";
 import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,7 +30,7 @@ import { getFamily } from "../api/families";
 import { apiErrorMessage } from "../api/errors";
 import { useFamily } from "../context/FamilyContext";
 import { useAuth } from "../context/AuthContext";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
+import { themedStyles, colors, fontSize, spacing, radius, buttonH, touchMin } from "../theme";
 import type {
   BudgetCategories,
   BudgetMemberBalance,
@@ -90,6 +93,11 @@ const formatAmount = (val: Money): string => {
   return n.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
+const formatSummary = (value: number): string => {
+  const sign = value >= 0.005 ? "+" : value <= -0.005 ? "−" : "";
+  return `${sign}${formatAmount(Math.abs(value))} ₽`;
+};
+
 const todayIso = (): string => {
   const d = new Date();
   const y = d.getFullYear();
@@ -127,7 +135,7 @@ const splitEqually = (amount: number, userIds: string[]): ShareInput[] => {
   }));
 };
 
-export default function BudgetScreen() {
+export default function BudgetScreen({ navigation }: NativeStackScreenProps<RootStackParamList, "Budget">) {
   const { currentFamily } = useFamily();
   const { user } = useAuth();
   const now = new Date();
@@ -140,6 +148,7 @@ export default function BudgetScreen() {
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [balances, setBalances] = useState<BudgetMemberBalance[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showBalances, setShowBalances] = useState(false);
@@ -168,13 +177,14 @@ export default function BudgetScreen() {
         getFamily(currentFamily.family_id),
         getBalances(currentFamily.family_id),
       ]);
+      setFailed(false);
       setItems(txRes.data);
       setSummary(sumRes.data);
       setCategories(catRes.data);
       setMembers(famRes.data.members || []);
       setBalances(balRes.data || []);
     } catch {
-      // тихая ошибка
+      setFailed(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -350,14 +360,13 @@ export default function BudgetScreen() {
             <View style={styles.summaryCell}>
               <Text style={styles.summaryLabel}>Доходы</Text>
               <Text style={[styles.summaryValue, { color: colors.success }]}>
-                +{formatAmount(summary.total_income)} ₽
+                {formatSummary(Number(summary.total_income))}
               </Text>
             </View>
-            <View style={styles.summaryDivider} />
             <View style={styles.summaryCell}>
               <Text style={styles.summaryLabel}>Расходы</Text>
               <Text style={[styles.summaryValue, { color: colors.error }]}>
-                −{formatAmount(summary.total_expense)} ₽
+                {formatSummary(-Number(summary.total_expense))}
               </Text>
             </View>
           </View>
@@ -369,8 +378,7 @@ export default function BudgetScreen() {
                 { color: Number(summary.balance) >= 0 ? colors.success : colors.error },
               ]}
             >
-              {Number(summary.balance) >= 0 ? "+" : "−"}
-              {formatAmount(Math.abs(Number(summary.balance)))} ₽
+              {formatSummary(Number(summary.balance))}
             </Text>
           </View>
         </View>
@@ -390,19 +398,21 @@ export default function BudgetScreen() {
 
       <View style={styles.actionsRow}>
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.actionBtn, { backgroundColor: colors.success }]}
           onPress={() => openAdd("income")}
           activeOpacity={0.85}
         >
-          <Ionicons name="add" size={24} color={colors.white} />
+          <Ionicons name="add" size={24} color={colors.onPrimary} />
           <Text style={styles.actionText}>Доход</Text>
         </TouchableOpacity>
         <TouchableOpacity
+          accessibilityRole="button"
           style={[styles.actionBtn, { backgroundColor: colors.error }]}
           onPress={() => openAdd("expense")}
           activeOpacity={0.85}
         >
-          <Ionicons name="remove" size={24} color={colors.white} />
+          <Ionicons name="remove" size={24} color={colors.onPrimary} />
           <Text style={styles.actionText}>Расход</Text>
         </TouchableOpacity>
       </View>
@@ -417,6 +427,8 @@ export default function BudgetScreen() {
         ).map((f) => (
           <TouchableOpacity
             key={f.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: filter === f.key }}
             style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
             onPress={() => setFilter(f.key)}
             activeOpacity={0.8}
@@ -452,7 +464,7 @@ export default function BudgetScreen() {
           />
         </View>
         <View style={styles.txInfo}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs }}>
             <Text style={styles.txCategory}>{labelFor(item.category)}</Text>
             {hasSplits && (
               <View style={styles.sharedBadge}>
@@ -504,13 +516,16 @@ export default function BudgetScreen() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <View style={styles.titleBar}>
-        <Text style={styles.title}>Бюджет семьи</Text>
-      </View>
+      <ScreenHeader title="Бюджет семьи" onClose={navigation.goBack} />
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center" }}>
           <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : failed ? (
+        <View style={styles.empty}>
+          <Text accessibilityRole="alert" style={styles.emptyTitle}>Не удалось загрузить бюджет</Text>
+          <ActionButton label="Повторить" onPress={onRefresh} disabled={refreshing} />
         </View>
       ) : (
         <FlatList
@@ -561,7 +576,7 @@ export default function BudgetScreen() {
                   }}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.typeText, formType === "income" && { color: colors.white }]}>
+                  <Text style={[styles.typeText, formType === "income" && { color: colors.onPrimary }]}>
                     Доход
                   </Text>
                 </TouchableOpacity>
@@ -579,7 +594,7 @@ export default function BudgetScreen() {
                   }}
                   activeOpacity={0.85}
                 >
-                  <Text style={[styles.typeText, formType === "expense" && { color: colors.white }]}>
+                  <Text style={[styles.typeText, formType === "expense" && { color: colors.onPrimary }]}>
                     Расход
                   </Text>
                 </TouchableOpacity>
@@ -608,9 +623,9 @@ export default function BudgetScreen() {
                     <Ionicons
                       name={iconFor(cat, formType)}
                       size={20}
-                      color={formCategory === cat ? colors.white : colors.primary}
+                      color={formCategory === cat ? colors.onPrimary : colors.primary}
                     />
-                    <Text style={[styles.catText, formCategory === cat && { color: colors.white }]}>
+                    <Text style={[styles.catText, formCategory === cat && { color: colors.onPrimary }]}>
                       {labelFor(cat)}
                     </Text>
                   </TouchableOpacity>
@@ -683,7 +698,7 @@ export default function BudgetScreen() {
                             <Text
                               style={[
                                 styles.payerText,
-                                formPaidBy === m.user_id && { color: colors.white },
+                                formPaidBy === m.user_id && { color: colors.onPrimary },
                               ]}
                             >
                               {m.display_name}
@@ -774,7 +789,7 @@ export default function BudgetScreen() {
                 activeOpacity={0.85}
               >
                 {saving ? (
-                  <ActivityIndicator color={colors.white} />
+                  <ActivityIndicator color={colors.onPrimary} />
                 ) : (
                   <Text style={styles.saveText}>Сохранить</Text>
                 )}
@@ -837,18 +852,8 @@ export default function BudgetScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  titleBar: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
-
   monthNav: {
     flexDirection: "row",
     alignItems: "center",
@@ -857,7 +862,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
   },
-  monthBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  monthBtn: { minWidth: touchMin, minHeight: touchMin, alignItems: "center", justifyContent: "center" },
   monthName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   monthYear: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
 
@@ -872,12 +877,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.08,
     shadowRadius: 2,
   },
-  summaryRow: { flexDirection: "row", alignItems: "center" },
-  summaryCell: { flex: 1, alignItems: "center" },
-  summaryDivider: { width: 1, height: 38, backgroundColor: colors.border },
-  summaryLabel: { fontSize: fontSize.sm, color: colors.textSecondary, marginBottom: 4 },
+  summaryRow: { gap: spacing.sm },
+  summaryCell: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.xs },
+  summaryLabel: { fontSize: fontSize.base, color: colors.textSecondary },
   summaryValue: { fontSize: fontSize.lg, fontWeight: "700" },
   balanceRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -905,13 +910,15 @@ const styles = StyleSheet.create({
   balancesBtnText: { flex: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.text },
 
   actionsRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     gap: spacing.md,
     paddingHorizontal: spacing.md,
     marginTop: spacing.md,
   },
   actionBtn: {
-    flex: 1,
+    flexGrow: 1,
+    paddingHorizontal: spacing.sm,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -924,9 +931,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 3,
   },
-  actionText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
+  actionText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onPrimary },
 
   filterRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
@@ -934,8 +942,9 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   filterChip: {
-    flex: 1,
-    minHeight: 48,
+    flexGrow: 1,
+    paddingHorizontal: spacing.sm,
+    minHeight: touchMin,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: radius.md,
@@ -943,9 +952,10 @@ const styles = StyleSheet.create({
   },
   filterChipActive: { backgroundColor: colors.primary },
   filterText: { fontSize: fontSize.sm, fontWeight: "600", color: colors.textSecondary },
-  filterTextActive: { color: colors.white },
+  filterTextActive: { color: colors.onPrimary },
 
   txRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: colors.surface,
@@ -961,11 +971,11 @@ const styles = StyleSheet.create({
     shadowRadius: 2,
   },
   txIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  txInfo: { flex: 1 },
+  txInfo: { flexGrow: 1, flexBasis: 140 },
   txCategory: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
   txDesc: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
   txMeta: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
-  txAmount: { fontSize: fontSize.base, fontWeight: "700" },
+  txAmount: { marginLeft: "auto", fontSize: fontSize.base, fontWeight: "700" },
   sharedBadge: {
     flexDirection: "row",
     alignItems: "center",
@@ -1130,7 +1140,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: spacing.sm,
   },
-  saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
+  saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onPrimary },
   cancelBtn: {
     minHeight: buttonH,
     alignItems: "center",
@@ -1167,4 +1177,4 @@ const styles = StyleSheet.create({
   balanceAvatarText: { fontSize: fontSize.base, fontWeight: "700", color: colors.primary },
   balanceName: { flex: 1, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
   balanceAmount: { fontSize: fontSize.lg, fontWeight: "800" },
-});
+}));

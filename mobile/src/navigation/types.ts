@@ -32,7 +32,6 @@ export type ChatStackParamList = {
 export type MainTabParamList = {
   Chats: NavigatorScreenParams<ChatStackParamList> | undefined;
   Gallery: undefined;
-  Reminders: undefined;
-  Budget: undefined;
+  Plans: undefined;
   Profile: undefined;
 };

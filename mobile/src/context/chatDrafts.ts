@@ -18,9 +18,9 @@ export class ChatDraft {
     if (!this.state.sending) this.update({ text, sending: false, error: false });
   };
 
-  async send(submit: (text: string) => Promise<void>) {
+  async send(submit: (text: string) => Promise<void>, allowEmpty = false) {
     const { text, sending } = this.state;
-    if (sending || !text.trim()) return;
+    if (sending || (!allowEmpty && !text.trim())) return;
     this.update({ text, sending: true, error: false });
     try {
       await submit(text.trim());

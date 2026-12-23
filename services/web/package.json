@@ -39,7 +39,7 @@
     "fast-uri": "3.1.9",
     "nanoid@3": "3.3.18",
     "postcss": "$postcss",
-    "postcss-selector-parser@6": "6.1.5",
+    "postcss-selector-parser@6": "6.1.6",
     "sharp": "0.35.5"
   }
 }

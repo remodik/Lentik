@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { getWsTicket } from "../api/auth";
+import { callTimeout } from "../calls/callTimeout";
 import { API_BASE_URL } from "../config";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
@@ -62,15 +63,15 @@ export function LiveFamilySocket({ familyId, userId, clearFamily, logout, childr
   useEffect(() => {
     if (!familyId || !userId) return;
     let stopped = false;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
+    let cancelHeartbeat: (() => void) | undefined;
+    let cancelRetry: (() => void) | undefined;
     let delay = 1000;
     function emit(event: any) {
       handlers.forEach(handle => handle(event));
     }
     function reconnect(code?: number) {
-      if (stopped || retry !== undefined) return;
-      clearInterval(heartbeat);
+      if (stopped || cancelRetry) return;
+      cancelHeartbeat?.();
       setConnected(false);
       emit({ type: "call:offline", code });
       if (code === 4003 || code === 4403) {
@@ -78,11 +79,11 @@ export function LiveFamilySocket({ familyId, userId, clearFamily, logout, childr
         void actions.current.clearFamily();
         return;
       }
-      retry = setTimeout(connect, delay);
+      cancelRetry = callTimeout(connect, delay);
       delay = Math.min(delay * 2, 30000);
     }
     async function connect() {
-      retry = undefined;
+      cancelRetry = undefined;
       try {
         const ticket = await getWsTicket();
         if (stopped) return;
@@ -95,16 +96,21 @@ export function LiveFamilySocket({ familyId, userId, clearFamily, logout, childr
           if (stopped || active.current !== ws) return ws.close();
           delay = 1000;
           setConnected(true);
-          heartbeat = setInterval(() => {
-            if (waiting || ws.readyState !== WebSocket.OPEN) {
-              active.current = undefined;
-              ws.close();
-              reconnect();
-            } else {
+          function ping() {
+            if (stopped || active.current !== ws) return;
+            if (!waiting && ws.readyState === WebSocket.OPEN) {
               waiting = true;
-              ws.send("ping");
+              try {
+                ws.send("ping");
+                cancelHeartbeat = callTimeout(ping, 25000);
+                return;
+              } catch { /* Сокет закрылся между проверкой и отправкой. */ }
             }
-          }, 25000);
+            active.current = undefined;
+            ws.close();
+            reconnect();
+          }
+          cancelHeartbeat = callTimeout(ping, 25000);
         };
         ws.onmessage = ({ data }) => {
           if (stopped || active.current !== ws) return;
@@ -127,16 +133,16 @@ export function LiveFamilySocket({ familyId, userId, clearFamily, logout, childr
     }
     void connect();
     const listener = AppState.addEventListener("change", state => {
-      if (state === "active" && !stopped && retry !== undefined) {
-        clearTimeout(retry);
+      if (state === "active" && !stopped && cancelRetry) {
+        cancelRetry();
         void connect();
       }
     });
     return () => {
       stopped = true;
       listener.remove();
-      clearTimeout(retry);
-      clearInterval(heartbeat);
+      cancelRetry?.();
+      cancelHeartbeat?.();
       active.current?.close();
       active.current = undefined;
     };

@@ -66,7 +66,9 @@ function setup(t, open, platform = "android") {
     "react-native-webrtc": { mediaDevices, RTCPeerConnection },
     "expo-av": { Audio: { setAudioModeAsync: async mode => { modes.push(mode); } } },
   });
-  const sessionModule = load("calls/CallSession.ts", { "./CallMedia": media });
+  const sessionModule = load("calls/CallSession.ts", {
+    "./CallMedia": media, "./callTimeout": load("calls/callTimeout.ts", { "react-native": {} }),
+  });
   const { CallSession, initialCallState } = sessionModule;
   let state = initialCallState;
   const session = new CallSession("self", event => { sent.push(event); return true; }, next => { state = next; });
@@ -288,7 +290,8 @@ test("Экран входящего показывает имя и фото, п�
     ...modules, "./FamilyScreenControls": load("components/FamilyScreenControls.tsx", modules),
   });
   let tree;
-  await act(async () => { tree = create(React.createElement(Provider)); });
+  const currentCall = { current: undefined };
+  await act(async () => { tree = create(React.createElement(Provider, { currentCall })); });
   t.after(() => act(() => tree.unmount()));
   const press = name => act(async () => {
     tree.root.findAllByType("Button").find(button =>
@@ -309,8 +312,10 @@ test("Экран входящего показывает имя и фото, п�
   await press("Выключить микрофон");
   assert.equal(track.enabled, false);
   await press("Свернуть звонок");
+  assert.equal(currentCall.current, "call");
   assert.equal(tree.root.findAllByType("Modal").length, 0);
   await press("Завершить");
+  assert.equal(currentCall.current, undefined);
   assert.equal(track.stopped, true);
   assert.equal(sent.at(-1).type, "call:leave");
 });

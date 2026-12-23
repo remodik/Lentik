@@ -1,4 +1,5 @@
 import { CallMedia, type IceServer, type Signal } from "./CallMedia";
+import { callTimeout } from "./callTimeout";
 
 export type Room = {
   call_id: string;
@@ -41,7 +42,7 @@ export class CallSession {
   private state = initialCallState;
   private media?: CallMedia;
   private pendingRing?: Incoming;
-  private timeout?: ReturnType<typeof setTimeout>;
+  private cancelTimeout?: () => void;
 
   constructor(
     private self: string,
@@ -56,7 +57,7 @@ export class CallSession {
 
   private finish(error?: string) {
     this.pendingRing = undefined;
-    clearTimeout(this.timeout);
+    this.cancelTimeout?.();
     this.media?.close();
     this.media = undefined;
     this.state = { ...initialCallState, rooms: this.state.rooms, error };
@@ -103,7 +104,7 @@ export class CallSession {
     if (this.media !== media) return;
     const sent = this.send(id ? { type: "call:join", call_id: id, ...(requireInvitation && { require_invitation: true }) } : { type: "call:start", chat_id: chatId });
     if (!sent) return this.finish(noConnection);
-    this.timeout = setTimeout(() => this.finish("Нет ответа от сервера. Попробуйте ещё раз."), 12000);
+    this.cancelTimeout = callTimeout(() => this.finish("Нет ответа от сервера. Попробуйте ещё раз."), 12000);
   }
 
   mute() {
@@ -140,7 +141,7 @@ export class CallSession {
     this.media.mute(true);
     this.media.disconnect();
     this.patch({ reconnecting: true });
-    this.timeout = setTimeout(() => this.leave(noConnection), 12000);
+    this.cancelTimeout = callTimeout(() => this.leave(noConnection), 12000);
   }
 
   showIncoming(event: Incoming) {
@@ -214,7 +215,7 @@ export class CallSession {
         this.send({ type: "call:leave", call_id });
         return;
       }
-      clearTimeout(this.timeout);
+      this.cancelTimeout?.();
       this.patch({ active: room, reconnecting: false, joining: undefined, error: undefined });
       this.media.mute(muted);
       this.media.join(event.ice_servers, participants.map(p => p.user_id).filter(id => id !== this.self));

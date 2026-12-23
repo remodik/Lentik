@@ -9,6 +9,7 @@ import { CallSession, initialCallState, noConnection, type Room } from "./CallSe
 import CallTimer from "./CallTimer";
 import { checkInvitation, declineCall, parseNotice, type Invitation, type Notice } from "./invitation";
 import { useTalk } from "./useTalk";
+import { callTimeout } from "./callTimeout";
 
 const bridge = NativeModules.LentikCalls;
 const ended = "Звонок завершён";
@@ -63,8 +64,8 @@ export default function LockCallScreen({ invitation, answer }: { invitation?: st
   useEffect(() => {
     if (!failure || !notice) return;
     bridge.dismiss(notice.callId);
-    const timeout = setTimeout(close, 3500);
-    return () => clearTimeout(timeout);
+    if (AppState.currentState === "background") return close();
+    return callTimeout(close, 3500);
   }, [failure, close, notice]);
 
   if (!notice || !invitation) return null;
@@ -126,7 +127,7 @@ function Conversation({ call, notice, finish, close, onCallerLeft }: {
   const session = useMemo(() => new CallSession(call.userId, send, setState), [call.userId, send]);
   const requested = useRef(false);
   const { active, joining, error, muted, speaker, reconnecting } = state;
-  const warning = useTalk(session, active?.call_id, true);
+  const warning = useTalk(session, active, true);
 
   useFamilyEvent(event => {
     if (event.type === "call:active_list" && !requested.current) {
@@ -163,9 +164,8 @@ function Conversation({ call, notice, finish, close, onCallerLeft }: {
       finish(error || ended);
       return;
     }
-    const timer = setTimeout(() => finish(noConnection),
+    return callTimeout(() => finish(noConnection),
       Math.max(0, Math.min(15000, Math.min(notice.expiresAt, call.expiresAt) - Date.now())));
-    return () => clearTimeout(timer);
   }, [active, joining, error, finish, notice, call]);
 
   return (

@@ -45,11 +45,15 @@ import AdminScreen from "../screens/AdminScreen";
 import ChannelsScreen from "../screens/ChannelsScreen";
 import NotificationsScreen from "../screens/NotificationsScreen";
 
-function FamilySession({ children }: { children: React.ReactNode }) {
+function FamilySession({ children, currentCall }: React.ComponentProps<typeof CallProvider>) {
   const { currentFamily } = useFamily();
   const { user } = useAuth();
   if (!user || !currentFamily) return <>{children}</>;
-  return <FamilySocketProvider key={currentFamily.family_id}><CallProvider><NotificationsProvider>{children}</NotificationsProvider></CallProvider></FamilySocketProvider>;
+  return (
+    <FamilySocketProvider key={currentFamily.family_id}>
+      <CallProvider currentCall={currentCall}><NotificationsProvider>{children}</NotificationsProvider></CallProvider>
+    </FamilySocketProvider>
+  );
 }
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -140,7 +144,8 @@ function MainTabs() {
 
 export default function RootNavigator() {
   const { user, loading } = useAuth();
-  usePushNavigation();
+  const currentCall = React.useRef<string>();
+  usePushNavigation(currentCall);
   const reduceMotion = useReducedMotion();
   const { currentFamily, familyLoaded, clearFamily } = useFamily();
 
@@ -166,7 +171,7 @@ export default function RootNavigator() {
 
   return (
     <SessionDrafts key={user?.id}>
-      <FamilySession>
+      <FamilySession currentCall={currentCall}>
       <RootStack.Navigator
         screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "slide_from_right" }}
       >

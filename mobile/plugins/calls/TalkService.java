@@ -20,6 +20,7 @@ public final class TalkService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String id = intent.getStringExtra("callId");
         boolean locked = intent.getBooleanExtra("locked", false);
+        long answeredAt = intent.getLongExtra("answeredAt", 0);
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL, "Текущий разговор", NotificationManager.IMPORTANCE_LOW));
 
@@ -36,7 +37,10 @@ public final class TalkService extends Service {
             .setSmallIcon(android.R.drawable.sym_call_outgoing)
             .setContentIntent(open)
             .setOngoing(true)
-            .setUsesChronometer(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(answeredAt > 0)
+            .setWhen(Math.min(answeredAt, System.currentTimeMillis()))
+            .setUsesChronometer(answeredAt > 0)
             .setCategory(Notification.CATEGORY_CALL)
             .setStyle(Notification.CallStyle.forOngoingCall(caller, hangup))
             .build();

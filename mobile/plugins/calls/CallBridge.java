@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import com.facebook.react.bridge.Arguments;
@@ -30,6 +32,7 @@ public final class CallBridge extends ReactContextBaseJavaModule {
     private static volatile String screenId;
     private static CallBridge microphone;
     private final boolean locked;
+    private final Handler timers = new Handler(Looper.getMainLooper());
 
     CallBridge(ReactApplicationContext context, boolean locked) {
         super(context);
@@ -93,8 +96,15 @@ public final class CallBridge extends ReactContextBaseJavaModule {
     }
 
     @Override public void invalidate() {
+        timers.removeCallbacksAndMessages(null);
         releaseAudio();
         super.invalidate();
+    }
+
+    // В фоне React Native останавливает JS-таймеры, даже когда служба микрофона работает.
+    @ReactMethod public void waitForCallTimer(double ms, Promise result) {
+        timers.postDelayed(() -> result.resolve(locked || isBusy()
+            || getReactApplicationContext().getLifecycleState() == LifecycleState.RESUMED), (long) ms);
     }
 
     @ReactMethod public void setUser(String userId) {
@@ -158,16 +168,21 @@ public final class CallBridge extends ReactContextBaseJavaModule {
         });
     }
 
-    @ReactMethod public void startTalk(String id, boolean locked, Promise result) {
+    @ReactMethod public void startTalk(String id, boolean locked, double answeredAt, Promise result) {
         Context context = getReactApplicationContext();
         try {
-            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                    || getReactApplicationContext().getLifecycleState() != LifecycleState.RESUMED) {
+            Intent talk = new Intent(context, TalkService.class)
+                .putExtra("callId", id).putExtra("locked", locked).putExtra("answeredAt", (long) answeredAt);
+            if (id.equals(TalkService.activeId)) {
+                // Ответ может прийти уже после сворачивания экрана исходящего вызова.
+                context.startService(talk);
+            } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    && getReactApplicationContext().getLifecycleState() == LifecycleState.RESUMED) {
+                context.startForegroundService(talk);
+            } else {
                 result.resolve(false);
                 return;
             }
-            context.startForegroundService(new Intent(context, TalkService.class)
-                .putExtra("callId", id).putExtra("locked", locked));
             result.resolve(true);
         } catch (RuntimeException denied) {
             result.resolve(false);

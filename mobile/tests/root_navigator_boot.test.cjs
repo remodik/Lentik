@@ -35,7 +35,7 @@ function harness() {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "./usePushNavigation": { usePushNavigation() {} },
     "../hooks/useFamilyEvent": { FamilySocketProvider: React.Fragment },
-    "../components/CallProvider": React.Fragment,
+    "../components/CallProvider": ({ children }) => children,
     "../context/Notifications": { NotificationsProvider: React.Fragment },
     "../components/AccessibleModal": { useReducedMotion: () => false },
     "../context/AuthContext": { useAuth: () => auth },

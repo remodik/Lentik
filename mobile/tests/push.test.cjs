@@ -52,8 +52,11 @@ test("холодный старт, смена семьи, фильтрация �
   const familyId = "00000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000002";
   const reminderId = "00000000-0000-4000-8000-000000000003";
+  const otherFamilyId = "00000000-0000-4000-8000-000000000004";
   const startsAt = "2027-01-01T10:00:00Z";
   const routes = [];
+  const call = { current: undefined };
+  const prompts = [];
   let listener;
   const response = (identifier, data) => ({
     actionIdentifier: "open",
@@ -63,7 +66,7 @@ test("холодный старт, смена семьи, фильтрация �
   const navigation = { navigate: (...args) => routes.push(args) };
   const { usePushNavigation } = load("navigation/usePushNavigation.ts", {
     react: React,
-    "react-native": { Alert: { alert: assert.fail } },
+    "react-native": { Alert: { alert: (_, __, buttons) => prompts.push(buttons) } },
     "@react-navigation/native": { useNavigation: () => navigation },
     "expo-notifications": {
       DEFAULT_ACTION_IDENTIFIER: "open",
@@ -83,10 +86,10 @@ test("холодный старт, смена семьи, фильтрация �
       },
     },
     "../api/chats": { listChats: async () => ({ data: [{ id: chatId, name: "Чат" }] }) },
-    "../api/me": { getMyFamilies: async () => ({ data: [{ family_id: familyId }] }) },
+    "../api/me": { getMyFamilies: async () => ({ data: [{ family_id: familyId }, { family_id: otherFamilyId }] }) },
   });
   function Screen() {
-    usePushNavigation();
+    usePushNavigation(call);
     return null;
   }
   let root;
@@ -94,6 +97,7 @@ test("холодный старт, смена семьи, фильтрация �
   assert.equal(routes[0][0], "Main");
   assert.deepEqual(routes[0][1].params.params, { familyId, chatId, chatName: "Чат", pushKey: "1:1", chat: { id: chatId, name: "Чат" } });
   await act(async () => listener(initial));
+  call.current = "call-a";
   await act(async () => listener(response("2", { userId: "other", type: "reminder", reminderId })));
   await act(async () => listener(response("3", { type: "calendar", familyId, startsAt })));
   await act(async () => listener(response("4", { type: "reminder", reminderId })));
@@ -103,6 +107,19 @@ test("холодный старт, смена семьи, фильтрация �
     ["PushReminder", { reminderId, pushKey: "4:1" }],
     ["PushReminder", { reminderId, pushKey: "5:1" }],
   ]);
+  assert.equal(prompts.length, 0);
+  const otherFamily = { type: "calendar", familyId: otherFamilyId, startsAt };
+  await act(async () => listener(response("6", otherFamily)));
+  assert.equal(routes.length, 4);
+  await act(async () => prompts.shift().find(button => button.style === "cancel").onPress());
+  assert.equal(routes.length, 4);
+  await act(async () => listener(response("7", otherFamily)));
+  call.current = "call-b";
+  await act(async () => prompts.shift().find(button => button.style === "destructive").onPress());
+  assert.equal(routes.length, 4);
+  await act(async () => listener(response("8", otherFamily)));
+  await act(async () => prompts.shift().find(button => button.style === "destructive").onPress());
+  assert.deepEqual(routes.slice(4), [["Calendar", { startsAt }]]);
   await act(async () => root.unmount());
   assert.equal(listener, null);
 });

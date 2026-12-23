@@ -82,7 +82,10 @@ function useRing(incomingId?: string) {
   }, [incomingId]);
 }
 
-export default function CallProvider({ children }: { children: React.ReactNode }) {
+export default function CallProvider({ children, currentCall }: {
+  children: React.ReactNode;
+  currentCall: React.MutableRefObject<string | undefined>;
+}) {
   const { currentFamily } = useFamily();
   const { user } = useAuth();
   const { connected, send } = useFamilySocket();
@@ -96,10 +99,15 @@ export default function CallProvider({ children }: { children: React.ReactNode }
   const liveSession = useRef<CallSession>();
   const { incoming, active, joining, muted, speaker, reconnecting, error } = state;
   const visible = !!(incoming || active || joining);
+  const callId = active?.call_id ?? incoming?.call_id ?? joining?.id ?? joining?.chatId;
+  React.useLayoutEffect(() => {
+    currentCall.current = callId;
+    return () => { currentCall.current = undefined; };
+  }, [currentCall, callId]);
   const speaking = useSpeakers(session, !!active && active.participants.length > 1 && !mini && !reconnecting);
 
   const bridge = NativeModules?.LentikCalls;
-  const warning = useTalk(session, active?.call_id, false);
+  const warning = useTalk(session, active, false);
   const [lockedCall, setLockedCall] = useState(false);
   useEffect(() => {
     if (!bridge) return;

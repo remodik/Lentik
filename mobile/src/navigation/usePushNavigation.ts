@@ -17,7 +17,7 @@ type Destination =
 const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 
-export function usePushNavigation() {
+export function usePushNavigation(currentCall: React.RefObject<string | undefined>) {
   const navigation = useNavigation<NavigationContainerRef<RootStackParamList>>();
   const userId = useAuth().user?.id;
   const { currentFamily, familyLoaded, selectFamily } = useFamily();
@@ -69,6 +69,17 @@ export function usePushNavigation() {
           const family = families.find((item) => item.family_id === targetFamily);
           if (!family) throw new Error();
           if (!stillCurrent()) return;
+          // При смене семьи закрывается её сокет и завершается текущий разговор.
+          const call = currentCall.current;
+          if (call && familyAccess.current.familyId !== targetFamily) {
+            const confirmed = await new Promise<boolean>(resolve => Alert.alert(
+              "Перейти в другую семью?", "При переходе текущий звонок завершится.", [
+                { text: "Отмена", style: "cancel", onPress: () => resolve(false) },
+                { text: "Завершить и перейти", style: "destructive", onPress: () => resolve(true) },
+              ], { cancelable: true, onDismiss: () => resolve(false) },
+            ));
+            if (!confirmed || !stillCurrent() || (currentCall.current && currentCall.current !== call)) return;
+          }
           await familyAccess.current.selectFamily(family);
         }
         if (stillCurrent()) setPending({ userId, destination });
@@ -84,7 +95,7 @@ export function usePushNavigation() {
       active = false;
       listener.remove();
     };
-  }, [familyLoaded, userId]);
+  }, [familyLoaded, userId, currentCall]);
 
   useEffect(() => {
     if (!pending) return;

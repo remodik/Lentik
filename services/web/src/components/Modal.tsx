@@ -63,7 +63,7 @@ export default function Modal({
       >
         {title && (
           <div className="flex items-start justify-between gap-3 mb-2 shrink-0">
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               {eyebrow && (
                 <p className="text-xs uppercase tracking-[0.14em] text-ink-400 font-body">
                   {eyebrow}

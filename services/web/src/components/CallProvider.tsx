@@ -56,9 +56,15 @@ const Calls = createContext<{
   list: Call[];
   busy: boolean;
   current?: string;
+  minimized: ReactNode;
   enter: (chat: string, id?: string) => void;
   expand: () => void;
 } | null>(null);
+
+// В узком окне панель занимает собственную строку над содержимым.
+export function MinimizedCall() {
+  return useContext(Calls)?.minimized ?? null;
+}
 
 export function CallButton({
   chatId,
@@ -72,6 +78,7 @@ export function CallButton({
   const call = calls.list.find((c) => c.chat_id === chatId);
   if (banner !== !!call) return null;
   const mine = !!call && call.call_id === calls.current;
+  if (mine && calls.minimized) return null;
   const full = !!call && call.participants.length >= 6;
   return (
     <button
@@ -102,10 +109,12 @@ function Timer({ call }: { call: Call }) {
     return () => clearInterval(timer);
   }, []);
   const secs = Math.max(0, Math.floor(now / 1000 - call.started_at));
+  const hours = Math.floor(secs / 3600);
   return (
     <span className="tabular-nums">
       {!call.answered && "Ожидание · "}
-      {String(Math.floor(secs / 60)).padStart(2, "0")}:
+      {hours > 0 && String(hours).padStart(2, "0") + ":"}
+      {String(Math.floor(secs / 60) % 60).padStart(2, "0")}:
       {String(secs % 60).padStart(2, "0")}
     </span>
   );
@@ -363,11 +372,14 @@ export function CallProvider({
     }
   }
   const muted = media.current?.muted ?? false;
+  const alone = active?.answered && active.participants.length === 1;
+  const leaveLabel = active && active.participants.length > 1 ? "Выйти из звонка" : "Завершить";
   const controls = (
     <>
       <button
         className="ui-btn ui-btn-subtle"
         aria-label="Микрофон"
+        title={muted ? "Включить микрофон" : "Выключить микрофон"}
         aria-pressed={!muted}
         disabled={offline}
         onClick={() => {
@@ -381,11 +393,12 @@ export function CallProvider({
       </button>
       <button
         className="ui-btn ui-btn-danger"
-        aria-label="Завершить"
+        aria-label={leaveLabel}
+        title={leaveLabel}
         onClick={leave}
       >
         <PhoneOff size={18} />
-        {!mini && "Завершить"}
+        {!mini && leaveLabel}
       </button>
     </>
   );
@@ -396,6 +409,19 @@ export function CallProvider({
         list,
         busy,
         current: active?.call_id,
+        minimized: active && mini ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-center md:fixed md:z-[80] md:bottom-[var(--space-48)] md:right-[var(--space-6)] md:max-w-[94vw] gap-2 p-2 rounded-[var(--radius-xl)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)]">
+            <button
+              className="ui-btn ui-btn-subtle min-w-0 [overflow-wrap:anywhere]"
+              onClick={() => setMini(false)}
+              aria-label="Развернуть звонок"
+            >
+              <Phone size={16} />
+              {offline ? "Восстановление…" : alone ? "Вы одни в звонке" : <Timer call={active} />}
+            </button>
+            {controls}
+          </div>
+        ) : null,
         enter,
         expand: () => setMini(false),
       }}
@@ -423,103 +449,93 @@ export function CallProvider({
           </div>
         </Modal>
       )}
-      {active &&
-        (mini ? (
-          <div className="fixed z-[80] bottom-[var(--space-48)] right-[var(--space-6)] max-w-[94vw] flex items-center gap-2 p-2 rounded-[var(--radius-xl)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)]">
-            <button
-              className="ui-btn ui-btn-subtle min-w-0"
-              onClick={() => setMini(false)}
-              aria-label="Развернуть звонок"
-            >
-              <Phone size={16} />
-              {offline ? "Восстановление…" : <Timer call={active} />}
-            </button>
-            {controls}
-          </div>
-        ) : (
-          <Modal
-            title={`# ${active.chat_name}`}
-            eyebrow="Голосовой звонок"
-            onClose={() => setMini(true)}
-          >
-            <div className="flex flex-col gap-4 text-center overflow-y-auto">
-              {offline ? "Восстанавливаем связь…" : <Timer call={active} />}
-              <div className="flex flex-wrap gap-4 justify-center py-2">
-                {active.participants.map((p) => {
-                  const m = member(p.user_id);
-                  const name = m?.display_name ?? "Участник";
-                  const talking = !p.muted && speakers.includes(p.user_id);
-                  return (
+      {active && !mini && (
+        <Modal
+          title={`# ${active.chat_name}`}
+          eyebrow="Голосовой звонок"
+          onClose={() => setMini(true)}
+        >
+          <div className="flex flex-col gap-4 text-center overflow-y-auto">
+            {offline ? "Восстанавливаем связь…" : <Timer call={active} />}
+            {!offline && alone && (
+              <p role="status">Вы остались в звонке одни. Другие участники могут вернуться.</p>
+            )}
+            <div className="flex flex-wrap gap-4 justify-center py-2">
+              {active.participants.map((p) => {
+                const m = member(p.user_id);
+                const name = m?.display_name ?? "Участник";
+                const talking = !p.muted && speakers.includes(p.user_id);
+                return (
+                  <div
+                    key={p.user_id}
+                    className="w-24 flex flex-col gap-2 items-center"
+                  >
                     <div
-                      key={p.user_id}
-                      className="w-24 flex flex-col gap-2 items-center"
+                      className={`w-16 h-16 flex items-center justify-center rounded-[var(--radius-full)] border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
                     >
-                      <div
-                        className={`w-16 h-16 flex items-center justify-center rounded-[var(--radius-full)] border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
-                      >
-                        {m?.avatar_url ? (
-                          <img
-                            src={m.avatar_url}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          name[0]
-                        )}
-                      </div>
-                      <span className="flex items-center gap-1 max-w-full text-sm">
-                        {p.muted && (
-                          <MicOff
-                            aria-label="Микрофон выключен"
-                            size={15}
-                            className="shrink-0 text-[color:var(--danger-fg-bold)]"
-                          />
-                        )}
-                        <span className="truncate">
-                          {p.user_id === self ? "Вы" : name}
-                        </span>
-                      </span>
+                      {m?.avatar_url ? (
+                        <img
+                          src={m.avatar_url}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        name[0]
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-              {selecting && (
-                <select
-                  className="glass-input"
-                  aria-label="Микрофон для звонка"
-                  value={device}
-                  onChange={(e) => void switchDevice(e.target.value)}
-                >
-                  {devices.map((d, i) => (
-                    <option key={d.deviceId} value={d.deviceId}>
-                      {d.label || `Микрофон ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <div className="flex flex-wrap gap-2 justify-center">
-                {controls}
-                <button
-                  className="ui-btn ui-btn-subtle"
-                  disabled={switching}
-                  onClick={() =>
-                    selecting ? setSelecting(false) : void showDevices()
-                  }
-                >
-                  <SlidersHorizontal size={16} />
-                  Выбор устройства
-                </button>
-                <button
-                  className="ui-btn ui-btn-subtle"
-                  onClick={() => setMini(true)}
-                >
-                  <Minimize2 size={16} />
-                  Свернуть
-                </button>
-              </div>
+                    <span className="flex items-center gap-1 max-w-full text-sm">
+                      {p.muted && (
+                        <MicOff
+                          aria-label="Микрофон выключен"
+                          size={15}
+                          className="shrink-0 text-[color:var(--danger-fg-bold)]"
+                        />
+                      )}
+                      <span className="truncate">
+                        {p.user_id === self ? "Вы" : name}
+                      </span>
+                    </span>
+                  </div>
+                );
+              })}
             </div>
-          </Modal>
-        ))}
+            {selecting && (
+              <select
+                className="glass-input"
+                aria-label="Микрофон для звонка"
+                value={device}
+                onChange={(e) => void switchDevice(e.target.value)}
+              >
+                {devices.map((d, i) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Микрофон ${i + 1}`}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="flex flex-wrap gap-2 justify-center">
+              {controls}
+              <button
+                className="ui-btn ui-btn-subtle"
+                disabled={switching}
+                onClick={() =>
+                  selecting ? setSelecting(false) : void showDevices()
+                }
+              >
+                <SlidersHorizontal size={16} />
+                Выбор устройства
+              </button>
+              <button
+                className="ui-btn ui-btn-subtle"
+                onClick={() => setMini(true)}
+              >
+                <Minimize2 size={16} />
+                Свернуть
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {error && (
         <div
           role="alert"

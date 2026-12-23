@@ -50,6 +50,7 @@
 
   .mobile-nav-tab {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -89,6 +90,8 @@
     font-size: .875rem;
     font-weight: 600;
     font-family: 'DM Sans', sans-serif;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     letter-spacing: 0.01em;
     line-height: 1;
   }
@@ -108,7 +111,10 @@
 
   /* ── Simplified topbar ───────────────────────────────────────────── */
   .app-topbar {
-    padding: 10px 16px !important;
+    height: auto;
+    min-height: 60px;
+    gap: var(--space-4);
+    padding: 8px 12px !important;
   }
 
   /* ── Gallery: 2-column grid on mobile ───────────────────────────── */
@@ -124,9 +130,11 @@
   }
 
   .gallery-head {
-    padding: 10px 16px !important;
+    height: auto;
+    min-height: 60px;
+    gap: var(--space-4);
+    padding: 8px 12px !important;
     flex-wrap: wrap;
-    gap: 8px;
   }
 
   .gallery-head .head-row {
@@ -141,10 +149,11 @@
   }
 
   /* ── Elderly-friendly button sizes on auth pages ────────────────── */
+  .glass-page-card form .ui-btn-primary,
   .btn-primary {
     min-height: 3.5rem !important;
     font-size: 1.05rem !important;
-    border-radius: 1.25rem !important;
+    border-radius: var(--radius-xl) !important;
   }
 
   /* ── Mobile-only elderly class ───────────────────────────────────── */

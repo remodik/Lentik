@@ -1,360 +1,172 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-  Alert,
-  RefreshControl,
-  ActivityIndicator,
+  View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, RefreshControl, ActivityIndicator,
 } from "react-native";
-import AccessibleModal from "../components/AccessibleModal";
+import { ActionButton, EditModal, familyScreenStyles as ui } from "../components/FamilyScreenControls";
+import UserAvatar from "../components/UserAvatar";
+import { CopyButton } from "../components/SettingsFields";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
 import { Ionicons } from "@expo/vector-icons";
-import { getMyFamilies } from "../api/me";
-import { getFamily } from "../api/families";
+import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import type { FamilyDetail, MyFamily } from "../api/types";
+import { useFamilyDetails } from "../hooks/useFamilyDetails";
+import { allowed, familyPermission } from "../api/familySettings";
+import { themedStyles, colors, spacing, radius, touchMin } from "../theme";
+import type { FamilyMember } from "../api/types";
 
-const roleLabel = (role: string): string => (role === "owner" ? "Владелец" : "Участник");
+function roleLabel(member: FamilyMember) {
+  if (member.is_bot) return "Бот";
+  return member.role === "owner" ? "Владелец" : "Участник";
+}
+
+type Badge = { achievement_id: string; name: string; unlocked_at: string };
+
+export function MemberProfile({ familyId, member, onClose }: {
+  familyId: string; member: FamilyMember; onClose: () => void;
+}) {
+  const { user } = useAuth();
+  const [badges, setBadges] = useState<Badge[]>([]);
+  const [roles, setRoles] = useState<string[]>([]);
+  useEffect(() => {
+    if (member.is_bot) return;
+    const controller = new AbortController();
+    const url = "/families/" + familyId + "/achievements/members/" + member.user_id + "/recent";
+    void client.get<Badge[]>(url, { signal: controller.signal })
+      .then(({ data }) => setBadges(data)).catch(() => setBadges([]));
+    if (user?.ui_mode === "advanced" || user?.ui_mode === "expert") {
+      const roleUrl = "/families/" + familyId + "/members/" + member.user_id + "/roles";
+      void client.get<{ name: string; is_everyone: boolean }[]>(roleUrl, { signal: controller.signal })
+        .then(({ data }) => setRoles(data.filter(role => !role.is_everyone).map(role => role.name)))
+        .catch(() => setRoles([]));
+    }
+    return () => controller.abort();
+  }, [familyId, member.user_id, member.is_bot, user?.ui_mode]);
+
+  return (
+    <EditModal title="Профиль" onClose={onClose}>
+      <View style={[ui.row, styles.center]}>
+        <UserAvatar name={member.display_name} url={member.avatar_url} size={88} />
+        <Text style={ui.title}>{member.display_name}</Text>
+        <Text style={ui.text}>@{member.username}</Text>
+        <Text style={ui.label}>{roleLabel(member)}</Text>
+      </View>
+      {roles.length > 0 && <Text style={ui.label}>{roles.join(" · ")}</Text>}
+      {user?.ui_mode === "expert" && <CopyButton label="Скопировать ID участника" value={member.user_id} />}
+      {!!member.bio && <Text style={ui.text}>{member.bio}</Text>}
+      {!!member.birthday && <Text style={ui.text}>День рождения · {member.birthday.split("-").reverse().join(".")}</Text>}
+      {badges.length > 0 && (
+        <View style={ui.field}>
+          <Text style={ui.title}>Последние достижения</Text>
+          {badges.map(badge => (
+            <View style={ui.row} key={badge.achievement_id}>
+              <Text style={ui.label}>{badge.name}</Text>
+              <Text style={ui.text}>{new Date(badge.unlocked_at).toLocaleDateString("ru-RU")}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </EditModal>
+  );
+}
+
+function MenuItem({ label, icon, onPress }: {
+  label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity accessibilityRole="button" style={styles.item} onPress={onPress}>
+      <Ionicons name={icon} size={24} color={colors.primary} />
+      <Text style={[ui.label, styles.copy]}>{label}</Text>
+      <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
+    </TouchableOpacity>
+  );
+}
 
 export default function ProfileScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, logout } = useAuth();
-  const { currentFamily, selectFamily, clearFamily } = useFamily();
-  const [familyDetail, setFamilyDetail] = useState<FamilyDetail | null>(null);
-  const [allFamilies, setAllFamilies] = useState<MyFamily[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showFamilyModal, setShowFamilyModal] = useState(false);
-
-  const loadData = useCallback(async () => {
-    if (!currentFamily) return;
-    setLoading(true);
-    try {
-      const [famRes, famListRes] = await Promise.all([
-        getFamily(currentFamily.family_id),
-        getMyFamilies(),
-      ]);
-      setFamilyDetail(famRes.data);
-      setAllFamilies(famListRes.data);
-    } catch {
-      // Тихая ошибка
-    } finally {
-      setLoading(false);
-    }
-  }, [currentFamily]);
-
-  useEffect(() => {
-    void loadData();
-  }, []);
-
-  const handleLogout = () => {
-    Alert.alert("Выйти?", "Вы уверены, что хотите выйти?", [
-      { text: "Отмена", style: "cancel" },
-      { text: "Выйти", style: "destructive", onPress: () => void logout() },
-    ]);
-  };
-
-  const handleSwitchFamily = (fam: MyFamily) => {
-    void selectFamily(fam);
-    setShowFamilyModal(false);
-  };
-
-  const avatarInitial = user?.display_name?.charAt(0)?.toUpperCase() || "?";
+  const { currentFamily, clearFamily } = useFamily();
+  const { detail, rights, failed, loading, reload } = useFamilyDetails(currentFamily?.family_id);
+  const [selectedId, setSelectedId] = useState<string>();
+  const selected = detail?.members.find(m => m.user_id === selectedId);
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={loadData} colors={[colors.primary]} />
-        }
-      >
-        <View style={styles.avatarSection}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{avatarInitial}</Text>
-          </View>
-          <Text style={styles.displayName}>{user?.display_name}</Text>
-          <Text style={styles.username}>@{user?.username}</Text>
-          {user?.bio && <Text style={styles.bio}>{user.bio}</Text>}
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Текущая семья</Text>
-          <View style={styles.card}>
-            <View style={styles.cardRow}>
-              <Ionicons name="home" size={26} color={colors.primary} />
-              <View style={styles.cardContent}>
-                <Text style={styles.cardLabel}>{currentFamily?.family_name ?? ""}</Text>
-                <Text style={styles.cardSub}>{roleLabel(currentFamily?.role ?? "")}</Text>
-              </View>
+    <SafeAreaView style={ui.safe} edges={["top", "left", "right"]}>
+      <ScrollView contentContainerStyle={styles.list}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} colors={[colors.primary]} />}>
+        <View style={styles.group}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Мой профиль и безопасность"
+            style={styles.item} onPress={() => navigation.navigate("Account")}>
+            <UserAvatar name={user?.display_name || ""} url={user?.avatar_url} size={60} />
+            <View style={styles.copy}>
+              <Text style={ui.title}>{user?.display_name}</Text>
+              <Text style={ui.text}>Профиль и безопасность</Text>
             </View>
-
-            {loading ? (
-              <ActivityIndicator color={colors.primary} style={{ margin: spacing.md }} />
-            ) : familyDetail ? (
-              <View style={styles.membersList}>
-                <Text style={styles.membersTitle}>
-                  Участники ({familyDetail.members.length})
-                </Text>
-                {familyDetail.members.map((m) => (
-                  <View key={m.user_id} style={styles.memberRow}>
-                    <View style={styles.memberAvatar}>
-                      <Text style={styles.memberAvatarText}>
-                        {m.display_name.charAt(0).toUpperCase()}
-                      </Text>
-                    </View>
-                    <View style={styles.memberInfo}>
-                      <Text style={styles.memberName}>{m.display_name}</Text>
-                      <Text style={styles.memberRole}>{roleLabel(m.role)}</Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.onlineDot,
-                        { backgroundColor: m.is_online ? colors.online : colors.offline },
-                      ]}
-                    />
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          {([
-            ["Calendar", "Календарь", "calendar-outline"],
-            ["Notes", "Заметки", "document-text-outline"],
-          ] as const).map(([route, label, icon]) => (
-            <TouchableOpacity
-              key={route}
-              accessibilityRole="button"
-              style={styles.actionBtn}
-              onPress={() => navigation.navigate(route)}
-            >
-              <Ionicons name={icon} size={24} color={colors.primary} />
-              <Text style={styles.actionText}>{label}</Text>
-              <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.section}>
-          {allFamilies.length > 1 && (
-            <TouchableOpacity
-              style={styles.actionBtn}
-              onPress={() => setShowFamilyModal(true)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="swap-horizontal-outline" size={24} color={colors.primary} />
-              <Text style={styles.actionText}>Сменить семью</Text>
-              <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            style={styles.actionBtn}
-            onPress={() => void clearFamily()}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="exit-outline" size={24} color={colors.textSecondary} />
-            <Text style={[styles.actionText, { color: colors.textSecondary }]}>
-              Выйти из семьи
-            </Text>
             <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.logoutBtn]}
-            onPress={handleLogout}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="log-out-outline" size={24} color={colors.error} />
-            <Text style={[styles.actionText, { color: colors.error }]}>Выйти из аккаунта</Text>
-          </TouchableOpacity>
+          <MenuItem label="Уведомления" icon="notifications-outline" onPress={() => navigation.navigate("Notifications")} />
         </View>
 
-        <Text style={styles.version}>Lentik v1.0</Text>
-      </ScrollView>
-
-      <AccessibleModal visible={showFamilyModal} onRequestClose={() => setShowFamilyModal(false)} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Выберите семью</Text>
-            {allFamilies.map((fam) => {
-              const active = fam.family_id === currentFamily?.family_id;
-              return (
-                <TouchableOpacity
-                  key={fam.family_id}
-                  style={[styles.famRow, active && styles.famRowActive]}
-                  onPress={() => handleSwitchFamily(fam)}
-                  activeOpacity={0.75}
-                >
-                  <Ionicons
-                    name="home"
-                    size={24}
-                    color={active ? colors.white : colors.primary}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.famName, active && { color: colors.white }]}>
-                      {fam.family_name}
-                    </Text>
-                    <Text style={[styles.famRole, active && { color: colors.primaryLight }]}>
-                      {roleLabel(fam.role)}
-                    </Text>
-                  </View>
-                  {active && (
-                    <Ionicons name="checkmark-circle" size={24} color={colors.white} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-            <TouchableOpacity
-              style={styles.modalClose}
-              onPress={() => setShowFamilyModal(false)}
-            >
-              <Text style={styles.modalCloseText}>Закрыть</Text>
-            </TouchableOpacity>
+        <View style={ui.field}>
+          <Text accessibilityRole="header" style={ui.title}>{detail?.name ?? currentFamily?.family_name}</Text>
+          <View style={styles.group}>
+            <MenuItem label="Семейное древо" icon="git-network-outline" onPress={() => navigation.navigate("Tree")} />
+            <MenuItem label="Достижения" icon="trophy-outline" onPress={() => navigation.navigate("Achievements")} />
+            <MenuItem label="Настройки семьи" icon="settings-outline" onPress={() => navigation.navigate("FamilySettings")} />
+            {!!rights && allowed(rights, familyPermission.manage) &&
+              <MenuItem label="Боты семьи" icon="extension-puzzle-outline" onPress={() => navigation.navigate("Bots")} />}
+            <MenuItem label="Выбрать семью" icon="swap-horizontal-outline" onPress={() => void clearFamily()} />
           </View>
         </View>
-      </AccessibleModal>
+
+        {failed ? (
+          <View style={ui.row}>
+            <Text accessibilityRole="alert" style={ui.error}>Не удалось загрузить участников</Text>
+            <ActionButton label="Повторить" onPress={reload} />
+          </View>
+        ) : detail ? (
+          <View style={ui.field}>
+            <Text accessibilityRole="header" style={ui.title}>Участники ({detail.members.length})</Text>
+            <View style={styles.group}>
+              {detail.members.map(m => (
+                <TouchableOpacity key={m.user_id} accessibilityRole="button" style={styles.item}
+                  onPress={() => m.user_id === user?.id ? navigation.navigate("Account") : setSelectedId(m.user_id)}>
+                  <UserAvatar name={m.display_name} url={m.avatar_url} size={42} />
+                  <View style={styles.copy}>
+                    <Text style={ui.label}>{m.display_name}</Text>
+                    <Text style={ui.text}>
+                      {roleLabel(m)} · {m.user_id === user?.id ? "Вы" : m.is_online ? "В сети" : "Не в сети"}
+                    </Text>
+                  </View>
+                  {m.user_id !== user?.id && (
+                    <View style={[styles.onlineDot, { backgroundColor: m.is_online ? colors.online : colors.offline }]} />
+                  )}
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        ) : <ActivityIndicator color={colors.primary} />}
+
+        {user?.is_developer && <MenuItem label="Администрирование" icon="construct-outline" onPress={() => navigation.navigate("Admin")} />}
+        <ActionButton danger label="Выйти из аккаунта"
+          onPress={() => Alert.alert("Выйти из аккаунта?", "Для возвращения понадобится PIN-код.", [
+            { text: "Отмена", style: "cancel" },
+            { text: "Выйти", style: "destructive", onPress: () => void logout() },
+          ])} />
+      </ScrollView>
+      {selected && currentFamily && <MemberProfile familyId={currentFamily.family_id} member={selected} onClose={() => setSelectedId(undefined)} />}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { paddingBottom: spacing.xl },
-  avatarSection: {
-    alignItems: "center",
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.lg,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  avatar: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: spacing.md,
-  },
-  avatarText: { fontSize: fontSize["3xl"], fontWeight: "800", color: colors.white },
-  displayName: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
-  username: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
-  bio: {
-    fontSize: fontSize.base,
-    color: colors.textMuted,
-    marginTop: spacing.sm,
-    textAlign: "center",
-    paddingHorizontal: spacing.xl,
-    lineHeight: 24,
-  },
-  section: { paddingHorizontal: spacing.md, marginTop: spacing.lg },
-  sectionTitle: {
-    fontSize: fontSize.base,
-    fontWeight: "700",
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
-    paddingHorizontal: spacing.sm,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-  },
-  cardRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  cardContent: { flex: 1 },
-  cardLabel: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
-  cardSub: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
-  membersList: {
-    marginTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.md,
-  },
-  membersTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: "700",
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
-  },
-  memberRow: { flexDirection: "row", alignItems: "center", paddingVertical: spacing.sm, gap: spacing.sm },
-  memberAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: colors.surfaceWarm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  memberAvatarText: { fontSize: fontSize.base, fontWeight: "700", color: colors.primary },
-  memberInfo: { flex: 1 },
-  memberName: { fontSize: fontSize.base, fontWeight: "600", color: colors.text },
-  memberRole: { fontSize: fontSize.xs, color: colors.textSecondary },
+const styles = themedStyles(() => StyleSheet.create({
+  list: { padding: spacing.md, gap: spacing.lg },
+  group: { backgroundColor: colors.border, gap: 1, borderRadius: radius.md, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
+  item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: colors.surface, padding: 12, minHeight: touchMin },
+  copy: { flex: 1 },
+  center: { alignItems: "center", gap: spacing.sm },
   onlineDot: { width: 10, height: 10, borderRadius: 5 },
-  actionBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    minHeight: buttonH,
-    marginBottom: spacing.sm,
-    gap: spacing.md,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.07,
-    shadowRadius: 2,
-  },
-  actionText: { flex: 1, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
-  logoutBtn: { borderWidth: 1.5, borderColor: colors.error + "40", backgroundColor: colors.surface },
-  version: { textAlign: "center", fontSize: fontSize.xs, color: colors.textMuted, marginTop: spacing.xl },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
-  modalBox: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: spacing.xl,
-    paddingBottom: 40,
-  },
-  modalTitle: { fontSize: fontSize.xl, fontWeight: "700", color: colors.text, marginBottom: spacing.lg },
-  famRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.surfaceWarm,
-  },
-  famRowActive: { backgroundColor: colors.primary },
-  famName: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
-  famRole: { fontSize: fontSize.sm, color: colors.textSecondary },
-  modalClose: {
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: colors.border,
-    marginTop: spacing.sm,
-  },
-  modalCloseText: { fontSize: fontSize.base, fontWeight: "600", color: colors.textSecondary },
-});
+}));

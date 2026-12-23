@@ -45,66 +45,33 @@ function NoteCard({
   const preview = plain.length > 160 ? `${plain.slice(0, 160)}…` : plain;
 
   return (
-    <div
-      className="group rounded-[var(--radius-lg)] border p-4 transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] hover:shadow-[var(--shadow-md)] cursor-pointer text-left"
-      style={{ background: "var(--bg-surface)", borderColor: "var(--border-glass)" }}
-      data-testid={`note-card-${note.id}`}
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(note)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen(note);
-        }
-      }}
-      aria-label={`Открыть заметку «${note.title}»`}
+    <article
+      className="flex min-w-0 flex-col rounded-[var(--radius-lg)] border border-[color:var(--border-glass)] bg-[var(--bg-surface)] p-4"
     >
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="font-semibold text-ink-900 text-[0.97rem] leading-snug break-words min-w-0 flex-1">
-          {note.title}
-        </h3>
-        {canModify && (
-          <div className="flex items-center gap-1 shrink-0 transition">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit(note);
-              }}
-              className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-              title="Редактировать"
-              data-testid={`note-edit-${note.id}`}
-            >
-              <Pencil className="w-3.5 h-3.5" strokeWidth={2.2} />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(note.id);
-              }}
-              className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
-              title="Удалить"
-              data-testid={`note-delete-${note.id}`}
-            >
-              <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {preview && (
-        <p className="mt-2 text-sm text-ink-600 font-body leading-relaxed break-words line-clamp-4">
-          {preview}
-        </p>
+      <button
+        type="button"
+        className="flex-1 text-left [overflow-wrap:anywhere]"
+        data-testid={`note-card-${note.id}`}
+        onClick={() => onOpen(note)}
+        aria-label={`Открыть заметку «${note.title}»`}
+      >
+        <span className="block font-semibold text-ink-900">{note.title}</span>
+        {preview && <span className="mt-2 line-clamp-4 text-ink-700">{preview}</span>}
+        <span className="mt-3 block text-sm text-[color:var(--text-secondary)]">{formatDate(note.updated_at)}</span>
+      </button>
+      {canModify && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={() => onEdit(note)}
+            data-testid={`note-edit-${note.id}`}>
+            <Pencil size={16} aria-hidden /> Изменить
+          </button>
+          <button type="button" className="ui-btn ui-btn-danger" onClick={() => onDelete(note.id)}
+            data-testid={`note-delete-${note.id}`}>
+            <Trash2 size={16} aria-hidden /> Удалить
+          </button>
+        </div>
       )}
-
-      <p className="mt-3 text-[11px] text-ink-400 font-body">
-        {formatDate(note.updated_at)}
-      </p>
-    </div>
+    </article>
   );
 }
 
@@ -127,6 +94,7 @@ export default function NotesView({
   const [tab, setTab] = useState<"personal" | "family">("personal");
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<ModalMode>("create");
@@ -145,8 +113,9 @@ export default function NotesView({
     try {
       const data = await getNotes(familyId);
       setNotes(data);
-    } catch (e) {
-      console.error("getNotes failed", e);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -270,6 +239,7 @@ export default function NotesView({
         <button
           type="button"
           onClick={openCreate}
+          disabled={loading}
           className="ui-btn ui-btn-primary inline-flex items-center gap-1.5 shrink-0"
           data-testid="note-create-btn"
         >
@@ -279,9 +249,15 @@ export default function NotesView({
       </div>
 
       <div className="px-5 pb-5">
+        {!loading && failed && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить все заметки.</p>
+            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
+          </div>
+        )}
         {loading ? (
           <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
-        ) : displayed.length === 0 ? (
+        ) : !failed && displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <p className="text-ink-800 font-semibold font-display text-base">
               {tab === "personal" ? "Личных заметок нет" : "Семейных заметок нет"}
@@ -318,9 +294,9 @@ export default function NotesView({
               <p className="text-sm text-ink-400 font-body">Заметка пустая</p>
             )}
 
-            <div className="flex items-center justify-between gap-3 mt-5 pt-4 border-t"
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-5 pt-4 border-t"
               style={{ borderColor: "var(--border-warm-dim)" }}>
-              <p className="text-[11px] text-ink-400 font-body">
+              <p className="text-sm text-ink-600 font-body">
                 {formatDate(viewingNote.updated_at)}
               </p>
               {(viewingNote.author_id === meId || canManageOthers) && (
@@ -377,7 +353,7 @@ export default function NotesView({
             <input
               id="note-title"
               required
-              className="input-field"
+              className="glass-input w-full min-w-0"
               placeholder="Например, Список покупок"
               value={formTitle}
               onChange={(e) => setFormTitle(e.target.value)}
@@ -389,14 +365,14 @@ export default function NotesView({
             <label className="block text-sm font-semibold" htmlFor="note-content">Содержание (необязательно)</label>
             <textarea
               id="note-content"
-              className="input-field min-h-[160px] resize-none"
+              className="glass-input w-full min-w-0 min-h-[160px] resize-none"
               value={formContent}
               onChange={(e) => setFormContent(e.target.value)}
               maxLength={50000}
               data-testid="note-form-content"
             />
 
-            <fieldset>
+            {(!editingNote || editingNote.author_id === meId) && <fieldset>
               <legend className="text-sm font-semibold">Кому видно</legend>
               <div className="flex flex-wrap gap-x-4">
                 {[true, false].map((personal) => (
@@ -412,7 +388,7 @@ export default function NotesView({
                   </label>
                 ))}
               </div>
-            </fieldset>
+            </fieldset>}
           </form>
         </Modal>
       )}

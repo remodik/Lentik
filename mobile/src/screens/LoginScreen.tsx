@@ -15,7 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../context/AuthContext";
 import { apiErrorMessage } from "../api/errors";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
+import { themedStyles, colors, fontSize, spacing, radius, buttonH } from "../theme";
 import { isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
@@ -59,7 +59,7 @@ export default function LoginScreen({ navigation }: Props) {
         await verifyLogin(challengeToken, code.trim());
         backToPin();
       } else {
-        const challenge = await login(username.trim().toLowerCase(), pin);
+        const challenge = await login(username.trim(), pin);
         setPin("");
         if (challenge) setChallengeToken(challenge.challenge_token);
       }
@@ -131,6 +131,7 @@ export default function LoginScreen({ navigation }: Props) {
                 value={username}
                 onChangeText={setUsername}
                 placeholder="Введите логин"
+                accessibilityHint="Введите логин с теми же заглавными буквами, что и при регистрации"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -180,7 +181,7 @@ export default function LoginScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   scroll: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
   header: { alignItems: "center", marginTop: spacing.xl, marginBottom: spacing.xl },
@@ -193,7 +194,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: spacing.sm,
   },
-  logoIcon: { fontSize: 44, fontWeight: "800", color: colors.white },
+  logoIcon: { fontSize: 44, fontWeight: "800", color: colors.onPrimary },
   logoText: { fontSize: fontSize["3xl"], fontWeight: "800", color: colors.primary },
   subtitle: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
   label: {
@@ -232,7 +233,7 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   btnDisabled: { opacity: 0.6 },
-  btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.white, letterSpacing: 0.5 },
+  btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onPrimary, letterSpacing: 0.5 },
   registerLink: { marginTop: spacing.lg, alignItems: "center", paddingVertical: spacing.md },
   registerText: { fontSize: fontSize.base, color: colors.primary, fontWeight: "500" },
-});
+}));

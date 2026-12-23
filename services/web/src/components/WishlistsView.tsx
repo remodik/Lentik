@@ -8,8 +8,8 @@ import {
   type ShoppingItem, type ShoppingList, type ShoppingTitle, type Wish, type WishInput,
 } from "@/lib/api";
 
-const card = "glass rounded-[var(--radius-xl)] p-4";
-const field = "glass-input w-full";
+const card = "glass min-w-0 [overflow-wrap:anywhere] rounded-[var(--radius-xl)] p-4";
+const field = "glass-input min-w-0 w-full";
 const muted = "text-sm text-[color:var(--text-secondary)]";
 const priorities: Record<GiftPriority, string> = {
   low: "Низкий", normal: "Обычный", high: "Высокий",
@@ -74,7 +74,7 @@ function Choice({ selected, children, onClick }: {
   selected: boolean; children: ReactNode; onClick: () => void;
 }) {
   return (
-    <button type="button" className={`ui-btn ${selected ? "ui-btn-primary" : "ui-btn-subtle"}`}
+    <button type="button" className={`ui-btn max-w-full [overflow-wrap:anywhere] ${selected ? "ui-btn-primary" : "ui-btn-subtle"}`}
       aria-pressed={selected} onClick={onClick}>{children}</button>
   );
 }
@@ -95,7 +95,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
   const [confirming, setConfirming] = useState(false);
   return (
     <Modal title={title} onClose={() => { if (!actions.busy) onClose(); }} closeOnBackdrop={!actions.busy}>
-      <form className="grid gap-3" onSubmit={(event) => {
+      <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (actions.busy || confirming) return;
         const data = new FormData(event.currentTarget);
@@ -124,7 +124,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
 }
 
 function TitleField({ value }: { value?: string }) {
-  return <label className="grid gap-1">
+  return <label className="grid min-w-0 grid-cols-1 gap-1">
     Название
     <input className={field} name="title" defaultValue={value} required pattern={String.raw`.*\S.*`} maxLength={200} />
   </label>;
@@ -158,16 +158,20 @@ function Gifts({ familyId, meId, memberId, memberName }: {
   }
 
   return (
-    <section className="grid gap-3" aria-label="Подарки">
-      {own && <div><button className="ui-btn ui-btn-primary" onClick={() => openEditor()}>Добавить желание</button></div>}
+    <section className="grid min-w-0 grid-cols-1 gap-3" aria-label="Подарки">
+      {own ? (
+        <div><button className="ui-btn ui-btn-primary" onClick={() => openEditor()}>Добавить желание</button></div>
+      ) : (
+        <p className={muted}>Забронируйте подарок, чтобы другие не купили такой же. Получатель не увидит бронь.</p>
+      )}
       <Feedback error={error || (!editor ? actions.error : "")} loading={!wishes} />
-      {wishes?.length === 0 && <p className={muted}>В этом вишлисте пока нет подарков.</p>}
+      {wishes?.length === 0 && <p className={muted}>В списке желаний пока пусто.</p>}
       {wishes?.map((wish) => {
         const reservedByMe = wish.reserved_by_user_id === meId;
         return (
           <article key={wish.id} className={card}>
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 break-words">
+              <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
                 <h3 className="font-semibold">{wish.title}</h3>
                 <p className={muted}>
                   Приоритет · {priorities[wish.priority]}
@@ -185,7 +189,7 @@ function Gifts({ familyId, meId, memberId, memberName }: {
             {(wish.is_received || wish.is_reserved || !own) && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {wish.is_received && <span className="ui-chip">Получен</span>}
-                {wish.is_reserved && <span className="ui-chip">Забронировано · {memberName(wish.reserved_by_user_id)}</span>}
+                {wish.is_reserved && <span className="text-sm font-semibold">Забронировано · {memberName(wish.reserved_by_user_id)}</span>}
                 {!own && (reservedByMe || (!wish.is_received && !wish.is_reserved)) && (
                   <button className="ui-btn ui-btn-subtle" disabled={actions.busy}
                     onClick={() => void actions.run(() => wishlistApi.reserve(familyId, wish.id, !reservedByMe))}>
@@ -203,24 +207,24 @@ function Gifts({ familyId, meId, memberId, memberName }: {
           onSubmit={(data) => wishlistApi.save(familyId, edited?.id, readWish(data))}
           onDelete={edited && (() => wishlistApi.remove(familyId, edited.id))}>
           <TitleField value={edited?.title} />
-          <label className="grid gap-1">Ссылка
+          <label className="grid min-w-0 grid-cols-1 gap-1">Ссылка
             <input className={field} type="url" name="url" maxLength={2083} defaultValue={edited?.url ?? ""} />
           </label>
-          <label className="grid gap-1">Примерная цена
+          <label className="grid min-w-0 grid-cols-1 gap-1">Примерная цена
             <input className={field} type="number" name="price_estimate" min="0" max="9999999999.99"
               step="0.01" defaultValue={edited?.price_estimate ?? ""} />
           </label>
-          <label className="grid gap-1">Комментарий
+          <label className="grid min-w-0 grid-cols-1 gap-1">Комментарий
             <textarea className={field} name="comment" rows={3} maxLength={2000}
               defaultValue={edited?.comment ?? ""} />
           </label>
-          <label className="grid gap-1">Приоритет
+          <label className="grid min-w-0 grid-cols-1 gap-1">Приоритет
             <select className={field} name="priority" defaultValue={edited?.priority ?? "normal"}>
               {Object.entries(priorities).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
-          <label className="flex items-center gap-2">
-            <input className="accent-[var(--accent)]" type="checkbox" name="is_received"
+          <label className="flex min-h-11 cursor-pointer items-center gap-2">
+            <input className="h-6 w-6 shrink-0 accent-[var(--accent)]" type="checkbox" name="is_received"
               defaultChecked={edited?.is_received} /> Подарок получен
           </label>
         </Editor>
@@ -273,26 +277,26 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
   }
 
   return (
-    <section className="grid gap-3" aria-label="Пункты списка">
+    <section className="grid min-w-0 grid-cols-1 gap-3" aria-label="Пункты списка">
       <div><button className="ui-btn ui-btn-primary" disabled={actions.busy} onClick={() => openEditor()}>Добавить пункт</button></div>
       <Feedback error={error || (!editor ? actions.error : "")} loading={!items} />
       {items?.length === 0 && <p className={muted}>В списке пока нет покупок.</p>}
       {items && items.length > 0 && (
-        <ul className="grid gap-2">
+        <ul className="grid min-w-0 grid-cols-1 gap-2">
           {items.map((item) => {
             const checked = pendingPurchase?.id === item.id ? pendingPurchase.checked : item.is_purchased;
             return (
               <li key={item.id} className={`${card} flex flex-wrap items-center justify-between gap-2`}>
-                <div className="min-w-0 break-words">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" className="accent-[var(--accent)]" checked={checked}
+                <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                    <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--accent)]" checked={checked}
                       disabled={actions.busy} onChange={(event) => {
                         void changePurchase(item.id, event.currentTarget.checked);
                       }} />
-                    <span className={checked ? "line-through" : undefined}>{item.title}</span>
+                    <span className={`min-w-0 [overflow-wrap:anywhere] ${checked ? "line-through" : ""}`}>{item.title}</span>
                   </label>
-                  <p className={muted}>Добавление · {memberName(item.added_by_user_id)}
-                    {checked && item.is_purchased && ` · Покупка · ${memberName(item.purchased_by_user_id)}`}
+                  <p className={muted}>Добавлено · {memberName(item.added_by_user_id)}
+                    {checked && item.is_purchased && ` · Куплено · ${memberName(item.purchased_by_user_id)}`}
                   </p>
                 </div>
                 <button className="ui-btn ui-btn-subtle" disabled={actions.busy} onClick={() => openEditor(item)}>Изменить</button>
@@ -322,10 +326,12 @@ function Shopping({ familyId, revision, memberName }: {
   const edited = editor?.entry;
 
   return (
-    <section className="grid gap-4" aria-label="Общие списки покупок">
+    <section className="grid min-w-0 grid-cols-1 gap-4" aria-label="Общие списки покупок">
       <div className="flex flex-wrap items-end gap-2">
-        {selected && (
-          <label className="grid gap-1">
+        {selected && lists?.length === 1 ? (
+          <h2 className="w-full font-semibold [overflow-wrap:anywhere]">{selected.title}</h2>
+        ) : selected && (
+          <label className="grid min-w-0 max-w-full grid-cols-1 gap-1">
             Список покупок
             <select className={field} value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>
               {lists?.map((list) => <option key={list.id} value={list.id}>{list.title}</option>)}
@@ -333,7 +339,7 @@ function Shopping({ familyId, revision, memberName }: {
           </label>
         )}
         <button className="ui-btn ui-btn-subtle" onClick={() => openEditor()}>Новый список</button>
-        {selected && <button className="ui-btn ui-btn-subtle" onClick={() => openEditor(selected)}>Настройки списка</button>}
+        {selected && <button className="ui-btn ui-btn-subtle" onClick={() => openEditor(selected)}>Изменить список</button>}
       </div>
       <Feedback error={error || (!editor ? actions.error : "")} loading={!lists} />
       {lists?.length === 0 && <p className={muted}>Общих списков покупок пока нет.</p>}
@@ -361,15 +367,15 @@ export default function WishlistsView({ familyId, meId, members, shoppingRevisio
 
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6">
-      <div className="mx-auto grid max-w-3xl gap-4 text-[color:var(--text-primary)]">
+      <div className="mx-auto grid grid-cols-1 max-w-3xl gap-4 text-[color:var(--text-primary)]">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Раздел">
-          <Choice selected={tab === "wishes"} onClick={() => setTab("wishes")}>Вишлисты семьи</Choice>
+          <Choice selected={tab === "wishes"} onClick={() => setTab("wishes")}>Подарки</Choice>
           <Choice selected={tab === "shopping"} onClick={() => setTab("shopping")}>Списки покупок</Choice>
         </div>
         {tab === "wishes" ? (
           <>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Вишлисты участников">
-              <Choice selected={memberId === meId} onClick={() => setSelectedId(meId)}>Мой вишлист</Choice>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Списки желаний">
+              <Choice selected={memberId === meId} onClick={() => setSelectedId(meId)}>Мои желания</Choice>
               {members.filter((member) => member.user_id !== meId).map((member) => (
                 <Choice key={member.user_id} selected={memberId === member.user_id}
                   onClick={() => setSelectedId(member.user_id)}>{member.display_name}</Choice>

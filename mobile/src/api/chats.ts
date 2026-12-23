@@ -2,8 +2,8 @@ import client from "./client";
 import type { Chat, Message } from "./types";
 
 // GET /families/:familyId/chats — список чатов
-export const listChats = (familyId: string) =>
-  client.get<Chat[]>(`/families/${familyId}/chats`);
+export const listChats = (familyId: string, signal?: AbortSignal) =>
+  client.get<Chat[]>(`/families/${familyId}/chats`, { signal });
 
 // GET /families/:familyId/chats/:chatId/messages — сообщения
 export const getMessages = (
@@ -21,9 +21,9 @@ export const getMessages = (
 };
 
 // POST /families/:familyId/chats/:chatId/messages — отправить сообщение
-export const sendMessage = (familyId: string, chatId: string, text: string) =>
+export const sendMessage = (familyId: string, chatId: string, text: string, replyTo?: string) =>
   client.post<Message>(`/families/${familyId}/chats/${chatId}/messages`, {
-    text,
+    text, reply_to_id: replyTo,
   });
 
 // POST .../messages/read — отметить как прочитанные

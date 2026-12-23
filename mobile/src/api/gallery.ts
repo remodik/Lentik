@@ -29,5 +29,5 @@ export const uploadToGallery = (
 };
 
 // DELETE /families/:familyId/gallery/:itemId
-export const deleteGalleryItem = (familyId: string, itemId: string) =>
-  client.delete(`/families/${familyId}/gallery/${itemId}`);
+export const deleteGalleryItem = (familyId: string, itemId: string, signal?: AbortSignal) =>
+  client.delete(`/families/${familyId}/gallery/${itemId}`, { signal });

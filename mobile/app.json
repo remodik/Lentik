@@ -3,7 +3,7 @@
     "name": "Lentik",
     "slug": "lentik",
     "owner": "remodiks-team",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFF8F0",
@@ -11,6 +11,7 @@
     "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": false,
+      "infoPlist": { "NSMicrophoneUsageDescription": "Для голосовых звонков и голосовых сообщений семье" },
       "bundleIdentifier": "com.lentik.app"
     },
     "android": {
@@ -18,8 +19,12 @@
         "backgroundColor": "#FFF8F0"
       },
       "package": "com.lentik.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "permissions": [
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "ACCESS_NETWORK_STATE",
+        "VIBRATE",
         "CAMERA",
         "INTERNET",
         "READ_MEDIA_IMAGES",
@@ -39,6 +44,7 @@
         }
       ],
       "expo-secure-store",
+      "./plugins/withAndroidCalls",
       ["expo-notifications", { "defaultChannel": "lentik" }],
       ["expo-build-properties", { "android": { "minSdkVersion": 33, "targetSdkVersion": 34 } }]
     ]

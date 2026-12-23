@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronRight } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -46,53 +46,149 @@ export type ContextMenuEntry =
   | ContextMenuCheck
   | ContextMenuSubmenu;
 
-function isItem(e: ContextMenuEntry): e is ContextMenuItem {
-  return (!e.type || e.type === "item") && !(e as ContextMenuItem).disabled;
+type MenuSize = {
+  x: number;
+  y: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  width: number;
+  height: number;
+  margin: number;
+  rowTop: number;
+  submenuHeight: number;
+};
+
+export function menuPlacement({
+  x, y, viewportWidth, viewportHeight, width, height, margin, rowTop, submenuHeight,
+}: MenuSize) {
+  const left = Math.max(margin, Math.min(x, viewportWidth - margin - width));
+  const top = Math.max(margin, Math.min(y, viewportHeight - margin - height));
+  const side = left + 2 * width <= viewportWidth - margin ? "right"
+    : left - width >= margin ? "left" : "inside";
+  const submenuTop = Math.max(margin - top, Math.min(rowTop, viewportHeight - top - margin - submenuHeight));
+  return { left, top, side, submenuTop };
 }
 
-const SUBMENU_WIDTH = 230;
 const SUBMENU_CLOSE_DELAY = 160;
+const panelClass = [
+  "w-64 max-w-[calc(100vw-var(--space-8))] max-h-[calc(100dvh-var(--space-8))]",
+  "overflow-y-auto overscroll-contain sidebar-scroll rounded-[var(--radius-lg)]",
+  "border border-[color:var(--border-glass-strong)] bg-[var(--bg-page)] bg-[image:linear-gradient(var(--bg-elevated),var(--bg-elevated))]",
+  "backdrop-blur-2xl p-[var(--space-4)] shadow-[var(--shadow-float)]",
+].join(" ");
+const rowClass = [
+  "w-full flex items-center min-h-11 gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)]",
+  "rounded-[var(--radius-md)] text-base sm:text-sm font-body text-left",
+  "transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] disabled:opacity-60 disabled:cursor-not-allowed",
+].join(" ");
+const regularRow = `${rowClass} text-ink-700 hover:bg-[var(--bg-surface-strong)]`;
+const labelClass = "min-w-0 flex-1 [overflow-wrap:anywhere]";
 
-/**
- * Генерик-рендерер контекстного меню. Позиционируется по
- * координатам курсора, закрывается по клику-вне/Esc/скроллу. Поддерживает
- * клавиатурную навигацию ↑/↓/Enter, подменю и чекбокс-пункты.
- */
-export default function ContextMenu({
-  x,
-  y,
-  entries,
-  onClose,
-}: {
+function focusFirst(panel: HTMLElement | null) {
+  if (!panel) return;
+  (panel.querySelector<HTMLElement>("button:enabled:not([data-back])") ?? panel).focus();
+}
+
+function moveFocus(panel: HTMLElement, key: string) {
+  const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>("button:enabled"));
+  if (!buttons.length) return;
+  const index = buttons.findIndex((button) => button === document.activeElement);
+  const last = buttons.length - 1;
+  const next = key === "Home" ? 0 : key === "End" ? last
+    : key === "ArrowUp" ? (index <= 0 ? last : index - 1)
+    : (index + 1) % buttons.length;
+  buttons[next].focus();
+}
+
+type MenuProps = {
   x: number;
   y: number;
   entries: ContextMenuEntry[];
   onClose: () => void;
-}) {
+};
+
+export default function ContextMenu(props: MenuProps) {
+  // Провайдер создаёт новый список при каждом открытии. Даже при повторном
+  // ПКМ до конца анимации старые галочки и таймеры относятся к прежнему меню.
+  const [menu, setMenu] = useState({ entries: props.entries, id: 0 });
+  if (menu.entries !== props.entries) setMenu({ entries: props.entries, id: menu.id + 1 });
+  return <MenuPanel key={menu.id} {...props} />;
+}
+
+function MenuPanel({ x, y, entries, onClose }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<number>(-1);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLElement | null>(null);
+  const returnTarget = useRef<HTMLElement | null>(null);
+  const [placement, setPlacement] = useState({ left: x, top: y, side: "inside", submenuTop: 0 });
   const [closing, setClosing] = useState(false);
-
-  // Открытое подменю: индекс записи + вертикальное смещение строки в меню.
-  const [openSub, setOpenSub] = useState<{ index: number; rowTop: number } | null>(null);
+  const [openSub, setOpenSub] = useState<{ index: number; hover: boolean } | null>(null);
   const subCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeEntry = openSub && entries[openSub.index];
+  const submenu = activeEntry?.type === "submenu" ? activeEntry : null;
+  const inside = placement.side === "inside";
 
-  // Оптимистичные значения галочек (ключ — "i" или "i-j" для подменю) и
-  // защита от повторного клика, пока onToggle в полёте.
+  // Повторный клик блокируем до завершения запроса.
   const [checkOverrides, setCheckOverrides] = useState<Record<string, boolean>>({});
   const pendingChecks = useRef<Set<string>>(new Set());
 
-  const actionableIdx = useMemo(
-    () => entries.map((e, i) => (isItem(e) ? i : -1)).filter((i) => i >= 0),
-    [entries],
-  );
+  // Обе панели одной ширины. Если по сторонам нет места, показываем
+  // подменю на месте основной панели, сохраняя её прокрутку для возврата.
+  useLayoutEffect(() => {
+    const root = ref.current;
+    const main = mainRef.current;
+    const sub = subRef.current;
+    if (!root || !main) return;
+
+    const measure = () => {
+      const trigger = main.querySelector<HTMLElement>('[aria-expanded="true"]');
+      setPlacement(menuPlacement({
+        x, y, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+        width: root.offsetWidth, height: root.offsetHeight,
+        margin: parseFloat(getComputedStyle(main).paddingLeft),
+        rowTop: (trigger?.offsetTop ?? 0) - main.scrollTop,
+        submenuHeight: sub?.offsetHeight ?? 0,
+      }));
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    if (sub) observer.observe(sub);
+    window.addEventListener("resize", measure);
+    main.addEventListener("scroll", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      main.removeEventListener("scroll", measure);
+    };
+  }, [x, y, openSub, inside]);
+
+  useLayoutEffect(() => {
+    if (document.activeElement instanceof HTMLElement && !ref.current?.contains(document.activeElement)) {
+      previous.current = document.activeElement;
+    }
+    focusFirst(mainRef.current);
+  }, [entries]);
+
+  useLayoutEffect(() => {
+    if (openSub && (!openSub.hover || inside)) focusFirst(subRef.current);
+    if (!openSub && returnTarget.current) {
+      returnTarget.current.focus();
+      returnTarget.current = null;
+    }
+  }, [openSub, inside]);
 
   const handleClose = useCallback(() => {
-    if (closing) return;
+    if (ref.current?.contains(document.activeElement)) previous.current?.focus({ preventScroll: true });
     setClosing(true);
-    setTimeout(() => {
-      onClose();
-    }, 120);
+  }, []);
+
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(onClose, 120);
+    return () => clearTimeout(timer);
   }, [closing, onClose]);
 
   const cancelSubClose = useCallback(() => {
@@ -102,10 +198,14 @@ export default function ContextMenu({
     }
   }, []);
 
-  const scheduleSubClose = useCallback(() => {
+  function scheduleSubClose() {
+    if (!openSub?.hover) return;
     cancelSubClose();
-    subCloseTimer.current = setTimeout(() => setOpenSub(null), SUBMENU_CLOSE_DELAY);
-  }, [cancelSubClose]);
+    subCloseTimer.current = setTimeout(() => {
+      if (subRef.current?.contains(document.activeElement)) backToMain();
+      else setOpenSub(null);
+    }, SUBMENU_CLOSE_DELAY);
+  }
 
   useEffect(() => () => cancelSubClose(), [cancelSubClose]);
 
@@ -119,42 +219,47 @@ export default function ContextMenu({
       if (ref.current?.contains(e.target as Node)) return;
       handleClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (openSub) {
-          setOpenSub(null);
-          return;
-        }
-        handleClose();
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        if (actionableIdx.length === 0) return;
-        const pos = actionableIdx.indexOf(active);
-        const next =
-          e.key === "ArrowDown"
-            ? actionableIdx[(pos + 1 + actionableIdx.length) % actionableIdx.length]
-            : actionableIdx[(pos - 1 + actionableIdx.length) % actionableIdx.length];
-        setActive(next);
-      }
-      if (e.key === "Enter" && active >= 0) {
-        const entry = entries[active];
-        if (entry && isItem(entry)) {
-          entry.onClick();
-          handleClose();
-        }
-      }
-    };
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("keydown", onKey);
+    // При открытии у края экрана браузер может ещё прокручивать список
+    // к кнопке «Действия». Это событие относится к открытию самого меню.
+    const frame = requestAnimationFrame(() => window.addEventListener("scroll", onScroll, true));
     return () => {
+      cancelAnimationFrame(frame);
       document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("keydown", onKey);
     };
-  }, [handleClose, active, actionableIdx, entries, openSub]);
+  }, [handleClose]);
+
+  function backToMain() {
+    cancelSubClose();
+    returnTarget.current = mainRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]') ?? null;
+    setOpenSub(null);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { key } = event;
+    const target = event.target as HTMLElement;
+    const panel = target.closest<HTMLElement>('[role="menu"]');
+    if (!panel) return;
+    if (key === "Tab") {
+      handleClose();
+      return;
+    }
+    if (key === "Escape" || (key === "ArrowLeft" && submenu)) {
+      if (submenu) backToMain();
+      else handleClose();
+    } else if (key === "ArrowRight" && target.getAttribute("aria-haspopup") === "menu") {
+      target.click();
+    } else if (["Home", "End", "ArrowUp", "ArrowDown"].includes(key)) {
+      if (panel === mainRef.current) setOpenSub(null);
+      moveFocus(panel, key);
+    } else {
+      // Enter и пробел активируют сфокусированную кнопку штатно.
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
 
   function toggleCheck(key: string, entry: ContextMenuCheck) {
     if (entry.disabled || pendingChecks.current.has(key)) return;
@@ -183,7 +288,8 @@ export default function ContextMenu({
         aria-checked={checked}
         disabled={entry.disabled}
         onClick={() => toggleCheck(key, entry)}
-        className="w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] disabled:opacity-40 disabled:cursor-not-allowed"
+        tabIndex={-1}
+        className={regularRow}
       >
         {entry.color && (
           <span
@@ -192,17 +298,17 @@ export default function ContextMenu({
             aria-hidden
           />
         )}
-        <span className="truncate flex-1">
+        <span className={labelClass}>
           {entry.label}
           {entry.hint && (
-            <span className="block text-[10px] text-ink-400 leading-tight">{entry.hint}</span>
+            <span className="block text-sm text-ink-400 leading-tight">{entry.hint}</span>
           )}
         </span>
         <span
           className={`w-4 h-4 shrink-0 rounded-[var(--radius-xs)] border grid place-items-center transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] ${
             checked
               ? "bg-ink-900 border-ink-900 text-ink-100"
-              : "border-[color:var(--border-glass-strong)] text-transparent"
+              : "border-[color:var(--text-secondary)] text-transparent"
           }`}
           aria-hidden
         >
@@ -215,14 +321,13 @@ export default function ContextMenu({
   function renderLeaf(
     entry: ContextMenuItem | ContextMenuCheck | ContextMenuSeparator | ContextMenuLabel,
     key: string,
-    index?: number,
   ) {
     if (entry.type === "separator") {
       return <div key={key} className="my-1 h-px bg-[color:var(--border-glass)]" />;
     }
     if (entry.type === "label") {
       return (
-        <p key={key} className="px-3 py-1 text-[11px] uppercase tracking-wider text-ink-400 font-body">
+        <p key={key} className="px-3 py-1 text-sm uppercase tracking-wider text-ink-400 font-body">
           {entry.label}
         </p>
       );
@@ -237,110 +342,88 @@ export default function ContextMenu({
         type="button"
         role="menuitem"
         disabled={entry.disabled}
-        onMouseEnter={() => setActive(index ?? -1)}
+        tabIndex={-1}
         onClick={() => {
           if (entry.disabled) return;
-          entry.onClick();
           handleClose();
+          entry.onClick();
         }}
-        className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left disabled:opacity-40 disabled:cursor-not-allowed ${
-          entry.danger
-            ? "text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]"
-            : "text-ink-700 hover:bg-[var(--bg-surface-strong)]"
-        } ${active === index && !entry.disabled ? (entry.danger ? "bg-[var(--danger-bg-soft)]" : "bg-[var(--bg-surface-strong)]") : ""}`}
+        className={entry.danger
+          ? `${rowClass} text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)]`
+          : regularRow}
       >
         {Icon && <Icon className="w-4 h-4 shrink-0" strokeWidth={2.1} />}
-        <span className="truncate">{entry.label}</span>
+        <span className={labelClass}>{entry.label}</span>
       </button>
     );
   }
 
-  // Не выходим за правый/нижний край экрана.
-  const left = typeof window !== "undefined" ? Math.min(x, window.innerWidth - 240) : x;
-  const top =
-    typeof window !== "undefined"
-      ? Math.min(y, window.innerHeight - entries.length * 40 - 20)
-      : y;
-
-  // Куда раскрывать flyout: вправо, а у правого края экрана — влево.
-  const subOpensLeft =
-    typeof window !== "undefined" && left + 240 + SUBMENU_WIDTH > window.innerWidth;
-
   if (typeof document === "undefined") return null;
 
-  // Портал в body + z-index выше модального диапазона: меню рендерилось
-  // инлайново с z-[95], а модалки/лайтбокс портируются в body с z 150–400 и
-  // идут позже в DOM — меню уходило под них. Портал также страхует от
-  // backdrop-filter/transform у предков, которые делают их containing block
-  // для position: fixed и «запирали» бы меню внутри стеклянной панели.
   return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[600] min-w-[210px] max-w-[280px] rounded-[var(--radius-lg)] border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-[var(--space-3)] shadow-[var(--shadow-float)] ${closing ? "context-menu-closing" : "context-menu-enter"}`}
-      style={{ left, top }}
-      role="menu"
+      className={`fixed z-[600] ${closing ? "context-menu-closing pointer-events-none" : "context-menu-enter"}`}
+      style={{ left: placement.left, top: placement.top }}
+      onKeyDown={onKeyDown}
     >
-      {entries.map((entry, i) => {
-        if (entry.type === "submenu") {
+      <div ref={mainRef} role="menu" tabIndex={-1} hidden={inside && !!submenu} className={panelClass}>
+        {entries.map((entry, i) => {
+          if (entry.type !== "submenu") return renderLeaf(entry, `leaf-${i}`);
           const Icon = entry.icon;
           const isOpen = openSub?.index === i;
           return (
-            <div
+            <button
               key={`sub-${i}`}
-              className="relative"
-              onMouseEnter={(e) => {
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              onPointerEnter={(event) => {
+                if (inside || event.pointerType !== "mouse") return;
                 cancelSubClose();
-                const row = e.currentTarget as HTMLElement;
-                setOpenSub({ index: i, rowTop: row.offsetTop });
-                setActive(-1);
+                if (!isOpen) setOpenSub({ index: i, hover: true });
               }}
-              onMouseLeave={scheduleSubClose}
+              onPointerLeave={scheduleSubClose}
+              onClick={() => {
+                cancelSubClose();
+                if (isOpen && !openSub.hover) backToMain();
+                else setOpenSub({ index: i, hover: false });
+              }}
+              className={`${regularRow} ${isOpen ? "bg-[var(--bg-surface-strong)]" : ""}`}
             >
-              <button
-                type="button"
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={isOpen}
-                onClick={(e) => {
-                  // Для тач-устройств: клик открывает/закрывает flyout.
-                  const row = e.currentTarget.parentElement as HTMLElement;
-                  setOpenSub(isOpen ? null : { index: i, rowTop: row.offsetTop });
-                }}
-                className={`w-full flex items-center gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)] rounded-[var(--radius-md)] text-sm font-body transition duration-[var(--dur-fast)] ease-[var(--ease-smooth)] text-left text-ink-700 hover:bg-[var(--bg-surface-strong)] ${
-                  isOpen ? "bg-[var(--bg-surface-strong)]" : ""
-                }`}
-              >
-                {Icon && <Icon className="w-4 h-4 shrink-0" strokeWidth={2.1} />}
-                <span className="truncate flex-1">{entry.label}</span>
-                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-ink-400" strokeWidth={2.2} />
-              </button>
-
-              {isOpen && (
-                <div
-                  role="menu"
-                  // absolute относительно корня меню: он position:fixed и
-                  // является containing block, а transform из анимации входа
-                  // не ломает координаты (в отличие от вложенного fixed).
-                  className="absolute rounded-[var(--radius-lg)] border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-[var(--space-3)] shadow-[var(--shadow-float)] overflow-y-auto sidebar-scroll context-menu-enter"
-                  style={{
-                    top: "calc(-1 * var(--space-3))",
-                    width: SUBMENU_WIDTH,
-                    maxHeight: `min(340px, calc(100dvh - ${top + (openSub?.rowTop ?? 0)}px - var(--space-8)))`,
-                    ...(subOpensLeft
-                      ? { right: "calc(100% + var(--space-2))" }
-                      : { left: "calc(100% + var(--space-2))" }),
-                  }}
-                  onMouseEnter={cancelSubClose}
-                  onMouseLeave={scheduleSubClose}
-                >
-                  {entry.entries.map((sub, j) => renderLeaf(sub, `sub-${i}-${j}`))}
-                </div>
-              )}
-            </div>
+              {Icon && <Icon className="w-4 h-4 shrink-0" strokeWidth={2.1} />}
+              <span className={labelClass}>{entry.label}</span>
+              <ChevronRight className="w-4 h-4 shrink-0 text-ink-400" strokeWidth={2.2} />
+            </button>
           );
-        }
-        return renderLeaf(entry, `leaf-${i}`, i);
-      })}
+        })}
+      </div>
+      {submenu && (
+        <div
+          ref={subRef}
+          role="menu"
+          tabIndex={-1}
+          aria-label={submenu.label}
+          onPointerEnter={cancelSubClose}
+          onPointerLeave={scheduleSubClose}
+          className={`${panelClass} context-menu-enter ${inside ? "" : "absolute"}`}
+          style={inside ? undefined : {
+            top: placement.submenuTop,
+            ...(placement.side === "left" ? { right: "100%" } : { left: "100%" }),
+          }}
+        >
+          {inside && (
+            <button data-back type="button" role="menuitem" tabIndex={-1} className={regularRow} onClick={backToMain}>
+              <ChevronRight className="w-4 h-4 shrink-0 rotate-180" />
+              Назад
+              <span aria-hidden="true" className="ml-auto font-semibold [overflow-wrap:anywhere]">{submenu.label}</span>
+            </button>
+          )}
+          {submenu.entries.map((entry, i) => renderLeaf(entry, `sub-${openSub?.index}-${i}`))}
+        </div>
+      )}
     </div>,
     document.body,
   );

@@ -1,278 +1,153 @@
-import React, { useState, useEffect, useCallback } from "react";
-import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  StyleSheet,
-  Alert,
-  ActivityIndicator,
-  TextInput,
-} from "react-native";
-import AccessibleModal from "../components/AccessibleModal";
+import React, { useCallback, useEffect, useState } from "react";
+import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, TextInput, ScrollView } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { ActionButton, EditModal, familyScreenStyles as ui } from "../components/FamilyScreenControls";
+import client from "../api/client";
 import { getMyFamilies } from "../api/me";
 import { createFamily } from "../api/families";
+import { inviteToken } from "../api/familySettings";
 import { apiErrorMessage } from "../api/errors";
 import { useFamily } from "../context/FamilyContext";
 import { useAuth } from "../context/AuthContext";
-import { colors, fontSize, spacing, radius, buttonH, touchMin } from "../theme";
+import { themedStyles, colors, fontSize, spacing, touchMin } from "../theme";
 import type { MyFamily } from "../api/types";
-
-const FAMILY_NAME_LIMIT = 32;
 
 export default function FamilySelectScreen() {
   const { selectFamily } = useFamily();
   const { logout, user } = useAuth();
   const [families, setFamilies] = useState<MyFamily[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [showModal, setShowModal] = useState(false);
-  const [newName, setNewName] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState<"join" | "create" | null>(null);
+  const [value, setValue] = useState("");
+  const joining = form === "join";
+  const label = joining ? "Ссылка или код приглашения" : "Название семьи";
 
   const loadFamilies = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await getMyFamilies();
       setFamilies(data);
+      setFailed(false);
+      return data;
     } catch {
-      Alert.alert("Ошибка", "Не удалось загрузить список семей");
+      setFailed(true);
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    void loadFamilies();
-  }, []);
+  useEffect(() => { void loadFamilies(); }, [loadFamilies]);
 
-  const handleSelect = (fam: MyFamily) => {
-    void selectFamily(fam);
-  };
+  function close() {
+    setForm(null);
+    setValue("");
+  }
 
-  const handleCreate = async () => {
-    if (!newName.trim()) {
-      Alert.alert("Ошибка", "Введите название семьи");
+  async function submit() {
+    if (busy) return;
+    const token = inviteToken(value);
+    if (joining && !token) {
+      Alert.alert("Не удалось распознать приглашение", "Вставьте весь код или ссылку, которую вам прислали.");
       return;
     }
-    setCreating(true);
+    setBusy(true);
     try {
-      await createFamily(newName.trim());
-      setShowModal(false);
-      setNewName("");
-      await loadFamilies();
-    } catch (err) {
-      Alert.alert("Ошибка", apiErrorMessage(err, "Ошибка создания"));
+      let joinedId: string | undefined;
+      if (joining) {
+        const { data } = await client.post<{ family_id: string }>("/families/join", { token });
+        joinedId = data.family_id;
+      } else {
+        await createFamily(value.trim());
+      }
+      close();
+      const updated = await loadFamilies();
+      const joined = updated?.find(family => family.family_id === joinedId);
+      if (joined) await selectFamily(joined);
+    } catch (error) {
+      Alert.alert(joining ? "Не удалось вступить в семью" : "Не удалось создать семью",
+        apiErrorMessage(error, "Проверьте соединение и попробуйте ещё раз."));
     } finally {
-      setCreating(false);
+      setBusy(false);
     }
-  };
+  }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Выберите семью</Text>
-          <Text style={styles.welcome}>Привет, {user?.display_name}!</Text>
-        </View>
-        <TouchableOpacity style={styles.logoutBtn} accessibilityRole="button" accessibilityLabel="Выйти из аккаунта" onPress={() => void logout()}>
-          <Ionicons name="log-out-outline" size={28} color={colors.textSecondary} />
-        </TouchableOpacity>
-      </View>
-
-      {loading ? (
-        <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 60 }} />
-      ) : families.length === 0 ? (
-        <View style={styles.empty}>
-          <Ionicons name="home-outline" size={64} color={colors.primaryLight} />
-          <Text style={styles.emptyTitle}>Нет ни одной семьи</Text>
-          <Text style={styles.emptyText}>
-            Создайте семью или попросите родных прислать инвайт
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={families}
-          keyExtractor={(f) => f.family_id}
-          contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() => handleSelect(item)}
-              activeOpacity={0.78}
-            >
-              <View style={styles.cardIcon}>
-                <Ionicons name="home" size={32} color={colors.primary} />
-              </View>
-              <View style={styles.cardContent}>
-                <Text style={styles.cardName}>{item.family_name}</Text>
-                <Text style={styles.cardRole}>
-                  {item.role === "owner" ? "Владелец" : "Участник"}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color={colors.textMuted} />
-            </TouchableOpacity>
-          )}
-          ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
-        />
-      )}
-
-      <View style={styles.footer}>
-        <TouchableOpacity
-          style={styles.createBtn}
-          onPress={() => setShowModal(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={26} color={colors.white} />
-          <Text style={styles.createText}>Создать новую семью</Text>
-        </TouchableOpacity>
-      </View>
-
-      <AccessibleModal visible={showModal} onRequestClose={() => setShowModal(false)} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Название семьи</Text>
-            <Text style={styles.nameHint}>До {FAMILY_NAME_LIMIT} символов</Text>
-            <TextInput
-              style={styles.modalInput}
-              accessibilityLabel="Название семьи"
-              value={newName}
-              onChangeText={setNewName}
-              placeholder="Например: Семья Ивановых"
-              placeholderTextColor={colors.textMuted}
-              maxLength={FAMILY_NAME_LIMIT}
-              autoFocus
-            />
-            <View style={styles.modalBtns}>
-              <TouchableOpacity
-                style={styles.modalCancel}
-                onPress={() => {
-                  setShowModal(false);
-                  setNewName("");
-                }}
-              >
-                <Text style={styles.modalCancelText}>Отмена</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalOk, creating && { opacity: 0.6 }]}
-                onPress={handleCreate}
-                disabled={creating}
-              >
-                <Text style={styles.modalOkText}>{creating ? "Создаю..." : "Создать"}</Text>
-              </TouchableOpacity>
-            </View>
+    <SafeAreaView style={ui.safe}>
+      <ScrollView contentContainerStyle={styles.list}>
+        <View style={styles.row}>
+          <View style={styles.copy}>
+            <Text accessibilityRole="header" style={styles.title}>Выберите семью</Text>
+            <Text style={ui.text}>Привет, {user?.display_name}!</Text>
           </View>
+          <TouchableOpacity style={styles.logout} accessibilityRole="button" accessibilityLabel="Выйти из аккаунта"
+            onPress={() => Alert.alert("Выйти из аккаунта?", undefined, [
+              { text: "Отмена", style: "cancel" },
+              { text: "Выйти", style: "destructive", onPress: () => void logout() },
+            ])}>
+            <Ionicons name="log-out-outline" size={26} color={colors.textSecondary} />
+            <Text style={ui.text}>Выйти</Text>
+          </TouchableOpacity>
         </View>
-      </AccessibleModal>
+
+        {loading ? <ActivityIndicator size="large" color={colors.primary} /> : failed ? (
+          <View style={ui.row}>
+            <Text accessibilityRole="alert" style={ui.error}>Не удалось загрузить список семей</Text>
+            <ActionButton label="Повторить" onPress={() => void loadFamilies()} />
+          </View>
+        ) : families.length === 0 ? (
+          <View style={ui.row}>
+            <Text style={ui.title}>Пока нет семьи</Text>
+            <Text style={ui.text}>Если родные уже пользуются Lentik, попросите у них приглашение. Можно также создать свою семью.</Text>
+          </View>
+        ) : families.map(item => (
+          <TouchableOpacity key={item.family_id} accessibilityRole="button" style={[ui.row, styles.row]}
+            onPress={() => void selectFamily(item)}>
+            <Ionicons name="home" size={26} color={colors.primary} />
+            <View style={styles.copy}>
+              <Text style={ui.title}>{item.family_name}</Text>
+              <Text style={ui.text}>{item.role === "owner" ? "Владелец" : "Участник"}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={24} color={colors.textMuted} />
+          </TouchableOpacity>
+        ))}
+
+        <ActionButton label="Вступить по приглашению" onPress={() => setForm("join")} />
+        <ActionButton label="Создать семью" secondary onPress={() => setForm("create")} />
+      </ScrollView>
+
+      {form && (
+        <EditModal title={joining ? "Приглашение" : "Новая семья"} onClose={close} busy={busy} dirty={!!value}>
+          <Text style={ui.label}>{label}</Text>
+          <Text style={ui.text}>{joining ? "Скопируйте приглашение, нажмите и удерживайте поле, затем выберите «Вставить»." : "До 32 символов"}</Text>
+          <TextInput
+            style={[ui.input, joining && ui.multiline]}
+            accessibilityLabel={label}
+            value={value}
+            onChangeText={setValue}
+            placeholder={joining ? "" : "Например, семья Ивановых"}
+            placeholderTextColor={colors.textMuted}
+            maxLength={joining ? 1024 : 32}
+            autoFocus
+            autoCapitalize={joining ? "none" : "sentences"}
+            autoCorrect={false}
+            multiline={joining}
+            editable={!busy}
+          />
+          <ActionButton label={busy ? "Подождите…" : joining ? "Вступить в семью" : "Создать"}
+            onPress={submit} disabled={busy || !value.trim()} />
+        </EditModal>
+      )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  header: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
-  },
+const styles = themedStyles(() => StyleSheet.create({
+  list: { padding: spacing.md, gap: spacing.md },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  copy: { flex: 1, gap: spacing.xs },
   title: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text },
-  welcome: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
-  logoutBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  list: { paddingHorizontal: spacing.md, paddingTop: spacing.sm },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    minHeight: touchMin + 10,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-    gap: spacing.md,
-  },
-  cardIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.full,
-    backgroundColor: colors.surfaceWarm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cardContent: { flex: 1 },
-  cardName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
-  cardRole: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
-  empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.xl },
-  emptyTitle: { fontSize: fontSize.xl, fontWeight: "700", color: colors.text, marginTop: spacing.lg },
-  emptyText: {
-    fontSize: fontSize.base,
-    color: colors.textSecondary,
-    textAlign: "center",
-    marginTop: spacing.sm,
-    lineHeight: 26,
-  },
-  footer: { padding: spacing.lg, paddingBottom: spacing.xl },
-  createBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary,
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    gap: spacing.sm,
-    elevation: 3,
-    shadowColor: colors.primaryDark,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  createText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.white },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
-  modalBox: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: spacing.xl,
-    paddingBottom: 40,
-  },
-  modalTitle: { fontSize: fontSize.xl, fontWeight: "700", color: colors.text, marginBottom: spacing.lg },
-  nameHint: { fontSize: fontSize.base, color: colors.textSecondary, marginBottom: spacing.sm },
-  modalInput: {
-    backgroundColor: colors.inputBg,
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    minHeight: buttonH,
-    fontSize: fontSize.base,
-    color: colors.text,
-    marginBottom: spacing.lg,
-  },
-  modalBtns: { flexDirection: "row", gap: spacing.md },
-  modalCancel: {
-    flex: 1,
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: colors.border,
-  },
-  modalCancelText: { fontSize: fontSize.base, fontWeight: "600", color: colors.textSecondary },
-  modalOk: {
-    flex: 1,
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary,
-  },
-  modalOkText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
-});
+  logout: { minHeight: touchMin, minWidth: touchMin, justifyContent: "center", alignItems: "center" },
+}));

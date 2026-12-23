@@ -1,767 +1,311 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState } from "react";
 import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  TextInput,
-  RefreshControl,
-  Alert,
-  ScrollView,
-  Switch,
+  ActivityIndicator, Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
-import AccessibleModal from "../components/AccessibleModal";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import type { RootStackParamList } from "../navigation/types";
+import { dateLabel, FamilyDateTimeField, nextHour, timeLabel } from "../components/FamilyDateTimeField";
 import {
-  listReminders,
-  createReminder,
-  toggleReminderDone,
-  deleteReminder,
-} from "../api/reminders";
+  ActionButton, Choice, EditModal, IconButton, ScreenHeader, familyScreenStyles as ui,
+} from "../components/FamilyScreenControls";
+import { createReminder, deleteReminder, listReminders, toggleReminderDone, updateReminder } from "../api/reminders";
 import { apiErrorMessage } from "../api/errors";
+import type { Reminder, RepeatRule } from "../api/types";
 import { useFamily } from "../context/FamilyContext";
 import { useAuth } from "../context/AuthContext";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
-import type { Reminder, RepeatRule } from "../api/types";
+import { useFamilyList } from "../hooks/useFamilyList";
+import { useFamilyManagement } from "../hooks/useFamilyManagement";
+import { themedStyles, colors, fontSize, radius, spacing, touchMin } from "../theme";
 
-type FilterKey = "upcoming" | "all" | "done";
-
-const REPEAT_LABELS: Record<RepeatRule, string> = {
+const filters = [["upcoming", "Активные"], ["done", "Готовые"], ["all", "Все"]] as const;
+type FilterKey = typeof filters[number][0];
+const repeatLabels: Record<RepeatRule, string> = {
   none: "Не повторять",
   daily: "Каждый день",
   weekly: "Каждую неделю",
   monthly: "Каждый месяц",
 };
 
-const REPEAT_SHORT: Record<RepeatRule, string> = {
-  none: "",
-  daily: "каждый день",
-  weekly: "каждую неделю",
-  monthly: "каждый месяц",
-};
+async function loadReminders(familyId: string, signal: AbortSignal) {
+  return (await listReminders(familyId, { signal })).data;
+}
 
-// ---------- helpers ----------
+function formatWhen(iso: string) {
+  const date = new Date(iso);
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const day = date.toDateString() === today.toDateString() ? "Сегодня"
+    : date.toDateString() === tomorrow.toDateString() ? "Завтра" : dateLabel.format(date);
+  return `${day} в ${timeLabel.format(date)}`;
+}
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
+function ordered(items: Reminder[]) {
+  return items.sort((a, b) => Date.parse(a.remind_at) - Date.parse(b.remind_at));
+}
 
-const toLocalIso = (date: Date): string => {
-  // ISO с местным временем + смещением, чтобы бэкенд получил TZ-aware datetime
-  const tz = -date.getTimezoneOffset();
-  const sign = tz >= 0 ? "+" : "-";
-  const tzh = pad2(Math.floor(Math.abs(tz) / 60));
-  const tzm = pad2(Math.abs(tz) % 60);
-  return (
-    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
-    `T${pad2(date.getHours())}:${pad2(date.getMinutes())}:00${sign}${tzh}:${tzm}`
-  );
-};
-
-const fromIsoLocal = (iso: string): Date => new Date(iso);
-
-const formatWhen = (iso: string): string => {
-  const d = fromIsoLocal(iso);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  const isTomorrow =
-    d.getFullYear() === tomorrow.getFullYear() &&
-    d.getMonth() === tomorrow.getMonth() &&
-    d.getDate() === tomorrow.getDate();
-  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  if (sameDay) return `Сегодня в ${time}`;
-  if (isTomorrow) return `Завтра в ${time}`;
-  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} в ${time}`;
-};
-
-const isOverdue = (iso: string, isDone: boolean): boolean => {
-  if (isDone) return false;
-  return fromIsoLocal(iso).getTime() < Date.now();
-};
-
-const isToday = (iso: string): boolean => {
-  const d = fromIsoLocal(iso);
-  const now = new Date();
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
-};
-
-const initialRemindAt = (): Date => {
-  const d = new Date();
-  d.setMinutes(0, 0, 0);
-  d.setHours(d.getHours() + 1);
-  return d;
-};
-
-// ---------- screen ----------
-
-export default function RemindersScreen() {
-  const { currentFamily } = useFamily();
+function ReminderEditor({ familyId, item, onSaved, onDeleted, onClose }: {
+  familyId: string;
+  item?: Reminder;
+  onSaved: (item: Reminder) => void;
+  onDeleted: (id: string) => void;
+  onClose: () => void;
+}) {
   const { user } = useAuth();
-  const [items, setItems] = useState<Reminder[]>([]);
-  const [filter, setFilter] = useState<FilterKey>("upcoming");
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const canChangeVisibility = !item || item.author_id === user?.id;
+  const [initialDate] = useState(() => item ? new Date(item.remind_at) : nextHour());
+  const [date, setDate] = useState(initialDate);
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [notes, setNotes] = useState(item?.notes ?? "");
+  const [repeat, setRepeat] = useState<RepeatRule>(item?.repeat_rule ?? "none");
+  const [choosingRepeat, setChoosingRepeat] = useState(false);
+  const [personal, setPersonal] = useState(item?.is_personal ?? true);
+  const [busy, setBusy] = useState(false);
+  const dateChanged = date.getTime() !== initialDate.getTime();
+  const dirty = dateChanged || title !== (item?.title ?? "") || notes !== (item?.notes ?? "") ||
+    repeat !== (item?.repeat_rule ?? "none") || personal !== (item?.is_personal ?? true);
 
-  const [showAdd, setShowAdd] = useState(false);
-  const [formTitle, setFormTitle] = useState("");
-  const [formNotes, setFormNotes] = useState("");
-  const [formDate, setFormDate] = useState<Date>(initialRemindAt());
-  const [formRepeat, setFormRepeat] = useState<RepeatRule>("none");
-  const [formPersonal, setFormPersonal] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const loadAll = useCallback(async () => {
-    if (!currentFamily) return;
+  const save = async () => {
+    if (!title.trim() || busy) return;
+    const payload = {
+      title: title.trim(), notes: notes.trim() || null, repeat_rule: repeat,
+      ...(dateChanged ? { remind_at: date.toISOString() } : {}),
+      ...(item?.is_done && dateChanged ? { is_done: false } : {}),
+    };
+    setBusy(true);
     try {
-      const { data } = await listReminders(currentFamily.family_id);
-      setItems(data);
-    } catch {
-      // тихая ошибка
+      const { data } = item
+        ? await updateReminder(item.id, canChangeVisibility ? { ...payload, is_personal: personal } : payload)
+        : await createReminder(familyId, { ...payload, remind_at: date.toISOString(), is_personal: personal });
+      onSaved(data);
+    } catch (err) {
+      Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось сохранить напоминание"));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      setBusy(false);
     }
-  }, [currentFamily]);
-
-  useEffect(() => {
-    setLoading(true);
-    void loadAll();
-  }, [loadAll]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    void loadAll();
   };
 
-  const filteredItems = useMemo(() => {
-    if (filter === "all") return items;
-    if (filter === "done") return items.filter((r) => r.is_done);
-    return items.filter((r) => !r.is_done);
-  }, [items, filter]);
-
-  const openAdd = () => {
-    setFormTitle("");
-    setFormNotes("");
-    setFormDate(initialRemindAt());
-    setFormRepeat("none");
-    setFormPersonal(false);
-    setShowAdd(true);
-  };
-
-  const handleSave = () => {
-    const title = formTitle.trim();
-    if (!title) {
-      Alert.alert("Ошибка", "Введите название напоминания");
-      return;
-    }
-    if (formDate.getTime() < Date.now() - 60 * 1000 && formRepeat === "none") {
-      Alert.alert("Время в прошлом", "Указанное время уже прошло. Сохранить всё равно?", [
-        { text: "Отмена", style: "cancel" },
-        { text: "Сохранить", onPress: () => void doSave(title) },
+  const confirmTime = () => {
+    if ((!item || dateChanged) && date.getTime() <= Date.now()) {
+      Alert.alert("Это время уже прошло", "Уведомление может прийти сразу. Сохранить напоминание?", [
+        { text: "Изменить время", style: "cancel" },
+        { text: "Сохранить", onPress: save },
       ]);
-      return;
-    }
-    void doSave(title);
-  };
-
-  const doSave = async (title: string) => {
-    if (!currentFamily) return;
-    setSaving(true);
-    try {
-      await createReminder(currentFamily.family_id, {
-        title,
-        notes: formNotes.trim() || null,
-        remind_at: toLocalIso(formDate),
-        is_personal: formPersonal,
-        repeat_rule: formRepeat,
-      });
-      setShowAdd(false);
-      await loadAll();
-    } catch (err) {
-      Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось сохранить"));
-    } finally {
-      setSaving(false);
+    } else {
+      void save();
     }
   };
 
-  const handleToggle = async (r: Reminder) => {
-    try {
-      await toggleReminderDone(r.id);
-      await loadAll();
-    } catch (err) {
-      Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось обновить"));
-    }
-  };
-
-  const handleDelete = (r: Reminder) => {
-    if (r.author_id !== user?.id) {
-      Alert.alert("Нельзя удалить", "Удалять может только автор напоминания");
-      return;
-    }
-    Alert.alert("Удалить?", `Удалить «${r.title}»?`, [
+  const remove = () => {
+    if (!item || busy) return;
+    Alert.alert("Удалить напоминание?", item.title, [
       { text: "Отмена", style: "cancel" },
       {
-        text: "Удалить",
-        style: "destructive",
+        text: "Удалить", style: "destructive",
         onPress: async () => {
+          setBusy(true);
           try {
-            await deleteReminder(r.id);
-            await loadAll();
+            await deleteReminder(item.id);
+            onDeleted(item.id);
           } catch (err) {
-            Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось удалить"));
+            Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось удалить напоминание"));
+          } finally {
+            setBusy(false);
           }
         },
       },
     ]);
   };
 
-  // ---------- date/time stepper helpers ----------
+  return (
+    <EditModal title={item ? "Напоминание" : "Новое напоминание"} onClose={onClose} dirty={dirty} busy={busy}>
+      <View style={ui.field}>
+        <Text style={ui.label}>Что напомнить?</Text>
+        <TextInput
+          accessibilityLabel="Что напомнить" style={ui.input} value={title}
+          onChangeText={setTitle} maxLength={200} editable={!busy}
+        />
+      </View>
+      <FamilyDateTimeField label="Когда напомнить?" date={date} onChange={setDate} disabled={busy} />
+      {item?.is_done && dateChanged && (
+        <Text style={ui.text}>С новым временем напоминание снова станет активным.</Text>
+      )}
+      <View style={ui.field}>
+        <ActionButton
+          secondary label={repeatLabels[repeat]} disabled={busy} expanded={choosingRepeat}
+          onPress={() => setChoosingRepeat(value => !value)}
+        />
+        {choosingRepeat && (
+          <View accessibilityRole="radiogroup" style={ui.choices}>
+            {(Object.keys(repeatLabels) as RepeatRule[]).map(key => (
+              <Choice
+                key={key} label={repeatLabels[key]} selected={key === repeat} disabled={busy}
+                onPress={() => { setRepeat(key); setChoosingRepeat(false); }}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+      <View style={ui.field}>
+        <Text style={ui.label}>Заметка (необязательно)</Text>
+        <TextInput
+          accessibilityLabel="Заметка" style={[ui.input, ui.multiline]} multiline
+          value={notes} onChangeText={setNotes} maxLength={2000} editable={!busy}
+        />
+      </View>
+      {canChangeVisibility ? (
+        <View style={ui.field}>
+          <Text style={ui.label}>Кому напомнить?</Text>
+          <View accessibilityRole="radiogroup" style={ui.choices}>
+            <Choice label="Только мне" selected={personal} onPress={() => setPersonal(true)} disabled={busy} />
+            <Choice label="Всей семье" selected={!personal} onPress={() => setPersonal(false)} disabled={busy} />
+          </View>
+        </View>
+      ) : <Text style={ui.text}>Видно всей семье</Text>}
+      <ActionButton
+        label={busy ? "Подождите…" : personal ? "Сохранить для себя" : "Сохранить для семьи"}
+        onPress={confirmTime} disabled={busy || !title.trim() || !dirty}
+      />
+      {item && <ActionButton label="Удалить напоминание" danger onPress={remove} disabled={busy} />}
+    </EditModal>
+  );
+}
 
-  const shiftDate = (delta: number) => {
-    const d = new Date(formDate);
-    d.setDate(d.getDate() + delta);
-    setFormDate(d);
-  };
+export default function RemindersScreen({ navigation }: NativeStackScreenProps<RootStackParamList, "Reminders">) {
+  const familyId = useFamily().currentFamily?.family_id;
+  const { user } = useAuth();
+  const canManageOthers = useFamilyManagement("reminders");
+  const { items, setItems, loading, error, reload } = useFamilyList(
+    familyId, loadReminders, "Не удалось загрузить напоминания",
+  );
+  const [filter, setFilter] = useState<FilterKey>("upcoming");
+  const [editor, setEditor] = useState<"new" | Reminder | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const visible = items.filter(item => filter === "all" || item.is_done === (filter === "done"));
 
-  const setToday = () => {
-    const d = new Date();
-    d.setHours(formDate.getHours(), formDate.getMinutes(), 0, 0);
-    if (d.getTime() < Date.now()) {
-      d.setHours(new Date().getHours() + 1, 0, 0, 0);
+  const toggle = async (item: Reminder) => {
+    if (pendingId) return;
+    setPendingId(item.id);
+    try {
+      const { data } = await toggleReminderDone(item.id);
+      setItems(previous => ordered(previous.map(row => row.id !== item.id ? row : {
+        ...row, is_done: data.is_done, remind_at: data.next_remind_at ?? row.remind_at,
+      })));
+      reload();
+    } catch (err) {
+      Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось обновить напоминание"));
+    } finally {
+      setPendingId(null);
     }
-    setFormDate(d);
   };
 
-  const shiftHours = (delta: number) => {
-    const d = new Date(formDate);
-    d.setHours(d.getHours() + delta);
-    setFormDate(d);
+  const requestToggle = (item: Reminder) => {
+    if (item.is_done || item.repeat_rule === "none") return void toggle(item);
+    Alert.alert("Пропустить один раз?", `«${item.title}» на ${formatWhen(item.remind_at).toLowerCase()}. Остальные повторы сохранятся.`, [
+      { text: "Отмена", style: "cancel" },
+      { text: "Пропустить", onPress: () => void toggle(item) },
+    ]);
   };
-
-  const shiftMinutes = (delta: number) => {
-    const d = new Date(formDate);
-    d.setMinutes(d.getMinutes() + delta);
-    setFormDate(d);
-  };
-
-  // ---------- render ----------
 
   const renderItem = ({ item }: { item: Reminder }) => {
-    const overdue = isOverdue(item.remind_at, item.is_done);
-    const today = isToday(item.remind_at);
-    const repeatShort = REPEAT_SHORT[item.repeat_rule];
+    const canChange = item.author_id === user?.id || (!item.is_personal && canManageOthers);
+    const overdue = !item.is_done && Date.parse(item.remind_at) < Date.now();
+    const when = formatWhen(item.remind_at);
+    const action = item.is_done ? "Вернуть в активные"
+      : item.repeat_rule !== "none" ? "Пропустить раз" : "Готово";
     return (
-      <View
-        style={[
-          styles.row,
-          item.is_done && styles.rowDone,
-          overdue && styles.rowOverdue,
-          today && !item.is_done && !overdue && styles.rowToday,
-        ]}
-      >
-        <TouchableOpacity
-          accessibilityRole="checkbox"
-          accessibilityLabel={item.title}
-          accessibilityState={{ checked: item.is_done }}
-          onPress={() => handleToggle(item)}
-          style={styles.checkBox}
-          activeOpacity={0.7}
-        >
-          {item.is_done ? (
-            <Ionicons name="checkmark-circle" size={32} color={colors.success} />
-          ) : (
-            <Ionicons name="ellipse-outline" size={32} color={colors.textMuted} />
-          )}
-        </TouchableOpacity>
-
-        <View style={styles.rowInfo}>
-          <Text
-            style={[
-              styles.rowTitle,
-              item.is_done && { textDecorationLine: "line-through", color: colors.textMuted },
-            ]}
-            numberOfLines={2}
-          >
-            {item.title}
-          </Text>
-          {item.notes ? (
-            <Text style={styles.rowNotes} numberOfLines={2}>
-              {item.notes}
-            </Text>
-          ) : null}
-          <View style={styles.metaRow}>
-            <Ionicons
-              name={overdue ? "alert-circle" : "time-outline"}
-              size={14}
-              color={overdue ? colors.error : colors.textSecondary}
-            />
-            <Text style={[styles.rowMeta, overdue && { color: colors.error, fontWeight: "700" }]}>
-              {formatWhen(item.remind_at)}
-            </Text>
-            {repeatShort ? (
-              <>
-                <Text style={styles.rowMeta}> · </Text>
-                <Ionicons name="repeat" size={14} color={colors.primary} />
-                <Text style={[styles.rowMeta, { color: colors.primary }]}>{repeatShort}</Text>
-              </>
-            ) : null}
-            {item.is_personal && (
-              <>
-                <Text style={styles.rowMeta}> · </Text>
-                <Ionicons name="lock-closed" size={12} color={colors.textMuted} />
-                <Text style={styles.rowMeta}>личное</Text>
-              </>
-            )}
+      <View style={ui.row}>
+        <Text style={[ui.label, item.is_done ? styles.done : overdue ? ui.error : styles.active]}>
+          {item.is_done ? "Выполнено" : `${overdue ? "Срок прошёл" : "Запланировано"} · ${when}`}
+        </Text>
+        <Text style={ui.title}>{item.title}</Text>
+        {item.is_done && <Text style={ui.text}>Было запланировано на {when.toLowerCase()}</Text>}
+        {item.notes ? <Text style={ui.text}>{item.notes}</Text> : null}
+        {item.repeat_rule !== "none" && <Text style={ui.text}>{repeatLabels[item.repeat_rule]}</Text>}
+        <Text style={ui.text}>
+          {item.is_personal ? "Только для меня" : `Для всей семьи${item.author_name ? " · " + item.author_name : ""}`}
+        </Text>
+        {canChange && (
+          <View style={styles.actions}>
+            <ActionButton secondary label={pendingId === item.id ? "Подождите…" : action}
+              accessibilityLabel={`${action}. ${item.title}`}
+              onPress={() => requestToggle(item)} disabled={pendingId !== null} />
+            <IconButton icon="pencil-outline" caption="Изменить" label={`Изменить напоминание «${item.title}»`}
+              onPress={() => setEditor(item)} disabled={pendingId !== null} />
           </View>
-          {item.author_name && !item.is_personal ? (
-            <Text style={styles.rowAuthor}>от {item.author_name}</Text>
-          ) : null}
-        </View>
-
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={`Удалить напоминание «${item.title}»`}
-          onPress={() => handleDelete(item)}
-          style={styles.deleteBtn}
-          activeOpacity={0.6}
-        >
-          <Ionicons name="trash-outline" size={22} color={colors.textMuted} />
-        </TouchableOpacity>
+        )}
       </View>
     );
   };
 
-  const FILTERS: { key: FilterKey; label: string }[] = [
-    { key: "upcoming", label: "Активные" },
-    { key: "all", label: "Все" },
-    { key: "done", label: "Готовые" },
-  ];
-
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.titleBar}>
-        <Text style={styles.title}>Напоминания</Text>
-        <TouchableOpacity style={styles.addBtnInline} accessibilityRole="button" accessibilityLabel="Новое напоминание" onPress={openAdd} activeOpacity={0.85}>
-          <Ionicons name="add-circle" size={32} color={colors.primary} />
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.filterRow}>
-        {FILTERS.map((f) => (
-          <TouchableOpacity
-            key={f.key}
-            style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
-            onPress={() => setFilter(f.key)}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterText, filter === f.key && styles.filterTextActive]}>
-              {f.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {loading ? (
-        <View style={{ flex: 1, justifyContent: "center" }}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
-      ) : (
-        <FlatList
-          data={filteredItems}
-          keyExtractor={(i) => i.id}
-          contentContainerStyle={{ paddingTop: spacing.sm, paddingBottom: spacing.xl }}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[colors.primary]}
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons name="alarm-outline" size={64} color={colors.primaryLight} />
-              <Text style={styles.emptyTitle}>
-                {filter === "done" ? "Нет выполненных" : "Нет напоминаний"}
-              </Text>
-              <Text style={styles.emptyText}>
-                {filter === "done"
-                  ? "Здесь появятся выполненные пункты"
-                  : "Нажмите «+», чтобы добавить первое"}
-              </Text>
-              {filter !== "done" && (
-                <TouchableOpacity style={styles.emptyBtn} onPress={openAdd} activeOpacity={0.85}>
-                  <Ionicons name="add" size={24} color={colors.white} />
-                  <Text style={styles.emptyBtnText}>Добавить напоминание</Text>
+    <SafeAreaView style={ui.safe}>
+      <ScreenHeader title="Напоминания" onClose={navigation.goBack}
+        action={<IconButton icon="add-circle-outline" label="Новое напоминание" caption="Добавить" onPress={() => setEditor("new")} />}
+      />
+      <FlatList
+        data={visible} keyExtractor={item => item.id} renderItem={renderItem}
+        contentContainerStyle={ui.list} onRefresh={reload} refreshing={loading && visible.length > 0}
+        ListHeaderComponent={(
+          <View style={ui.field}>
+            <View style={ui.choices}>
+              {filters.map(([key, label]) => (
+                <TouchableOpacity
+                  key={key} accessibilityRole="button" accessibilityState={{ selected: filter === key }}
+                  onPress={() => setFilter(key)} style={[styles.filter, filter === key && styles.selected]}
+                >
+                  <Text style={[styles.filterText, filter === key && styles.selectedText]}>{label}</Text>
                 </TouchableOpacity>
-              )}
+              ))}
             </View>
-          }
-          renderItem={renderItem}
+            {error ? (
+              <>
+                <Text accessibilityRole="alert" style={ui.error}>{error}</Text>
+                <ActionButton label="Повторить" onPress={reload} />
+              </>
+            ) : null}
+          </View>
+        )}
+        ListEmptyComponent={loading ? <ActivityIndicator accessibilityLabel="Загрузка напоминаний" color={colors.primary} /> : error ? null : (
+          <View style={ui.row}>
+            <Text style={ui.title}>{filter === "done" ? "Пока ничего не выполнено" : "Напоминаний пока нет"}</Text>
+            <Text style={ui.text}>{filter === "done"
+              ? "Здесь появятся выполненные напоминания."
+              : "Нажмите «Добавить», чтобы создать напоминание."}</Text>
+          </View>
+        )}
+      />
+      {editor && familyId && (
+        <ReminderEditor familyId={familyId} item={editor === "new" ? undefined : editor}
+          onClose={() => setEditor(null)}
+          onSaved={saved => {
+            setItems(previous => ordered([saved, ...previous.filter(item => item.id !== saved.id)]));
+            if (!saved.is_done && filter === "done") setFilter("upcoming");
+            setEditor(null);
+            reload();
+          }}
+          onDeleted={id => {
+            setItems(previous => previous.filter(item => item.id !== id));
+            setEditor(null);
+            reload();
+          }}
         />
       )}
-
-      <AccessibleModal visible={showAdd} onRequestClose={() => setShowAdd(false)} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalTitle}>Новое напоминание</Text>
-
-              <Text style={styles.fieldLabel}>Что напомнить</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Что напомнить"
-                value={formTitle}
-                onChangeText={setFormTitle}
-                placeholder="Например: принять таблетки"
-                placeholderTextColor={colors.textMuted}
-                maxLength={200}
-              />
-
-              <Text style={styles.fieldLabel}>Заметка (необязательно)</Text>
-              <TextInput
-                style={[styles.input, { minHeight: 70, paddingTop: spacing.sm }]}
-                accessibilityLabel="Заметка"
-                value={formNotes}
-                onChangeText={setFormNotes}
-                placeholder="Дополнительные детали"
-                placeholderTextColor={colors.textMuted}
-                maxLength={2000}
-                multiline
-              />
-
-              <Text style={styles.fieldLabel}>Дата</Text>
-              <View style={styles.stepperRow}>
-                <TouchableOpacity
-                  style={styles.stepperBtn}
-                  accessibilityRole="button" accessibilityLabel="Предыдущий день" onPress={() => shiftDate(-1)}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="chevron-back" size={26} color={colors.primary} />
-                </TouchableOpacity>
-                <Text style={styles.stepperValue}>
-                  {pad2(formDate.getDate())}.{pad2(formDate.getMonth() + 1)}.
-                  {formDate.getFullYear()}
-                </Text>
-                <TouchableOpacity
-                  style={styles.stepperBtn}
-                  accessibilityRole="button" accessibilityLabel="Следующий день" onPress={() => shiftDate(1)}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="chevron-forward" size={26} color={colors.primary} />
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity onPress={setToday}>
-                <Text style={styles.todayLink}>Сегодня</Text>
-              </TouchableOpacity>
-
-              <Text style={styles.fieldLabel}>Время</Text>
-              <View style={styles.timeRow}>
-                <View style={styles.timeBlock}>
-                  <TouchableOpacity
-                    style={styles.timeBtn}
-                    accessibilityRole="button" accessibilityLabel="Добавить час" onPress={() => shiftHours(1)}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="chevron-up" size={24} color={colors.primary} />
-                  </TouchableOpacity>
-                  <Text style={styles.timeValue}>{pad2(formDate.getHours())}</Text>
-                  <TouchableOpacity
-                    style={styles.timeBtn}
-                    accessibilityRole="button" accessibilityLabel="Убавить час" onPress={() => shiftHours(-1)}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="chevron-down" size={24} color={colors.primary} />
-                  </TouchableOpacity>
-                  <Text style={styles.timeUnit}>часы</Text>
-                </View>
-                <Text style={styles.timeColon}>:</Text>
-                <View style={styles.timeBlock}>
-                  <TouchableOpacity
-                    style={styles.timeBtn}
-                    accessibilityRole="button" accessibilityLabel="Добавить пять минут" onPress={() => shiftMinutes(5)}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="chevron-up" size={24} color={colors.primary} />
-                  </TouchableOpacity>
-                  <Text style={styles.timeValue}>{pad2(formDate.getMinutes())}</Text>
-                  <TouchableOpacity
-                    style={styles.timeBtn}
-                    accessibilityRole="button" accessibilityLabel="Убавить пять минут" onPress={() => shiftMinutes(-5)}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="chevron-down" size={24} color={colors.primary} />
-                  </TouchableOpacity>
-                  <Text style={styles.timeUnit}>минуты</Text>
-                </View>
-              </View>
-
-              <Text style={styles.fieldLabel}>Повторение</Text>
-              <View style={styles.repeatGrid}>
-                {(Object.entries(REPEAT_LABELS) as [RepeatRule, string][]).map(
-                  ([key, label]) => (
-                    <TouchableOpacity
-                      key={key}
-                      style={[styles.repeatChip, formRepeat === key && styles.repeatChipActive]}
-                      onPress={() => setFormRepeat(key)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[styles.repeatText, formRepeat === key && { color: colors.white }]}
-                      >
-                        {label}
-                      </Text>
-                    </TouchableOpacity>
-                  ),
-                )}
-              </View>
-
-              <View style={styles.personalRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Только для меня</Text>
-                  <Text style={styles.personalHint}>
-                    {formPersonal ? "Видно только вам" : "Видно всем участникам семьи"}
-                  </Text>
-                </View>
-                <Switch
-                  accessibilityLabel="Только для меня"
-                  value={formPersonal}
-                  onValueChange={setFormPersonal}
-                  trackColor={{ false: colors.border, true: colors.primaryLight }}
-                  thumbColor={formPersonal ? colors.primary : colors.textMuted}
-                />
-              </View>
-
-              <View style={{ height: spacing.md }} />
-
-              <TouchableOpacity
-                style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-                onPress={handleSave}
-                disabled={saving}
-                activeOpacity={0.85}
-              >
-                {saving ? (
-                  <ActivityIndicator color={colors.white} />
-                ) : (
-                  <Text style={styles.saveText}>Сохранить</Text>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setShowAdd(false)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.cancelText}>Отмена</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </AccessibleModal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  titleBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
+const styles = themedStyles(() => StyleSheet.create({
+  done: { color: colors.success },
+  active: { color: colors.primaryDark },
+  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: spacing.sm },
+  filter: {
+    flexGrow: 1, minHeight: touchMin, minWidth: touchMin, maxWidth: "100%",
+    padding: spacing.sm, alignItems: "center", justifyContent: "center",
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface,
   },
-  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
-  addBtnInline: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-
-  filterRow: {
-    flexDirection: "row",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  filterChip: {
-    flex: 1,
-    minHeight: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceWarm,
-  },
-  filterChipActive: { backgroundColor: colors.primary },
-  filterText: { fontSize: fontSize.sm, fontWeight: "600", color: colors.textSecondary },
-  filterTextActive: { color: colors.white },
-
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
-    borderLeftWidth: 4,
-    borderLeftColor: colors.border,
-  },
-  rowDone: { backgroundColor: colors.surfaceWarm },
-  rowOverdue: { borderLeftColor: colors.error },
-  rowToday: { borderLeftColor: colors.primary },
-  checkBox: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  rowInfo: { flex: 1 },
-  rowTitle: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
-  rowNotes: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6, flexWrap: "wrap" },
-  rowMeta: { fontSize: fontSize.xs, color: colors.textSecondary },
-  rowAuthor: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
-  deleteBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-
-  empty: { alignItems: "center", padding: spacing.xl, marginTop: spacing.xl },
-  emptyTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text, marginTop: spacing.md },
-  emptyText: {
-    fontSize: fontSize.base,
-    color: colors.textSecondary,
-    marginTop: spacing.sm,
-    textAlign: "center",
-  },
-  emptyBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    backgroundColor: colors.primary,
-    paddingHorizontal: spacing.xl,
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    marginTop: spacing.xl,
-  },
-  emptyBtnText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
-
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
-  modalBox: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: spacing.xl,
-    paddingBottom: 40,
-    maxHeight: "92%",
-  },
-  modalTitle: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text, marginBottom: spacing.lg },
-
-  fieldLabel: {
-    fontSize: fontSize.sm,
-    fontWeight: "700",
-    color: colors.textSecondary,
-    marginBottom: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  input: {
-    minHeight: buttonH,
-    backgroundColor: colors.inputBg,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    fontSize: fontSize.base,
-    color: colors.text,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-
-  stepperRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: colors.inputBg,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    minHeight: buttonH,
-    paddingHorizontal: spacing.sm,
-  },
-  stepperBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  stepperValue: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
-  todayLink: {
-    fontSize: fontSize.sm,
-    color: colors.primary,
-    fontWeight: "600",
-    marginTop: spacing.xs,
-    alignSelf: "flex-end",
-  },
-
-  timeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.md,
-    backgroundColor: colors.inputBg,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing.sm,
-  },
-  timeBlock: { alignItems: "center", minWidth: 80 },
-  timeBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  timeValue: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text, paddingVertical: 2 },
-  timeUnit: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
-  timeColon: { fontSize: fontSize["2xl"], fontWeight: "800", color: colors.text },
-
-  repeatGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  repeatChip: {
-    paddingHorizontal: spacing.md,
-    height: 44,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  repeatChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  repeatText: { fontSize: fontSize.sm, fontWeight: "600", color: colors.text },
-
-  personalRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  personalHint: { fontSize: fontSize.xs, color: colors.textSecondary, marginTop: 2 },
-
-  saveBtn: {
-    minHeight: buttonH,
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: spacing.sm,
-  },
-  saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.white },
-  cancelBtn: {
-    minHeight: buttonH,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    marginTop: spacing.sm,
-  },
-  cancelText: { fontSize: fontSize.base, fontWeight: "600", color: colors.textSecondary },
-});
+  selected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterText: { color: colors.text, fontSize: fontSize.base, fontWeight: "600", textAlign: "center" },
+  selectedText: { color: colors.onPrimary },
+}));

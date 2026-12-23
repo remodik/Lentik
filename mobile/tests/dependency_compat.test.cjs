@@ -70,3 +70,19 @@ test("React Native CLI находит стартовый экран в AndroidMa
   const settings = { CFBundleDisplayName: "Лентик", UIFileSharingEnabled: false };
   assert.deepEqual(plist.parse(plist.build(settings)), settings);
 });
+
+test("Обновлённый css-select применяет правила SVG через адаптер React Native", () => {
+  const { inlineStyles } = require("./load-source.cjs")("../node_modules/react-native-svg/src/css/css.tsx", {
+    react: require("react"),
+    "react-native-svg": { camelCase: value => value },
+    "css-tree": require("css-tree"),
+    "css-select": require("css-select"),
+  });
+  const root = { tag: "svg", props: {}, children: [] };
+  const rect = { tag: "rect", props: { class: "tile" }, children: [], parent: root };
+  const other = { tag: "rect", props: {}, children: [], parent: root };
+  root.children.push({ tag: "style", props: {}, children: ["rect.tile {fill:red}"], parent: root }, rect, other);
+  inlineStyles(root);
+  assert.equal(rect.props.style.fill, "red");
+  assert.equal(other.props.style?.fill, undefined);
+});

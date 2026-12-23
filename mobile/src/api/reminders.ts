@@ -9,11 +9,11 @@ import type {
 // GET /families/:id/reminders — список напоминаний семьи (фильтр upcoming)
 export const listReminders = (
   familyId: string,
-  { upcoming }: { upcoming?: boolean } = {},
+  { upcoming, signal }: { upcoming?: boolean; signal?: AbortSignal } = {},
 ) => {
   const params: Record<string, boolean> = {};
   if (upcoming) params.upcoming = true;
-  return client.get<Reminder[]>(`/families/${familyId}/reminders`, { params });
+  return client.get<Reminder[]>(`/families/${familyId}/reminders`, { params, signal });
 };
 
 // POST /families/:id/reminders — создать напоминание

@@ -12,6 +12,7 @@ import {
   login as apiLogin,
   verifyLogin as apiVerifyLogin,
   register as apiRegister,
+  registerByInvite as apiRegisterByInvite,
   logout as apiLogout,
 } from "../api/auth";
 import { startPushRegistration, stopPushRegistration } from "../push";
@@ -24,6 +25,8 @@ interface AuthContextValue {
   login: (username: string, pin: string) => Promise<TwoFactorChallenge | null>;
   verifyLogin: (challengeToken: string, code: string) => Promise<void>;
   register: (username: string, display_name: string, pin: string, birthday: string) => Promise<void>;
+  registerByInvite: (token: string, displayName: string, pin: string, birthday: string) =>
+    Promise<{ username: string; familyId: string }>;
   logout: () => Promise<void>;
   setUser: React.Dispatch<React.SetStateAction<Me | null>>;
 }
@@ -52,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signedInUserId = user?.id;
   useEffect(() => {
-    if (signedInUserId) return startPushRegistration();
+    if (signedInUserId) return startPushRegistration(signedInUserId);
   }, [signedInUserId]);
 
   const checkAuth = async () => {
@@ -64,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(data);
       }
     } catch {
+      await stopPushRegistration().catch(() => {});
       await SecureStore.deleteItemAsync(TOKEN_KEY);
     } finally {
       setLoading(false);
@@ -75,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await getMe();
     setToken(storedToken);
     setUser(me.data);
+    return me.data;
   };
 
   const login = async (username: string, pin: string) => {
@@ -95,6 +100,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await finishSignIn(data.access_token);
   };
 
+  const registerByInvite = async (invite: string, displayName: string, pin: string, birthday: string) => {
+    const { data } = await apiRegisterByInvite(invite, displayName, pin, birthday);
+    const me = await finishSignIn(data.access_token);
+    return { username: me.username, familyId: data.family_id };
+  };
+
   const logout = async () => {
     await stopPushRegistration().catch(() => {});
     try {
@@ -107,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, token, loading, login, verifyLogin, register, logout, setUser }}
+      value={{ user, token, loading, login, verifyLogin, register, registerByInvite, logout, setUser }}
     >
       {children}
     </AuthContext.Provider>

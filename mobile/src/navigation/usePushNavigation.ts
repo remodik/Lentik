@@ -10,14 +10,14 @@ import { supportsPush } from "../push";
 import type { RootStackParamList } from "./types";
 
 type Destination =
-  | { type: "chat"; familyId: string; chatId: string; chatName: string; pushKey: string }
+  | { type: "chat"; chat: import("../api/types").Chat; familyId: string; chatId: string; chatName: string; pushKey: string }
   | { type: "calendar"; familyId: string; startsAt: string }
-  | { type: "reminder"; reminderId: string };
+  | { type: "reminder"; reminderId: string; pushKey: string };
 
 const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 
-export function usePushNavigation() {
+export function usePushNavigation(currentCall: React.RefObject<string | undefined>) {
   const navigation = useNavigation<NavigationContainerRef<RootStackParamList>>();
   const userId = useAuth().user?.id;
   const { currentFamily, familyLoaded, selectFamily } = useFamily();
@@ -44,7 +44,7 @@ export function usePushNavigation() {
       if (!data || data.userId !== userId) return;
       const stillCurrent = () => active && latest === key;
       if (data.type === "reminder" && isId(data.reminderId)) {
-        setPending({ userId, destination: { type: "reminder", reminderId: data.reminderId } });
+        setPending({ userId, destination: { type: "reminder", reminderId: data.reminderId, pushKey: key } });
         return;
       }
       if (!isId(data.familyId)) return;
@@ -56,7 +56,7 @@ export function usePushNavigation() {
           const { data: chats } = await listChats(targetFamily);
           const chat = chats.find((item) => item.id === chatId);
           if (!chat) throw new Error();
-          destination = { type: "chat", familyId: targetFamily, chatId, chatName: chat.name, pushKey: key };
+          destination = { type: "chat", chat, familyId: targetFamily, chatId, chatName: chat.name, pushKey: key };
         } else if (data.type === "calendar" && typeof data.startsAt === "string" &&
                    Number.isFinite(Date.parse(data.startsAt))) {
           destination = { type: "calendar", familyId: targetFamily, startsAt: data.startsAt };
@@ -69,6 +69,17 @@ export function usePushNavigation() {
           const family = families.find((item) => item.family_id === targetFamily);
           if (!family) throw new Error();
           if (!stillCurrent()) return;
+          // При смене семьи закрывается её сокет и завершается текущий разговор.
+          const call = currentCall.current;
+          if (call && familyAccess.current.familyId !== targetFamily) {
+            const confirmed = await new Promise<boolean>(resolve => Alert.alert(
+              "Перейти в другую семью?", "При переходе текущий звонок завершится.", [
+                { text: "Отмена", style: "cancel", onPress: () => resolve(false) },
+                { text: "Завершить и перейти", style: "destructive", onPress: () => resolve(true) },
+              ], { cancelable: true, onDismiss: () => resolve(false) },
+            ));
+            if (!confirmed || !stillCurrent() || (currentCall.current && currentCall.current !== call)) return;
+          }
           await familyAccess.current.selectFamily(family);
         }
         if (stillCurrent()) setPending({ userId, destination });
@@ -84,7 +95,7 @@ export function usePushNavigation() {
       active = false;
       listener.remove();
     };
-  }, [familyLoaded, userId]);
+  }, [familyLoaded, userId, currentCall]);
 
   useEffect(() => {
     if (!pending) return;
@@ -98,12 +109,12 @@ export function usePushNavigation() {
       const { chatId, chatName, pushKey, familyId: chatFamilyId } = destination;
       navigation.navigate("Main", {
         screen: "Chats",
-        params: { screen: "Chat", params: { chatId, chatName, pushKey, familyId: chatFamilyId }, initial: false },
+        params: { screen: "Chat", params: { chatId, chatName, pushKey, familyId: chatFamilyId, chat: destination.chat }, initial: false },
       });
     } else if (destination.type === "calendar") {
       navigation.navigate("Calendar", { startsAt: destination.startsAt });
     } else {
-      navigation.navigate("PushReminder", { reminderId: destination.reminderId });
+      navigation.navigate("PushReminder", { reminderId: destination.reminderId, pushKey: destination.pushKey });
     }
     setPending(null);
   }, [familyId, navigation, pending, userId]);

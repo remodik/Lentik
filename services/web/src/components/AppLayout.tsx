@@ -25,7 +25,7 @@ import {
 import { type Chat, type Channel, type Family, type Me, type MyFamily } from "@/lib/api";
 import { useUserMode } from "@/lib/useUserMode";
 import ProfileMenu from "@/components/ProfileMenu";
-import { CallProvider } from "./CallProvider";
+import { CallProvider, MinimizedCall } from "./CallProvider";
 import NotificationBell from "@/components/NotificationBell";
 import NotificationCenter from "@/components/NotificationCenter";
 import MobileBottomNav from "@/components/MobileBottomNav";
@@ -298,7 +298,7 @@ export default function AppLayout({
                 aria-label="Открыть список семей"
                 aria-expanded={isFamilyMenuOpen}
               >
-                <span className="font-display text-[1.06rem] text-ink-900 leading-tight tracking-tight truncate">
+                <span className="font-display text-[1.06rem] text-ink-900 leading-tight tracking-tight md:truncate">
                   {family.name}
                 </span>
                 <ChevronDown
@@ -412,11 +412,11 @@ export default function AppLayout({
       <div className="app-column flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <header className="app-topbar glass-topbar glossy">
           <div className="flex items-center gap-3 min-w-0">
-            <Tooltip content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
+            <Tooltip className="hidden md:block" content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
               <button
                 type="button"
                 onClick={toggleSidebar}
-                className="ui-btn ui-btn-icon hidden md:inline-flex shrink-0"
+                className="ui-btn ui-btn-icon shrink-0"
                 aria-label={isSidebarCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель"}
                 aria-pressed={isSidebarCollapsed}
               >
@@ -431,16 +431,16 @@ export default function AppLayout({
               <CurrentIcon className="w-[19px] h-[19px] text-ink-700" strokeWidth={2.2} />
             </div>
             <div className="min-w-0">
-              <h1 className="font-display text-[1.12rem] text-ink-900 leading-tight tracking-tight truncate">
+              <h1 className="font-display text-[1.12rem] text-ink-900 leading-tight tracking-tight md:truncate">
                 {current.label}
               </h1>
-              <p className="text-sm text-ink-500 font-body mt-0.5 truncate max-w-[55vw]">
+              <p className="text-sm text-ink-500 font-body mt-0.5 hidden truncate sm:block max-w-[55vw]">
                 {current.desc}
               </p>
             </div>
           </div>
 
-          <div className="app-topbar-actions">
+          <div className="app-topbar-actions shrink-0">
             <button
               onClick={() => setMobileProfileOpen(true)}
               className="md:hidden w-11 h-11 rounded-full overflow-hidden grid place-items-center shrink-0 border border-[color:var(--border-glass-strong)] bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white font-display text-sm"
@@ -476,6 +476,7 @@ export default function AppLayout({
           </div>
         </header>
 
+        <MinimizedCall />
         <main className="app-main">{children}</main>
       </div>
 

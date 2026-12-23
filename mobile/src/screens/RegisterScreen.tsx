@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -14,15 +14,22 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useAuth } from "../context/AuthContext";
+import { useFamily } from "../context/FamilyContext";
+import { getMyFamilies } from "../api/me";
+import { inviteToken } from "../api/familySettings";
 import { apiErrorMessage } from "../api/errors";
-import { colors, fontSize, spacing, radius, buttonH } from "../theme";
+import { themedStyles, colors, fontSize, spacing, radius, buttonH, touchMin } from "../theme";
 import { birthdayToISO, isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Register">;
 
 export default function RegisterScreen({ navigation }: Props) {
-  const { register } = useAuth();
+  const { register, registerByInvite } = useAuth();
+  const { selectFamily } = useFamily();
+  const [byInvite, setByInvite] = useState(false);
+  const [invitation, setInvitation] = useState("");
+  const submitting = useRef(false);
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [pin, setPin] = useState("");
@@ -36,7 +43,11 @@ export default function RegisterScreen({ navigation }: Props) {
       Alert.alert("Ошибка", "Введите ваше имя");
       return;
     }
-    if (!username.trim() || username.trim().length < 2) {
+    if (byInvite && !inviteToken(invitation)) {
+      Alert.alert("Не удалось распознать приглашение", "Вставьте всю ссылку или код приглашения.");
+      return;
+    }
+    if (!byInvite && username.trim().length < 2) {
       Alert.alert("Ошибка", "Логин должен быть не менее 2 символов");
       return;
     }
@@ -49,7 +60,8 @@ export default function RegisterScreen({ navigation }: Props) {
 
   const handleRegister = async () => {
     const isoDate = birthdayToISO(birthday);
-    if (!isoDate || loading) return;
+    const token = byInvite ? inviteToken(invitation) : null;
+    if (!isoDate || submitting.current || (byInvite && !token)) return;
     if (!isValidPin(pin)) {
       Alert.alert("Ошибка", "Введите PIN-код из 4–8 цифр");
       return;
@@ -59,15 +71,26 @@ export default function RegisterScreen({ navigation }: Props) {
       setPinConfirm("");
       return;
     }
+    submitting.current = true;
     setLoading(true);
     try {
-      await register(username.trim(), displayName.trim(), pin, isoDate);
+      if (token) {
+        const account = await registerByInvite(token, displayName.trim(), pin, isoDate);
+        Alert.alert("Вы в семье", "Ваш логин — " + account.username + ". Запомните его. При следующем входе понадобятся этот логин и PIN-код.");
+        // Регистрация уже завершилась. При сбое обновления останется экран выбора семьи с повторной загрузкой.
+        const families = await getMyFamilies().catch(() => undefined);
+        const joined = families?.data.find(family => family.family_id === account.familyId);
+        if (joined) await selectFamily(joined).catch(() => {});
+      } else {
+        await register(username.trim(), displayName.trim(), pin, isoDate);
+      }
     } catch (err) {
       Alert.alert("Ошибка", apiErrorMessage(err, "Ошибка регистрации"));
       setPin("");
       setPinConfirm("");
       setShowPin(false);
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
@@ -84,19 +107,32 @@ export default function RegisterScreen({ navigation }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <TouchableOpacity
-            style={styles.back}
+            style={styles.back} accessibilityLabel="Назад"
             accessibilityRole="button"
             disabled={loading}
             onPress={() => (showPin ? setShowPin(false) : navigation.goBack())}
           >
             <Ionicons name="arrow-back" size={28} color={colors.primary} />
-            <Text style={styles.backText}>Назад</Text>
           </TouchableOpacity>
 
           <Text style={styles.title}>Регистрация</Text>
 
           {!showPin && (
             <View>
+              <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: byInvite }}
+                onPress={() => setByInvite(!byInvite)}
+                style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: touchMin }}>
+                <Ionicons name={byInvite ? "checkbox" : "square-outline"} size={28} color={colors.primary} />
+                <Text style={[styles.backText, { flex: 1 }]}>У меня есть приглашение</Text>
+              </TouchableOpacity>
+              {byInvite && (
+                <>
+                  <Text style={styles.label}>Ссылка или код приглашения</Text>
+                  <TextInput accessibilityLabel="Ссылка или код приглашения" value={invitation} onChangeText={setInvitation}
+                    style={styles.input} autoCapitalize="none" autoCorrect={false} multiline maxLength={1024} />
+                  <Text style={styles.pinHint}>После регистрации вы сразу вступите в семью. Логин подберёт Lentik.</Text>
+                </>
+              )}
               <Text style={styles.label}>Ваше имя</Text>
               <TextInput
                 style={styles.input}
@@ -108,18 +144,21 @@ export default function RegisterScreen({ navigation }: Props) {
                 maxLength={64}
               />
 
-              <Text style={styles.label}>Придумайте логин</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Логин"
-                value={username}
-                onChangeText={setUsername}
-                placeholder="Только буквы, цифры, _"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={64}
-              />
+              {!byInvite && <View>
+                <Text style={styles.label}>Придумайте логин</Text>
+                <TextInput
+                  style={styles.input}
+                  accessibilityLabel="Логин"
+                  value={username}
+                  onChangeText={setUsername}
+                  placeholder="Не менее двух символов"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={64}
+                />
+                <Text style={styles.pinHint}>При входе важны заглавные буквы.</Text>
+              </View>}
 
               <Text style={styles.label}>Дата рождения</Text>
               <Text style={styles.pinHint}>Введите день, месяц и год, например 03051960. После регистрации изменить дату нельзя.</Text>
@@ -142,7 +181,7 @@ export default function RegisterScreen({ navigation }: Props) {
           {showPin && (
             <View>
               <Text style={styles.pinHint}>
-                {displayName.trim()} · {username.trim()}{"\n"}
+                {displayName.trim()} · {byInvite ? "По приглашению" : username.trim()}{"\n"}
                 Дата рождения {birthdayToISO(birthday)?.split("-").reverse().join(".")}
               </Text>
               <Text style={styles.label}>Придумайте PIN-код (4–8 цифр)</Text>
@@ -172,7 +211,7 @@ export default function RegisterScreen({ navigation }: Props) {
                 style={styles.btn}
                 onPress={handleRegister}
               >
-                <Text style={styles.btnText}>{loading ? "Создаём…" : "Создать аккаунт"}</Text>
+                <Text style={[styles.btnText, { textAlign: "center" }]}>{loading ? "Создаём…" : byInvite ? "Создать аккаунт и вступить" : "Создать аккаунт"}</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -188,7 +227,7 @@ export default function RegisterScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyles(() => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   scroll: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
   back: {
@@ -231,7 +270,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 4,
   },
-  btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.white },
+  btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onPrimary },
   pinHint: {
     fontSize: fontSize.sm,
     color: colors.textSecondary,
@@ -241,4 +280,4 @@ const styles = StyleSheet.create({
   },
   loginLink: { marginTop: spacing.xl, alignItems: "center", paddingVertical: spacing.md },
   loginText: { fontSize: fontSize.base, color: colors.primary, fontWeight: "500" },
-});
+}));

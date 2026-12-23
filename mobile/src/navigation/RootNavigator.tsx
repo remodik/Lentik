@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { View, ActivityIndicator } from "react-native";
+import { View, Text, Pressable, ActivityIndicator, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
@@ -9,7 +10,7 @@ import { ChatDrafts } from "../context/chatDrafts";
 import { useReducedMotion } from "../components/AccessibleModal";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
-import { colors, fontSize } from "../theme";
+import { colors, fontSize, radius } from "../theme";
 import type {
   RootStackParamList,
   ChatStackParamList,
@@ -21,6 +22,7 @@ import RegisterScreen from "../screens/RegisterScreen";
 import FamilySelectScreen from "../screens/FamilySelectScreen";
 import ChatsListScreen from "../screens/ChatsListScreen";
 import ChatScreen from "../screens/ChatScreen";
+import PlansScreen from "../screens/PlansScreen";
 import GalleryScreen from "../screens/GalleryScreen";
 import BudgetScreen from "../screens/BudgetScreen";
 import RemindersScreen from "../screens/RemindersScreen";
@@ -28,6 +30,31 @@ import ProfileScreen from "../screens/ProfileScreen";
 import CalendarScreen from "../screens/CalendarScreen";
 import NotesScreen from "../screens/NotesScreen";
 import PushReminderScreen from "../screens/PushReminderScreen";
+
+import { FamilySocketProvider } from "../hooks/useFamilyEvent";
+import { NotificationsProvider } from "../context/Notifications";
+import CallProvider from "../components/CallProvider";
+import WishlistsScreen from "../screens/WishlistsScreen";
+import TimeCapsulesScreen from "../screens/TimeCapsulesScreen";
+import AchievementsScreen from "../screens/AchievementsScreen";
+import FamilySettingsScreen from "../screens/FamilySettingsScreen";
+import AccountScreen from "../screens/AccountScreen";
+import TreeScreen from "../screens/TreeScreen";
+import BotsScreen from "../screens/BotsScreen";
+import AdminScreen from "../screens/AdminScreen";
+import ChannelsScreen from "../screens/ChannelsScreen";
+import NotificationsScreen from "../screens/NotificationsScreen";
+
+function FamilySession({ children, currentCall }: React.ComponentProps<typeof CallProvider>) {
+  const { currentFamily } = useFamily();
+  const { user } = useAuth();
+  if (!user || !currentFamily) return <>{children}</>;
+  return (
+    <FamilySocketProvider key={currentFamily.family_id}>
+      <CallProvider currentCall={currentCall}><NotificationsProvider>{children}</NotificationsProvider></CallProvider>
+    </FamilySocketProvider>
+  );
+}
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -63,49 +90,62 @@ function ChatsStack() {
   );
 }
 
+const tabs: Record<keyof MainTabParamList, { label: string; icon: IconName; selected: IconName }> = {
+  Chats: { label: "Чаты", icon: "chatbubbles-outline", selected: "chatbubbles" },
+  Plans: { label: "Планы", icon: "calendar-outline", selected: "calendar" },
+  Gallery: { label: "Фото", icon: "images-outline", selected: "images" },
+  Profile: { label: "Семья", icon: "people-outline", selected: "people" },
+};
+
 function MainTabs() {
+  const { bottom, left, right } = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  // Фон охватывает значок и подпись вместе. Высота учитывает размер строки и системную панель.
+  const labelSize = Math.min(fontSize.sm * fontScale, (width - 2 * Math.max(left, right)) / 18, 24);
+  const lineHeight = Math.ceil(labelSize * 1.35);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textSecondary,
+        title: tabs[route.name].label,
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
-          backgroundColor: colors.white,
-          borderTopColor: colors.border,
-          height: 70,
-          paddingBottom: 10,
-          paddingTop: 6,
+          backgroundColor: colors.surface, borderTopColor: colors.border,
+          height: 50 + lineHeight + bottom, paddingBottom: 4 + bottom, paddingTop: 4,
         },
-        tabBarLabelStyle: {
-          fontSize: fontSize.sm,
-          fontWeight: "600",
-        },
-        tabBarIcon: ({ focused, color }) => {
-          const icons: Record<string, IconName> = {
-            Chats: focused ? "chatbubbles" : "chatbubbles-outline",
-            Gallery: focused ? "images" : "images-outline",
-            Reminders: focused ? "alarm" : "alarm-outline",
-            Budget: focused ? "wallet" : "wallet-outline",
-            Profile: focused ? "person" : "person-outline",
-          };
-          const name: IconName = icons[route.name] ?? "ellipse-outline";
-          return <Ionicons name={name} size={28} color={color} />;
+        tabBarButton: ({ accessibilityState, accessibilityRole, onPress, onLongPress, testID }) => {
+          const tab = tabs[route.name];
+          const selected = !!accessibilityState?.selected;
+          const color = selected ? colors.primaryDark : colors.textSecondary;
+          return (
+            <Pressable onPress={onPress} onLongPress={onLongPress} testID={testID}
+              accessibilityLabel={tab.label} accessibilityState={accessibilityState} accessibilityRole={accessibilityRole}
+              style={({ pressed }) => ({
+                flex: 1, marginHorizontal: 3, borderRadius: radius.md, justifyContent: "center", alignItems: "center",
+                backgroundColor: selected || pressed ? colors.surfaceWarm : colors.surface,
+              })}>
+              <Ionicons name={selected ? tab.selected : tab.icon} size={26} color={color} allowFontScaling={false} />
+              <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit
+                style={{ color, lineHeight, fontSize: labelSize, fontWeight: selected ? "700" : "500" }}>
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
         },
       })}
     >
-      <Tab.Screen name="Chats" component={ChatsStack} options={{ title: "Чаты" }} />
-      <Tab.Screen name="Gallery" component={GalleryScreen} options={{ title: "Галерея" }} />
-      <Tab.Screen name="Reminders" component={RemindersScreen} options={{ title: "Напоминания" }} />
-      <Tab.Screen name="Budget" component={BudgetScreen} options={{ title: "Бюджет" }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: "Профиль" }} />
+      <Tab.Screen name="Chats" component={ChatsStack} />
+      <Tab.Screen name="Plans" component={PlansScreen} />
+      <Tab.Screen name="Gallery" component={GalleryScreen} />
+      <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );
 }
 
 export default function RootNavigator() {
   const { user, loading } = useAuth();
-  usePushNavigation();
+  const currentCall = React.useRef<string>();
+  usePushNavigation(currentCall);
   const reduceMotion = useReducedMotion();
   const { currentFamily, familyLoaded, clearFamily } = useFamily();
 
@@ -131,6 +171,7 @@ export default function RootNavigator() {
 
   return (
     <SessionDrafts key={user?.id}>
+      <FamilySession currentCall={currentCall}>
       <RootStack.Navigator
         screenOptions={{ headerShown: false, animation: reduceMotion ? "none" : "slide_from_right" }}
       >
@@ -145,7 +186,19 @@ export default function RootNavigator() {
               <RootStack.Group navigationKey={currentFamily.family_id}>
                 <RootStack.Screen name="Main" component={MainTabs} />
                 <RootStack.Screen name="Calendar" component={CalendarScreen} />
+                <RootStack.Screen name="Reminders" component={RemindersScreen} />
+                <RootStack.Screen name="Budget" component={BudgetScreen} />
                 <RootStack.Screen name="Notes" component={NotesScreen} />
+                <RootStack.Screen name="Wishlists" component={WishlistsScreen} />
+                <RootStack.Screen name="TimeCapsules" component={TimeCapsulesScreen} />
+                <RootStack.Screen name="Achievements" component={AchievementsScreen} />
+                <RootStack.Screen name="FamilySettings" component={FamilySettingsScreen} />
+                <RootStack.Screen name="Account" component={AccountScreen} />
+                <RootStack.Screen name="Tree" component={TreeScreen} />
+                <RootStack.Screen name="Bots" component={BotsScreen} />
+                {user.is_developer && <RootStack.Screen name="Admin" component={AdminScreen} />}
+                <RootStack.Screen name="Channels" component={ChannelsScreen} />
+                <RootStack.Screen name="Notifications" component={NotificationsScreen} />
               </RootStack.Group>
             ) : (
               <RootStack.Screen name="FamilySelect" component={FamilySelectScreen} />
@@ -158,6 +211,7 @@ export default function RootNavigator() {
           </>
         )}
       </RootStack.Navigator>
+      </FamilySession>
     </SessionDrafts>
   );
 }

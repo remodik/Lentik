@@ -69,7 +69,9 @@ test("Вход на Android сохраняет сессию только пос�
       inputs()[1].props.onChangeText("0123");
     });
     await submit();
-    assert.deepEqual(requests.at(-1), ["/auth/pin", { username: "test", pin: "0123" }]);
+    const registered = fields.registrationBody(" Test ", "Тест", "0123", "1990-01-01");
+    assert.equal(registered.username, "Test");
+    assert.deepEqual(requests.at(-1), ["/auth/pin", { username: registered.username, pin: registered.pin }]);
     assert.deepEqual(saved, []);
     assert.equal(inputs().length, 1);
     assert.equal(inputs()[0].props.value, "");

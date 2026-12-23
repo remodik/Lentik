@@ -244,6 +244,16 @@ function MemberCard({
         </button>
       </div>
 
+      {onContextMenu && !isMe && canManageRolesPerm && (
+        <div className="px-4 pb-3 md:hidden">
+          <button type="button" className="ui-btn ui-btn-subtle w-full" aria-haspopup="menu"
+            aria-label={`Действия для ${member.display_name}`}
+            onClick={(event) => onContextMenu(member, event)}>
+            Действия
+            <ChevronDown size={16} aria-hidden />
+          </button>
+        </div>
+      )}
       <div inert={!expanded} className={`member-card__body ${expanded ? "open" : ""}`}>
         <div className="member-divider" />
 

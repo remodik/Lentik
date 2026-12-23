@@ -154,7 +154,7 @@ export default function Tooltip({
     ...mergedHandlers,
     ref: (node: HTMLElement | null) => {
       triggerRef.current = node;
-      const origRef = (childElement as any).ref;
+      const origRef = childElement.props.ref;
       if (typeof origRef === "function") {
         origRef(node);
       } else if (origRef && typeof origRef === "object") {

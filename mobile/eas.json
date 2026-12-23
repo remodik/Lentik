@@ -6,15 +6,19 @@
       "distribution": "internal",
       "android": {
         "withoutCredentials": true
-      }
+      },
+      "node": "24.24.0"
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk",
         "withoutCredentials": true
-      }
+      },
+      "node": "24.24.0"
     },
-    "production": {}
+    "production": {
+      "node": "24.24.0"
+    }
   }
 }

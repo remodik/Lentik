@@ -15,5 +15,6 @@ export function birthdayToISO(value: string, today = new Date()): string | null 
 }
 
 export function registrationBody(username: string, display_name: string, pin: string, birthday: string) {
-  return { username, display_name, pin, birthday };
+  // API различает регистр логина при регистрации и входе.
+  return { username: username.trim(), display_name: display_name.trim(), pin, birthday };
 }

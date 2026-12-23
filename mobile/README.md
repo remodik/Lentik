@@ -214,7 +214,7 @@ npx expo start --verbose
 
 Мобильный клиент использует Expo SDK 51 и React Native 0.74.5. Версии вложенных зависимостей закреплены в `package-lock.json` и `overrides`. Устанавливайте их с включённым `postinstall`. Команда `npm ci --ignore-scripts` пропустит обязательные патчи.
 
-- Expo CLI распаковывает шаблоны через потоковый API `tar` 8. Для сборки требуется Node.js 22 или новее.
+- Expo CLI распаковывает шаблоны через потоковый API `tar` 8. Для сборки требуется Node.js 22.13 или новее.
 - Metro передаёт в `image-size` 2 содержимое изображения вместо пути.
 - `query-string` использует экспорт по умолчанию из `decode-uri-component` 0.5 для переходов по ссылкам.
 - Патч Android для `expo-notifications` описан ниже.
@@ -226,7 +226,7 @@ npm ci
 npm audit
 npm ls --all
 npx tsc --noEmit
-node --test --test-isolation=none tests/*.test.cjs tests/*.test.mjs
+node --experimental-strip-types --test tests/*.test.cjs tests/*.test.mjs
 ```
 
 При смене версии пакета проверьте соответствующий файл в `patches/` и повторите нативную сборку. Не запускайте `npm audit fix --force`. Обновляйте Expo последовательно по одной версии SDK и проверяйте каждую на устройстве или эмуляторе.

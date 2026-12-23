@@ -14,6 +14,10 @@ export const verifyLogin = (challenge_token: string, code: string) =>
 export const register = (username: string, display_name: string, pin: string, birthday: string) =>
   client.post<AuthResponse>("/auth/register", registrationBody(username, display_name, pin, birthday));
 
+// При вступлении нового участника логин назначает сервер.
+export const registerByInvite = (token: string, display_name: string, pin: string, birthday: string) =>
+  client.post<AuthResponse & { family_id: string }>("/auth/invite", { token, display_name, pin, birthday });
+
 // POST /auth/logout
 export const logout = () => client.post("/auth/logout");
 

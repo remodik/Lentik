@@ -3,7 +3,7 @@
     "name": "Lentik",
     "slug": "lentik",
     "owner": "remodiks-team",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#FFF8F0",
@@ -19,7 +19,7 @@
         "backgroundColor": "#FFF8F0"
       },
       "package": "com.lentik.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",

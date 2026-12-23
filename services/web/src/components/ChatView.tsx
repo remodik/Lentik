@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { createHistoryRecovery, mergeHistory } from "@/lib/chat-history";
+import { collectChatHistory, createHistoryRecovery, mergeHistory } from "@/lib/chat-history";
 import { ChatDraft, draftKey } from "@/lib/chat-draft";
 export type { ChatDraft } from "@/lib/chat-draft";
 import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
@@ -1771,25 +1771,8 @@ export default function ChatView({
 
     setExporting(true);
     try {
-      const pageSize = 200;
-      let beforeId: string | undefined;
-      let collected: Message[] = [];
-
-      while (true) {
-        const chunk = await getMessages(familyId, chat.id, {
-          limit: pageSize,
-          beforeId,
-        });
-        if (chunk.length === 0) break;
-
-        const normalized = chunk.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
-        collected = [...normalized, ...collected];
-
-        if (chunk.length < pageSize) break;
-
-        beforeId = chunk[0]?.id;
-        if (!beforeId) break;
-      }
+      const collected = (await collectChatHistory(chat.id, options =>
+        getMessages(familyId, chat.id, options))).map(normalizeMessage);
 
       const lines: string[] = [
         `=== Чат: ${chat.name} ===`,
@@ -1839,6 +1822,7 @@ export default function ChatView({
       URL.revokeObjectURL(url);
     } catch (e) {
       console.error("exportChatHistory failed", e);
+      void notify({ title: "Не удалось сохранить историю чата", tone: "danger" });
     } finally {
       setExporting(false);
     }
@@ -1851,24 +1835,8 @@ export default function ChatView({
 
     setExporting(true);
     try {
-      const pageSize = 200;
-      let beforeId: string | undefined;
-      let collected: Message[] = [];
-
-      while (true) {
-        const chunk = await getMessages(familyId, chat.id, {
-          limit: pageSize,
-          beforeId,
-        });
-        if (chunk.length === 0) break;
-
-        const normalized = chunk.filter((m) => m.chat_id === chat.id).map(normalizeMessage);
-        collected = [...normalized, ...collected];
-
-        if (chunk.length < pageSize) break;
-        beforeId = chunk[0]?.id;
-        if (!beforeId) break;
-      }
+      const collected = (await collectChatHistory(chat.id, options =>
+        getMessages(familyId, chat.id, options))).map(normalizeMessage);
 
       const payload = {
         chat: {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catchUpHistory, createHistoryRecovery, mergeHistory } from "../src/lib/chat-history.ts";
+import { catchUpHistory, collectChatHistory, createHistoryRecovery, mergeHistory } from "../src/lib/chat-history.ts";
 
 function history(count) {
   return Array.from({ length: count }, (_, i) => ({
@@ -12,6 +12,27 @@ function pageOf(rows, { limit, beforeId }) {
   const end = beforeId ? rows.findIndex(m => m.id === beforeId) : rows.length;
   return rows.slice(Math.max(0, end - limit), end);
 }
+
+test("Экспорт чата запрашивает не больше 100 записей и сохраняет всю историю по порядку", async () => {
+  const rows = history(305);
+  const cursors = [];
+  const result = await collectChatHistory("chat", async options => {
+    assert.equal(options.limit, 100);
+    cursors.push(options.beforeId);
+    return pageOf(rows, options);
+  });
+  assert.deepEqual(cursors, [undefined, "205", "105", "005"]);
+  assert.deepEqual(result, rows);
+});
+
+test("Экспорт исключает дубли и не выдаёт неполный файл при повторе страницы или чужом чате", async () => {
+  const rows = history(105);
+  const result = await collectChatHistory("chat", async ({ beforeId }) =>
+    beforeId ? rows.slice(0, 6) : rows.slice(5));
+  assert.deepEqual(result, rows);
+  await assert.rejects(collectChatHistory("chat", async () => rows.slice(5)), /заново/);
+  await assert.rejects(collectChatHistory("другой", async () => rows), /заново/);
+});
 
 for (const gap of [51, 125]) {
   test("После переподключения восстановлены все сообщения, пропущено " + gap, async () => {

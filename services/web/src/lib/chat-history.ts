@@ -18,6 +18,29 @@ function waitForRetry(delay: number, signal?: AbortSignal) {
 type LoadPage = (options: { limit: number; beforeId?: string }) => Promise<Message[]>;
 type ApplyPage = (page: Message[], replace: ReadonlySet<string>) => void;
 
+// API отдаёт до 100 сообщений за раз, внутри каждой страницы — от старых к новым.
+export async function collectChatHistory(chatId: string, load: LoadPage) {
+  const limit = 100;
+  const seen = new Set<string>();
+  const pages: Message[][] = [];
+  let beforeId: string | undefined;
+  while (true) {
+    const page = await load({ limit, beforeId });
+    if (!page.length) break;
+    beforeId = page[0].id;
+    if (!beforeId || seen.has(beforeId) || page.some(row => row.chat_id !== chatId)) {
+      throw new Error("Список сообщений изменился. Попробуйте сохранить историю заново.");
+    }
+    pages.push(page.filter(row => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    }));
+    if (page.length < limit) break;
+  }
+  return pages.reverse().flat();
+}
+
 // Одна граница на все попытки до полного восстановления истории.
 export function createHistoryRecovery(messagesAtDisconnect: Message[]) {
   const partialMessageIds = new Set<string>();

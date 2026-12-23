@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, FlatList, Image, RefreshControl, ScrollView, StyleSheet, Text, TextInput,
   TouchableOpacity, useWindowDimensions, View,
@@ -96,6 +96,12 @@ function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
   const current = items[index];
   const canDelete = (item: GalleryItem) => manage || item.uploaded_by === me;
   const busy = deleting || !!progress;
+  const session = useRef<AbortController>();
+  useEffect(() => {
+    const controller = new AbortController();
+    session.current = controller;
+    return () => controller.abort();
+  }, [id, me, token]);
 
   function switchTab(value: boolean) {
     if (files === value) return;
@@ -107,10 +113,12 @@ function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
   }
 
   async function upload() {
+    const signal = session.current?.signal;
+    if (!signal || signal.aborted || busy) return;
     setProgress("Выбор…");
     try {
       const uploads = files ? await pickDocuments() : await pickPhotos(true);
-      if (!uploads.length) return;
+      if (signal.aborted || !uploads.length) return;
       const errors = [];
       let saved = 0;
       for (const [i, file] of uploads.entries()) {
@@ -123,11 +131,13 @@ function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
           const body = new FormData();
           body.append("file", { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
           const { data } = await client.post<GalleryItem>(`/families/${id}/gallery`, body, {
-            headers: { "Content-Type": "multipart/form-data" }, timeout: 120000,
+            signal, headers: { "Content-Type": "multipart/form-data" }, timeout: 120000,
           });
+          if (signal.aborted) return;
           if (uploads.length === 1) switchTab(data.media_type === "file");
           saved++;
         } catch (error) {
+          if (signal.aborted) return;
           errors.push(file.name + " · " + apiErrorMessage(error, "не удалось загрузить"));
         }
       }
@@ -138,27 +148,32 @@ function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
         state.reload();
       }
       if (errors.length) Alert.alert(`Загружено ${saved} из ${uploads.length}`, errors.join("\n"));
-    } catch { Alert.alert("Не удалось выбрать файлы", "Проверьте доступ к файлам в настройках телефона."); }
-    finally { setProgress(""); }
+    } catch {
+      if (!signal.aborted) Alert.alert("Не удалось выбрать файлы", "Проверьте доступ к файлам в настройках телефона.");
+    } finally { if (!signal.aborted) setProgress(""); }
   }
 
   function remove(ids: string[]) {
+    const signal = session.current?.signal;
+    if (!signal || signal.aborted) return;
     const targets = state.items.filter(item => ids.includes(item.id) && canDelete(item));
     if (!targets.length || busy) return;
     Alert.alert(targets.length === 1 ? "Удалить файл?" : `Удалить файлы (${targets.length})?`,
       "Они исчезнут у всей семьи. Восстановить их не получится.", [
       { text: "Отмена", style: "cancel" },
       { text: "Удалить", style: "destructive", onPress: async () => {
+        if (signal.aborted) return;
         setDeleting(true);
         try {
-          if (targets.length === 1) await deleteGalleryItem(id, targets[0].id);
-          else await client.post(`/families/${id}/gallery/bulk-delete`, { ids: targets.map(item => item.id) });
+          if (targets.length === 1) await deleteGalleryItem(id, targets[0].id, signal);
+          else await client.post(`/families/${id}/gallery/bulk-delete`, { ids: targets.map(item => item.id) }, { signal });
+          if (signal.aborted) return;
           select(undefined);
           setMarked(undefined);
           state.reload();
         } catch (error) {
-          Alert.alert("Не удалось удалить", apiErrorMessage(error, "Попробуйте ещё раз."));
-        } finally { setDeleting(false); }
+          if (!signal.aborted) Alert.alert("Не удалось удалить", apiErrorMessage(error, "Попробуйте ещё раз."));
+        } finally { if (!signal.aborted) setDeleting(false); }
       } },
     ]);
   }

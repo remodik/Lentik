@@ -42,7 +42,7 @@ async function render(t, name, api, manage = false) {
     "../theme": load("theme.ts", {}),
     "../api/errors": { apiErrorMessage: (_, text) => text },
     "../api/client": api,
-    "../api/attachments": attachments(),
+    "../api/attachments": { ...attachments(), ...api.attachments },
     "../api/gallery": { deleteGalleryItem: api.delete },
     "../context/FamilyContext": { useFamily: () => ({ currentFamily: { family_id: "family", role: "member" } }) },
     "../context/AuthContext": { useAuth: () => ({ user: { id: "me" }, token: "local" }) },
@@ -87,6 +87,29 @@ async function render(t, name, api, manage = false) {
     content: () => tree.root.findAllByType("Text").map(node => node.children.join("")).join(" "),
   };
 }
+
+test("После выхода из семьи очередь галереи отменяет запрос и не отправляет следующий файл", async t => {
+  const requests = [];
+  let finish;
+  const screen = await render(t, "Gallery", {
+    async get() { return { data: [] }; },
+    attachments: { pickPhotos: async () => ["a", "b"].map(name => ({ name, uri: "file:///" + name, type: "image/png" })) },
+    post(_, body, { signal }) {
+      requests.push(signal);
+      return new Promise(resolve => { finish = resolve; });
+    },
+  });
+  let pending;
+  await act(async () => { pending = screen.button("Добавить фото или видео").props.onPress(); });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].aborted, false);
+  act(() => screen.tree.unmount());
+  assert.equal(requests[0].aborted, true);
+  finish({ data: { media_type: "image" } });
+  await pending;
+  assert.equal(requests.length, 1);
+  assert.deepEqual(screen.alerts, []);
+});
 
 test("Вложения ограничены хранилищем приложения, очистка не удаляет исходные файлы", async () => {
   const deleted = [];

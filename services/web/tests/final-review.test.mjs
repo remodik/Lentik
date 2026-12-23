@@ -29,6 +29,112 @@ function load(file, dependencies = {}) {
   return exports;
 }
 
+const { menuPlacement, default: ContextMenu } = load("components/ContextMenu.tsx", {
+  "react-dom": { createPortal: element => element },
+});
+const menuSize = { width: 256, height: 190, margin: 8, rowTop: 140, submenuHeight: 300 };
+
+test("На узком экране роли занимают место основного меню и остаются в пределах окна", () => {
+  for (const viewportWidth of [320, 390, 480]) {
+    for (const x of [0, viewportWidth / 2, viewportWidth]) {
+      const { side, left, top } = menuPlacement({
+        ...menuSize, x, y: 318, viewportWidth, viewportHeight: 320,
+      });
+      assert.equal(side, "inside");
+      assert.ok(left >= 8 && left + menuSize.width <= viewportWidth - 8);
+      assert.ok(top >= 8 && top + menuSize.height <= 312);
+    }
+  }
+});
+
+test("На широком экране меню ролей раскрывается со свободной стороны и сдвигается вверх у нижнего края", () => {
+  for (const [x, expected] of [[0, "right"], [1010, "left"]]) {
+    const { side, top, submenuTop } = menuPlacement({
+      ...menuSize, x, y: 730, viewportWidth: 1024, viewportHeight: 768,
+    });
+    assert.equal(side, expected);
+    assert.ok(top + submenuTop >= 8 && top + submenuTop + menuSize.submenuHeight <= 760);
+  }
+});
+
+function menuEnvironment(t) {
+  const frames = new Set();
+  globalThis.document = new EventTarget();
+  globalThis.window = new EventTarget();
+  globalThis.HTMLElement = class {};
+  globalThis.requestAnimationFrame = callback => {
+    frames.add(callback);
+    return callback;
+  };
+  globalThis.cancelAnimationFrame = callback => frames.delete(callback);
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.HTMLElement;
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  });
+  return () => {
+    for (const callback of frames) callback();
+    frames.clear();
+  };
+}
+
+test("Прокрутка к кнопке не закрывает меню, следующая прокрутка страницы закрывает", t => {
+  const frame = menuEnvironment(t);
+  let tree;
+  try {
+    act(() => { tree = create(React.createElement(ContextMenu, { x: 10, y: 10, entries: [], onClose() {} })); });
+    const scroll = () => act(() => { window.dispatchEvent(new Event("scroll")); });
+    scroll();
+    assert.match(tree.root.findByProps({ role: "menu" }).parent.props.className, /context-menu-enter/);
+    frame();
+    scroll();
+    assert.match(tree.root.findByProps({ role: "menu" }).parent.props.className, /context-menu-closing/);
+  } finally {
+    act(() => tree?.unmount());
+  }
+});
+
+test("Стрелка вправо открывает роли, возврат сохраняет выбор только для текущего участника", async t => {
+  let tree;
+  t.after(() => act(() => tree?.unmount()));
+  menuEnvironment(t);
+  const updates = [];
+  function member(id) {
+    return React.createElement(ContextMenu, {
+      x: 10, y: 10, onClose() {},
+      entries: [{
+        type: "submenu", label: "Роли", entries: [
+          { type: "check", label: "Владелец", disabled: true, checked: false },
+          { type: "check", label: "Семья", checked: false, onToggle: value => updates.push([id, value]) },
+        ],
+      }],
+    });
+  }
+  act(() => { tree = create(member("one")); });
+  const roles = () => tree.root.findAllByProps({ role: "menuitemcheckbox" });
+  function open() {
+    const trigger = tree.root.findByProps({ "aria-haspopup": "menu" });
+    const target = { closest: () => ({}), getAttribute: name => trigger.props[name], click: trigger.props.onClick };
+    act(() => tree.root.find(node => node.props.onKeyDown).props.onKeyDown({
+      key: "ArrowRight", target, preventDefault() {}, stopPropagation() {},
+    }));
+    assert.equal(roles()[0].props.disabled, true);
+  }
+  open();
+  await act(async () => roles()[1].props.onClick());
+  assert.deepEqual(updates, [["one", true]]);
+  act(() => tree.root.findByProps({ "data-back": true }).props.onClick());
+  assert.equal(roles().length, 0);
+  open();
+  assert.equal(roles()[1].props["aria-checked"], true);
+  act(() => tree.update(member("two")));
+  assert.equal(roles().length, 0);
+  open();
+  assert.equal(roles()[1].props["aria-checked"], false);
+});
+
 async function authForm(t, page, api, requests) {
   const { default: Form } = load(page, {
     "next/link": "a",

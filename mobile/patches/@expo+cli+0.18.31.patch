@@ -1,0 +1,73 @@
+--- a/node_modules/@expo/cli/build/src/utils/npm.js
++++ b/node_modules/@expo/cli/build/src/utils/npm.js
+@@ -53,21 +53,7 @@
+     return data;
+ }
+-function _stream() {
+-    const data = require("stream");
+-    _stream = function() {
+-        return data;
+-    };
+-    return data;
+-}
+ function _tar() {
+-    const data = /*#__PURE__*/ _interopRequireDefault(require("tar"));
++    const data = /*#__PURE__*/ require("tar");
+     _tar = function() {
+-        return data;
+-    };
+-    return data;
+-}
+-function _util() {
+-    const data = require("util");
+-    _util = function() {
+         return data;
+     };
+@@ -142,6 +128,4 @@
+     throw new _errors.CommandError("Expected results of `npm view ...` to be an array or string. Instead found: " + results);
+ }
+-// @ts-ignore
+-const pipeline = (0, _util().promisify)(_stream().Stream.pipeline);
+ async function downloadAndExtractNpmModuleAsync(npmName, props) {
+     const url = await getNpmUrlAsync(npmName);
+@@ -168,14 +152,17 @@
+     var _checksumAlgorithm;
+     const hash = _crypto().default.createHash((_checksumAlgorithm = props.checksumAlgorithm) != null ? _checksumAlgorithm : "md5");
+-    const transformStream = new (_stream()).PassThrough();
+-    transformStream.on("data", (chunk)=>{
+-        hash.update(chunk);
+-    });
+-    await pipeline(stream, transformStream, _tar().default.extract({
++    async function* input() {
++        for await (const chunk of stream) {
++            hash.update(chunk);
++            yield chunk;
++        }
++    }
++    await _tar().extract({
++        input: input(),
+         cwd,
+         filter,
+-        onentry: (0, _createFileTransform.createEntryResolver)(name),
++        onEntry: (0, _createFileTransform.createEntryResolver)(name),
+         strip: strip != null ? strip : 1
+-    }, fileList));
++    }, fileList);
+     return hash.digest("hex");
+ }
+--- a/node_modules/@expo/cli/build/src/utils/tar.js
++++ b/node_modules/@expo/cli/build/src/utils/tar.js
+@@ -15,5 +15,5 @@
+ }
+ function _tar() {
+-    const data = /*#__PURE__*/ _interopRequireDefault(require("tar"));
++    const data = /*#__PURE__*/ require("tar");
+     _tar = function() {
+         return data;
+@@ -87,5 +87,5 @@
+     // tar node module has previously had problems with big files, and seems to
+     // be slower, so only use it as a backup.
+-    await _tar().default.extract({
++    await _tar().extract({
+         file: input,
+         cwd: output

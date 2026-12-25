@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { focusDialog } from "@/lib/focusDialog";
+import { useExit } from "@/lib/useExit";
 import Tooltip from "@/components/Tooltip";
 import {
   AlertTriangle,
@@ -31,6 +33,7 @@ import {
   leaveFamily,
   renameFamily,
   getIntegrations,
+  getChannels,
   enableCalendarFeed,
   disableCalendarFeed,
   type Channel,
@@ -90,7 +93,41 @@ const CATEGORY_LABELS: Record<TabDef["category"], string> = {
   danger: "Опасная зона",
 };
 
-const CLOSE_ANIM_MS = 170;
+function FamilyChannels({ family, isOwner }: { family: Family; isOwner: boolean }) {
+  const [channels, setChannels] = useState<Channel[]>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    getChannels(family.id).then(
+      items => { if (current) setChannels(items); },
+      () => { if (current) setFailed(true); },
+    );
+    return () => { current = false; };
+  }, [family.id, attempt]);
+
+  if (failed) return (
+    <div role="alert">
+      <p>Не удалось загрузить список каналов.</p>
+      <button type="button" className="ui-btn ui-btn-subtle" onClick={() => setAttempt(n => n + 1)}>
+        Повторить
+      </button>
+    </div>
+  );
+  if (!channels) return <p role="status">Загружаем каналы…</p>;
+
+  return (
+    <ChannelPermissionsEditor
+      familyId={family.id}
+      kind="channel"
+      items={channels.map((c) => ({ id: c.id, name: c.name }))}
+      members={family.members}
+      canManage={isOwner}
+    />
+  );
+}
 
 type Props = {
   open: boolean;
@@ -98,7 +135,6 @@ type Props = {
   me: Me;
   isOwner: boolean;
   chats?: Chat[];
-  channels?: Channel[];
   onClose: () => void;
   onRenamed: (next: Family) => void;
   onLeft: () => void;
@@ -114,7 +150,6 @@ export default function FamilySettingsModal({
   me,
   isOwner,
   chats = [],
-  channels = [],
   onClose,
   onRenamed,
   onLeft,
@@ -128,47 +163,17 @@ export default function FamilySettingsModal({
     isOwner ||
     (!!perms && (perms.is_administrator || hasBit(perms.base, PERM.MANAGE_FAMILY)));
   const [active, setActive] = useState<TabId>("overview");
-  const [mounted, setMounted] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-    return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (open) {
-      setActive("overview");
-      setClosing(false);
-    }
-  }, [open, family.id]);
-
-  const triggerClose = () => {
-    if (closing) return;
-    setClosing(true);
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = setTimeout(() => {
-      onClose();
-      setClosing(false);
-    }, CLOSE_ANIM_MS);
-  };
+  const overlay = useRef<HTMLDivElement>(null);
+  const present = useExit(open ? true : null, overlay);
+  const closing = !open;
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") triggerClose();
-    };
-    document.addEventListener("keydown", onKey);
+    setActive("overview");
+    const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    return () => { document.body.style.overflow = previous; };
+  }, [open, family.id]);
 
   const visibleTabs = useMemo(
     () =>
@@ -198,19 +203,28 @@ export default function FamilySettingsModal({
     return map;
   }, [visibleTabs]);
 
-  if (!mounted || !open) return null;
+  if (!present) return null;
 
   return createPortal(
     <div
+      ref={overlay}
+      inert={!open}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       className={`lentik-overlay-anim ${closing ? "is-closing" : ""} fixed inset-0 z-[150] bg-black/55 backdrop-blur-sm flex items-stretch p-2 sm:p-3 md:p-6`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) triggerClose();
+        if (e.target === e.currentTarget) onClose();
       }}
       role="dialog"
       aria-modal="true"
       aria-label="Настройки семьи"
     >
       <div
+        ref={open ? focusDialog : undefined}
         className={`lentik-dialog-anim ${closing ? "is-closing" : ""} relative flex flex-col md:flex-row w-full max-w-[1100px] mx-auto rounded-2xl md:rounded-3xl overflow-hidden border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl shadow-[0_30px_90px_var(--scrim-4)]`}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -227,14 +241,14 @@ export default function FamilySettingsModal({
             </div>
             <button
               type="button"
-              onClick={triggerClose}
+              onClick={onClose}
               className="w-9 h-9 rounded-lg grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-white/70 transition shrink-0"
               aria-label="Закрыть"
             >
               <X className="w-4 h-4" strokeWidth={2.3} />
             </button>
           </div>
-          <div className="flex gap-1.5 overflow-x-auto px-4 pb-3 -mb-px no-scrollbar">
+          <div className="flex gap-1.5 overflow-x-auto px-4 pb-2 -mb-px sidebar-scroll">
             {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = tab.id === active;
@@ -243,12 +257,13 @@ export default function FamilySettingsModal({
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={active === tab.id}
                   onClick={() => setActive(tab.id)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[13px] font-body border transition ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 min-h-10 rounded-full text-sm font-body border ${
                     isActive
                       ? isDanger
-                        ? "bg-[var(--danger-solid)] text-white border-[color:var(--danger-solid)]"
-                        : "bg-ink-900 text-[color:var(--text-on-dark)] border-ink-900"
+                        ? "bg-[var(--danger-fg-bold)] text-[color:var(--bg-page)] border-[color:var(--danger-fg-bold)]"
+                        : "bg-ink-900 text-[color:var(--bg-page)] border-ink-900"
                       : isDanger
                         ? "text-[color:var(--danger-fg-bold)] border-[color:var(--danger-border-faint)] bg-[var(--danger-bg-soft)]"
                         : "text-ink-600 border-[color:var(--border-glass)] bg-[color:var(--bg-surface)]"
@@ -293,6 +308,7 @@ export default function FamilySettingsModal({
                       <button
                         key={tab.id}
                         type="button"
+                        aria-pressed={active === tab.id}
                         onClick={() => setActive(tab.id)}
                         className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-body text-left transition ${
                           isActive
@@ -347,7 +363,7 @@ export default function FamilySettingsModal({
             <Tooltip content="Закрыть (Esc)">
               <button
                 type="button"
-                onClick={triggerClose}
+                onClick={onClose}
                 className="w-9 h-9 rounded-lg grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-white/70 transition shrink-0"
                 aria-label="Закрыть"
               >
@@ -386,13 +402,7 @@ export default function FamilySettingsModal({
             )}
 
             {active === "channels" && (
-              <ChannelPermissionsEditor
-                familyId={family.id}
-                kind="channel"
-                items={channels.map((c) => ({ id: c.id, name: c.name }))}
-                members={family.members}
-                canManage={isOwner}
-              />
+              <FamilyChannels key={family.id} family={family} isOwner={isOwner} />
             )}
 
             {active === "chats" && (
@@ -948,7 +958,7 @@ function DangerTab({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="grid gap-3">
       <DangerCard
         title="Экспорт данных"
         description="Скачать JSON со списком участников, ролей и дат. История чатов экспортируется отдельно в каждом чате."
@@ -1029,6 +1039,13 @@ function DangerTab({
           role="dialog"
           aria-modal="true"
           aria-label="Подтверждение удаления семьи"
+          ref={focusDialog}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              if (!deleting) setDeleteStep(false);
+            }
+          }}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !deleting) setDeleteStep(false);
           }}
@@ -1056,7 +1073,8 @@ function DangerTab({
             </div>
 
             <input
-              autoFocus
+              data-autofocus
+              aria-label="Название семьи для подтверждения"
               className="input-field mt-4"
               value={deleteValue}
               onChange={(e) => {
@@ -1070,8 +1088,6 @@ function DangerTab({
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void confirmDelete();
-                } else if (e.key === "Escape") {
-                  if (!deleting) setDeleteStep(false);
                 }
               }}
             />

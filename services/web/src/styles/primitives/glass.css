@@ -1,13 +1,8 @@
 /* Reusable glassmorphism primitive styles. */
 
 .glass-sidebar {
-    background: var(--surface-haze-soft);
-    backdrop-filter: var(--blur-lg);
-    -webkit-backdrop-filter: var(--blur-lg);
-    border-right: 1px solid var(--bg-surface-subtle);
-    box-shadow:
-        1px 0 0 var(--accent-faint),
-        10px 0 40px var(--scrim-1);
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--separator);
 }
 
 .glass-surface {
@@ -20,12 +15,7 @@
 
 .glass-topbar {
     background: var(--bg-topbar);
-    backdrop-filter: var(--blur-md);
-    -webkit-backdrop-filter: var(--blur-md);
-    border-bottom: 1px solid var(--bg-surface-subtle);
-    box-shadow:
-        0 1px 0 var(--accent-faint),
-        0 10px 30px var(--scrim-1);
+    border-bottom: 1px solid var(--separator);
 }
 
 .glass-dropdown {

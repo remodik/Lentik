@@ -9,14 +9,12 @@ import {
   getMe,
   getFamily,
   getChats,
-  getChannels,
   getMyFamilies,
   joinFamilyByToken,
   kickMember,
   logout,
   renameFamily,
   type Chat,
-  type Channel,
   type Family,
   type Me,
   type MyFamily,
@@ -25,7 +23,8 @@ import {
 import { initPushNotifications, disablePushNotifications } from "@/lib/push";
 
 import { useSection } from "@/lib/useSection";
-import { focusDialog } from "@/lib/focusDialog";
+import Modal from "@/components/Modal";
+import dynamic from "next/dynamic";
 import AppLayout from "@/components/AppLayout";
 import { useConfirm } from "@/components/ConfirmDialog";
 import FamilySettingsModal from "@/components/FamilySettingsModal";
@@ -39,26 +38,33 @@ import { ExpertIdRow } from "@/components/CopyIdButton";
 import { useCtrlResize } from "@/lib/useCtrlResize";
 import ChatView, { type ChatDraft } from "@/components/ChatView";
 import ChatSettingsModal from "@/components/ChatSettingsModal";
-import GalleryView from "@/components/GalleryView";
-import FilesView from "@/components/FilesView";
-import AchievementsView from "@/components/AchievementsView";
-import MembersList from "@/components/MembersList";
-import CalendarView from "@/components/CalendarView";
-import ChannelsView from "@/components/ChannelsView";
-import NotesView from "@/components/NotesView";
-import WishlistsView from "@/components/WishlistsView";
-import BudgetView from "@/components/BudgetView";
-import RemindersView from "@/components/RemindersView";
-import FamilyTreeView from "@/components/FamilyTreeView";
-import TimeCapsulesView from "@/components/TimeCapsulesView";
-import BotsView from "@/components/BotsView";
 import SubscriptionModal from "@/components/SubscriptionModal";
 import { FREE_FAMILY_LIMIT, isFamilyLimitError } from "@/lib/families";
 import { apiFetch } from "@/lib/api-base";
 import type { PresenceUpdateEvent } from "@/components/NotificationSystem";
 
+function SectionLoading() {
+  return <p role="status" className="p-5 text-ink-500">Загружаем раздел…</p>;
+}
+
+const GalleryView = dynamic(() => import("@/components/GalleryView"), { loading: SectionLoading });
+const FilesView = dynamic(() => import("@/components/FilesView"), { loading: SectionLoading });
+const AchievementsView = dynamic(() => import("@/components/AchievementsView"), { loading: SectionLoading });
+const MembersList = dynamic(() => import("@/components/MembersList"), { loading: SectionLoading });
+const CalendarView = dynamic(() => import("@/components/CalendarView"), { loading: SectionLoading });
+const ChannelsView = dynamic(() => import("@/components/ChannelsView"), { loading: SectionLoading });
+const NotesView = dynamic(() => import("@/components/NotesView"), { loading: SectionLoading });
+const WishlistsView = dynamic(() => import("@/components/WishlistsView"), { loading: SectionLoading });
+const BudgetView = dynamic(() => import("@/components/BudgetView"), { loading: SectionLoading });
+const RemindersView = dynamic(() => import("@/components/RemindersView"), { loading: SectionLoading });
+const FamilyTreeView = dynamic(() => import("@/components/FamilyTreeView"), { loading: SectionLoading });
+const TimeCapsulesView = dynamic(() => import("@/components/TimeCapsulesView"), { loading: SectionLoading });
+const BotsView = dynamic(() => import("@/components/BotsView"), { loading: SectionLoading });
+
+
 export default function AppPage() {
   const router = useRouter();
+  const [logoutState, setLogoutState] = useState<"pending" | "failed" | null>(null);
   const drafts = useRef(new Map<string, ChatDraft>());
   const { confirm, notify } = useConfirm();
   const { openContextMenu } = useContextMenu();
@@ -74,9 +80,7 @@ export default function AppPage() {
   const [myFamilies, setMyFamilies] = useState<MyFamily[]>([]);
   const [family, setFamily] = useState<Family | null>(null);
   const [chats, setChats] = useState<Chat[]>([]);
-  const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [section, setSection] = useSection();
   const [showChats, setShowChats] = useState(false);
 
@@ -110,61 +114,40 @@ export default function AppPage() {
     [chats, activeChatId],
   );
 
+  const loadVersion = useRef(0);
+  const requestedFamily = useRef<string | undefined>(undefined);
+
   useEffect(() => {
     void loadApp();
+    return () => { loadVersion.current++; };
   }, []);
 
   async function loadApp(familyId?: string) {
+    const version = ++loadVersion.current;
+    requestedFamily.current = familyId;
     setLoading(true);
     setLoadError("");
     try {
-      const meData = await getMe();
-      setMe(meData);
-
-      // Подписка на push-уведомления (тихо, если выключено/не поддерживается).
-      void initPushNotifications();
-
-      const families = await getMyFamilies();
-      setMyFamilies(families);
-
+      const [meData, families] = await Promise.all([getMe(), getMyFamilies()]);
+      if (version !== loadVersion.current) return;
       if (families.length === 0) {
-        router.push("/onboarding");
+        router.replace("/onboarding");
         return;
       }
 
-      const stored = localStorage.getItem("familyId");
-      let targetId =
-        familyId ??
-        (stored && families.find((f) => f.family_id === stored)
-          ? stored
-          : families[0].family_id);
-      localStorage.setItem("familyId", targetId);
+      let stored: string | null = null;
+      try { stored = localStorage.getItem("familyId"); } catch {}
+      const targetId = familyId ?? families.find(f => f.family_id === stored)?.family_id ?? families[0].family_id;
 
-      let familyData: Family;
-      let chatsData: Chat[];
-      let channelsData: Channel[];
-      try {
-        [familyData, chatsData, channelsData] = await Promise.all([
-          getFamily(targetId),
-          getChats(targetId),
-          getChannels(targetId).catch(() => [] as Channel[]),
-        ]);
-      } catch {
-        const fallbackId = families.find((f) => f.family_id !== targetId)?.family_id;
-        if (!fallbackId) throw new Error("Не удалось открыть выбранную семью");
-        targetId = fallbackId;
-        localStorage.setItem("familyId", targetId);
-        [familyData, chatsData, channelsData] = await Promise.all([
-          getFamily(targetId),
-          getChats(targetId),
-          getChannels(targetId).catch(() => [] as Channel[]),
-        ]);
-      }
-
+      // Ошибка сети не должна незаметно открывать переписку другой семьи.
+      const [familyData, chatsData] = await Promise.all([getFamily(targetId), getChats(targetId)]);
+      if (version !== loadVersion.current) return;
+      try { localStorage.setItem("familyId", targetId); } catch {}
+      void initPushNotifications();
+      setMe(meData);
+      setMyFamilies(families);
       setFamily(familyData);
       setChats(chatsData);
-      setChannels(channelsData);
-      setSelectedChannelId(null);
 
       const nextChatId =
         (activeChatId && chatsData.find((c) => c.id === activeChatId)?.id) ??
@@ -173,16 +156,17 @@ export default function AppPage() {
       setActiveChatId(nextChatId);
       setShowChats(false);
     } catch (err: unknown) {
+      if (version !== loadVersion.current) return;
       const status = (err as { status?: number })?.status;
       if (status === 401) {
-        localStorage.removeItem("familyId");
+        try { localStorage.removeItem("familyId"); } catch {}
         router.push("/login");
         return;
       }
       console.error("loadApp failed", err);
       setLoadError(err instanceof Error ? err.message : "Ошибка загрузки данных");
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }
 
@@ -199,7 +183,7 @@ export default function AppPage() {
     setFamilySettingsOpen(false);
     setSection("chat");
     setActiveChatId(null);
-    localStorage.removeItem("familyId");
+    try { localStorage.removeItem("familyId"); } catch {}
     void loadApp();
   }
 
@@ -220,18 +204,31 @@ export default function AppPage() {
   );
 
   async function handleLogout() {
-    try {
-      await disablePushNotifications();
-    } catch {}
+    if (logoutState === "pending") return;
+    setLogoutState("pending");
+    await disablePushNotifications();
     try {
       await logout();
-    } catch {}
-    localStorage.removeItem("familyId");
-    router.push("/login");
+    } catch (error) {
+      // Cookie httpOnly может остаться действительной, пока сервер не подтвердил выход.
+      if ((error as { status?: number }).status !== 401) {
+        setLogoutState("failed");
+        return;
+      }
+    }
+    try { localStorage.removeItem("familyId"); } catch {}
+    router.replace("/login");
+  }
+
+  function cancelLogout() {
+    setLogoutState(null);
+    if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+      void initPushNotifications();
+    }
   }
 
   function handleOpenLogin() {
-    localStorage.removeItem("familyId");
+    try { localStorage.removeItem("familyId"); } catch {}
     router.push("/login");
   }
 
@@ -288,16 +285,18 @@ export default function AppPage() {
   async function refreshFamily() {
     if (!familyId) return;
     const updated = await getFamily(familyId);
-    setFamily(updated);
+    setFamily(prev => prev?.id === updated.id ? updated : prev);
   }
 
   const [showNewChat, setShowNewChat] = useState(false);
   const [newChatName, setNewChatName] = useState("");
+  const [chatError, setChatError] = useState("");
   const [creatingChat, setCreatingChat] = useState(false);
 
   async function handleCreateChat(e: React.FormEvent) {
     e.preventDefault();
-    if (!newChatName.trim() || !family) return;
+    if (creatingChat || !newChatName.trim() || !family) return;
+    setChatError("");
     setCreatingChat(true);
     try {
       const res = await apiFetch(`/families/${family.id}/chats`, {
@@ -312,7 +311,7 @@ export default function AppPage() {
       setNewChatName("");
       setShowNewChat(false);
     } catch {
-      void notify({ title: "Ошибка при создании чата", tone: "danger" });
+      setChatError("Не удалось создать чат. Проверьте соединение и попробуйте ещё раз.");
     } finally {
       setCreatingChat(false);
     }
@@ -361,7 +360,7 @@ export default function AppPage() {
 
   async function submitRenameFamily(e: React.FormEvent) {
     e.preventDefault();
-    if (!renameTarget) return;
+    if (renaming || !renameTarget) return;
     const next = renameValue.trim();
     if (!next || next === renameTarget.name) {
       setRenameTarget(null);
@@ -406,9 +405,10 @@ export default function AppPage() {
 
   async function submitJoinFamily(e: React.FormEvent) {
     e.preventDefault();
+    if (joining) return;
     const token = extractInviteToken(joinValue);
     if (!token) {
-      setJoinError("Вставьте ссылку или токен приглашения");
+      setJoinError("Вставьте ссылку или код приглашения");
       return;
     }
     setJoining(true);
@@ -426,8 +426,9 @@ export default function AppPage() {
 
   async function handleCreateFamily(e: React.FormEvent) {
     e.preventDefault();
+    if (creatingFamily) return;
     if (!newFamilyName.trim()) {
-      setCreateFamilyError("Введи название семьи");
+      setCreateFamilyError("Введите название семьи");
       return;
     }
 
@@ -455,19 +456,19 @@ export default function AppPage() {
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="glass-page-card glossy p-8 w-full max-w-md text-center">
           <AlertTriangle className="w-10 h-10 text-[color:var(--danger-fg)] mx-auto mb-3" strokeWidth={1.9} />
-          <h2 className="font-display text-2xl text-ink-900">Не удалось открыть приложение</h2>
+          <h1 role="alert" className="font-display text-2xl text-ink-900">Не удалось открыть приложение</h1>
           <p className="text-sm text-ink-500 mt-2 font-body">{loadError}</p>
-          <div className="mt-5 flex gap-2 justify-center">
+          <div className="mt-5 flex flex-wrap gap-2 justify-center">
             <button
               type="button"
               className="ui-btn ui-btn-primary inline-flex items-center gap-2"
-              onClick={() => void loadApp()}
+              onClick={() => void loadApp(requestedFamily.current)}
             >
               <RefreshCw className="w-4 h-4" strokeWidth={2.1} />
               Повторить
             </button>
             <button type="button" className="ui-btn ui-btn-subtle" onClick={handleOpenLogin}>
-              На логин
+              Ко входу
             </button>
           </div>
         </div>
@@ -478,8 +479,8 @@ export default function AppPage() {
   if (loading || !me || !family) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="font-display text-2xl text-ink-300 animate-pulse">
-          Lentik
+        <div role="status" className="font-display text-2xl text-ink-300">
+          Загружаем Lentik…
         </div>
       </div>
     );
@@ -514,19 +515,6 @@ export default function AppPage() {
         setSection("chat");
         chooseChat(chatId);
       }}
-      chats={chats}
-      activeChatId={activeChatId}
-      channels={channels}
-      selectedChannelId={selectedChannelId}
-      onChatSelect={(chatId) => {
-        setSection("chat");
-        chooseChat(chatId);
-      }}
-      onChannelSelect={(channelId) => {
-        setSelectedChannelId(channelId);
-        setSection("channels");
-      }}
-      onCreateChat={isOwner ? () => setShowNewChat(true) : undefined}
     >
       {section === "chat" && (
         <div className="chat-viewport h-full min-h-0">
@@ -539,24 +527,21 @@ export default function AppPage() {
             {showChats && activeChat ? "Вернуться в чат" : "Все чаты"}
           </button>
           <aside
-            className="relative w-full md:shrink-0 md:w-[var(--lentik-sidebar-w)] md:min-w-[var(--lentik-sidebar-w)] border-b md:border-b-0 md:border-r p-3 md:p-4"
+            className="relative flex flex-col min-h-0 md:shrink-0 border-b md:border-b-0 md:border-r p-3 md:p-4"
             style={{
               borderColor: "var(--border-warm-dim)",
               background: "var(--bg-surface-subtle)",
               ["--lentik-sidebar-w" as never]: `${chatSidebarResize.width}px`,
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.14em] text-ink-400 font-body">Чаты</p>
-                <p className="text-sm text-ink-600 font-body mt-0.5">Беседы семьи</p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-xl">Беседы</h2>
 
               {isOwner && (
                 <button
                   type="button"
                   className="ui-btn ui-btn-subtle !px-2.5 !py-1.5 inline-flex items-center gap-1.5"
-                  onClick={() => setShowNewChat(true)}
+                  onClick={() => { setChatError(""); setShowNewChat(true); }}
                 >
                   <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
                   Создать чат
@@ -564,7 +549,7 @@ export default function AppPage() {
               )}
             </div>
 
-            <div className="mt-3 md:mt-4 space-y-1.5 h-[calc(100%-66px)] overflow-y-auto sidebar-scroll pr-1">
+            <div className="mt-3 md:mt-4 space-y-1.5 flex-1 min-h-0 overflow-y-auto sidebar-scroll pr-1">
               {chats.length === 0 ? (
                 <div
                   className="rounded-2xl border p-4 text-sm text-ink-400 font-body"
@@ -575,7 +560,7 @@ export default function AppPage() {
                     <button
                       type="button"
                       className="ui-btn ui-btn-subtle mt-3"
-                      onClick={() => setShowNewChat(true)}
+                      onClick={() => { setChatError(""); setShowNewChat(true); }}
                     >
                       Создать чат
                     </button>
@@ -695,7 +680,7 @@ export default function AppPage() {
 
             <div
               {...chatSidebarResize.handleProps}
-              className={`hidden md:block absolute top-0 right-0 h-full w-1.5 -mr-[3px] z-10 transition ${
+              className={`hidden md:block absolute top-0 right-0 h-full w-1.5 z-10 transition ${
                 chatSidebarResize.ctrlReady || chatSidebarResize.dragging
                   ? "cursor-col-resize bg-warm-400/55"
                   : "cursor-default hover:bg-white/0"
@@ -738,23 +723,23 @@ export default function AppPage() {
       )}
 
       {section === "gallery" && (
-        <GalleryView familyId={familyId} meId={me.id} />
+        <GalleryView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "files" && (
-        <FilesView familyId={familyId} meId={me.id} />
+        <FilesView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "calendar" && (
-        <CalendarView
+        <CalendarView key={familyId}
           familyId={familyId}
           meId={me.id}
           members={family.members ?? []}
         />
       )}
       {section === "channels" && (
-        <ChannelsView
+        <ChannelsView key={familyId}
+          members={family.members}
           familyId={familyId}
           isOwner={isOwner}
-          externalChannelId={selectedChannelId}
           meBirthday={me.birthday}
         />
       )}
@@ -762,7 +747,7 @@ export default function AppPage() {
         <NotesView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "budget" && (
-        <BudgetView
+        <BudgetView key={familyId}
           familyId={familyId}
           meId={me.id}
           members={family.members ?? []}
@@ -782,132 +767,111 @@ export default function AppPage() {
         <MembersList key={familyId} family={family} me={me} onKick={handleKick} onRefresh={refreshFamily} />
       )}
       {section === "time-capsules" && (
-        <TimeCapsulesView familyId={familyId} meId={me.id} />
+        <TimeCapsulesView key={familyId} familyId={familyId} meId={me.id} />
       )}
       {section === "tree" && (
-        <FamilyTreeView familyId={familyId} family={family} meId={me.id} />
+        <FamilyTreeView key={familyId} familyId={familyId} family={family} meId={me.id} />
       )}
-      {section === "bots" && <BotsView familyId={familyId} />}
+      {section === "bots" && <BotsView key={familyId} familyId={familyId} />}
 
-      {/* Create chat modal */}
-      {showNewChat && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !creatingChat && setShowNewChat(false)}
-          onKeyDown={e => { if (e.key === "Escape") !creatingChat && setShowNewChat(false); }}
-          ref={focusDialog}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Создать чат"
-        >
-          <div
-            className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-              Новый чат
-            </p>
-            <h2 className="font-display text-2xl text-ink-900 mt-1">Создать чат</h2>
-
-            <form
-              onSubmit={(e) => void handleCreateChat(e)}
-              className="mt-5 space-y-3"
-            >
-              <input
-                className="input-field"
-                value={newChatName}
-                onChange={(e) => setNewChatName(e.target.value)}
-                placeholder="Название чата"
-                data-autofocus
-                maxLength={32}
-                data-testid="new-chat-name-input"
-              />
-
-              <div className="flex gap-2 justify-end pt-1">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={() => {
-                    setShowNewChat(false);
-                    setNewChatName("");
-                  }}
-                  disabled={creatingChat}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  className="ui-btn ui-btn-primary"
-                  disabled={creatingChat || !newChatName.trim()}
-                  data-testid="create-chat-submit"
-                >
-                  {creatingChat ? "Создание…" : "Создать"}
-                </button>
+      {logoutState && (
+        <Modal title="Выход из аккаунта" busy={logoutState === "pending"} onClose={cancelLogout}>
+          {logoutState === "pending" ? <p role="status">Завершаем сеанс…</p> : (
+            <>
+              <p role="alert">Не удалось подтвердить выход. Сеанс может оставаться активным. Проверьте подключение и повторите попытку.</p>
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
+                <button className="ui-btn ui-btn-subtle" onClick={cancelLogout}>Остаться</button>
+                <button className="ui-btn ui-btn-primary" onClick={handleLogout}>Повторить</button>
               </div>
-            </form>
-          </div>
-        </div>
+            </>
+          )}
+        </Modal>
+      )}
+
+      {/* Создание чата */}
+      {showNewChat && (
+        <Modal title="Создать чат" size="sm" busy={creatingChat} onClose={() => setShowNewChat(false)}>
+          <form
+            onSubmit={(e) => void handleCreateChat(e)}
+            className="space-y-4"
+          >
+            <input
+              className="input-field"
+              aria-label="Название чата"
+              readOnly={creatingChat}
+              value={newChatName}
+              onChange={(e) => setNewChatName(e.target.value)}
+              placeholder="Название чата"
+              data-autofocus
+              maxLength={32}
+              data-testid="new-chat-name-input"
+            />
+
+            {chatError && <p role="alert" className="text-sm text-[color:var(--danger-fg-strong)]">{chatError}</p>}
+            <div className="flex flex-wrap gap-2 justify-end pt-1">
+              <button
+                type="button"
+                className="ui-btn ui-btn-subtle"
+                onClick={() => {
+                  setShowNewChat(false);
+                  setNewChatName("");
+                }}
+                disabled={creatingChat}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="ui-btn ui-btn-primary"
+                disabled={creatingChat || !newChatName.trim()}
+                data-testid="create-chat-submit"
+              >
+                {creatingChat ? "Создание…" : "Создать"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {/* Create family modal */}
       {showCreateFamily && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !creatingFamily && setShowCreateFamily(false)}
-          onKeyDown={e => { if (e.key === "Escape") !creatingFamily && setShowCreateFamily(false); }}
-          ref={focusDialog}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Создать семью"
-        >
-          <div
-            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-              Новая семья
-            </p>
-            <h2 className="font-display text-2xl text-ink-900 mt-1">
-              Создать семейное пространство
-            </h2>
-            <p className="text-sm text-ink-500 mt-2 font-body">
-              На бесплатном плане: {myFamilies.length}/{FREE_FAMILY_LIMIT} семей.
-            </p>
+        <Modal title="Создать семью" size="sm" busy={creatingFamily} onClose={() => setShowCreateFamily(false)}>
+          <p className="mb-4 text-ink-600">Семей на бесплатном плане — {myFamilies.length} из {FREE_FAMILY_LIMIT}</p>
+          <form onSubmit={(e) => void handleCreateFamily(e)} className="space-y-4">
+            <input
+              className="input-field"
+              aria-label="Название семьи"
+              readOnly={creatingFamily}
+              value={newFamilyName}
+              onChange={(e) => setNewFamilyName(e.target.value)}
+              placeholder="Например, Дом у озера"
+              data-autofocus
+              maxLength={32}
+            />
 
-            <form onSubmit={(e) => void handleCreateFamily(e)} className="mt-5 space-y-3">
-              <input
-                className="input-field"
-                value={newFamilyName}
-                onChange={(e) => setNewFamilyName(e.target.value)}
-                placeholder="Например: Семья Смирновых"
-                data-autofocus
-                maxLength={32}
-              />
+            {createFamilyError && (
+              <p role="alert" className="text-sm text-[color:var(--danger-fg-strong)] font-body">{createFamilyError}</p>
+            )}
 
-              {createFamilyError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{createFamilyError}</p>
-              )}
-
-              <div className="flex gap-2 justify-end pt-1">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={() => setShowCreateFamily(false)}
-                  disabled={creatingFamily}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  className="ui-btn ui-btn-primary"
-                  disabled={creatingFamily || !newFamilyName.trim()}
-                >
-                  {creatingFamily ? "Создание…" : "Создать"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            <div className="flex flex-wrap gap-2 justify-end pt-1">
+              <button
+                type="button"
+                className="ui-btn ui-btn-subtle"
+                onClick={() => setShowCreateFamily(false)}
+                disabled={creatingFamily}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="ui-btn ui-btn-primary"
+                disabled={creatingFamily || !newFamilyName.trim()}
+              >
+                {creatingFamily ? "Создание…" : "Создать"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       <SubscriptionModal
@@ -930,113 +894,76 @@ export default function AppPage() {
       )}
 
       {renameTarget && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !renaming && setRenameTarget(null)}
-          onKeyDown={e => { if (e.key === "Escape") !renaming && setRenameTarget(null); }}
-          ref={focusDialog}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Переименовать семью"
-        >
-          <div
-            className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-              Семья
-            </p>
-            <h2 className="font-display text-2xl text-ink-900 mt-1">
-              Переименовать
-            </h2>
-            <form onSubmit={(e) => void submitRenameFamily(e)} className="mt-5 space-y-3">
-              <input
-                className="input-field"
-                value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                placeholder="Новое название"
-                data-autofocus
-                maxLength={32}
-              />
-              {renameError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{renameError}</p>
-              )}
-              <div className="flex gap-2 justify-end pt-1">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={() => setRenameTarget(null)}
-                  disabled={renaming}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  className="ui-btn ui-btn-primary"
-                  disabled={renaming || !renameValue.trim()}
-                >
-                  {renaming ? "Сохранение…" : "Сохранить"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <Modal title="Переименовать семью" size="sm" busy={renaming} onClose={() => setRenameTarget(null)}>
+          <form onSubmit={(e) => void submitRenameFamily(e)} className="space-y-4">
+            <input
+              className="input-field"
+              aria-label="Новое название"
+              readOnly={renaming}
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder="Новое название"
+              data-autofocus
+              maxLength={32}
+            />
+            {renameError && (
+              <p role="alert" className="text-sm text-[color:var(--danger-fg-strong)] font-body">{renameError}</p>
+            )}
+            <div className="flex flex-wrap gap-2 justify-end pt-1">
+              <button
+                type="button"
+                className="ui-btn ui-btn-subtle"
+                onClick={() => setRenameTarget(null)}
+                disabled={renaming}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="ui-btn ui-btn-primary"
+                disabled={renaming || !renameValue.trim()}
+              >
+                {renaming ? "Сохранение…" : "Сохранить"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {joinOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !joining && setJoinOpen(false)}
-          onKeyDown={e => { if (e.key === "Escape") !joining && setJoinOpen(false); }}
-          ref={focusDialog}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Вступить в семью"
-        >
-          <div
-            className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-              Приглашение
-            </p>
-            <h2 className="font-display text-2xl text-ink-900 mt-1">
-              Вступить в семью
-            </h2>
-            <p className="text-sm text-ink-500 mt-2 font-body">
-              Вставьте ссылку приглашения или токен.
-            </p>
-            <form onSubmit={(e) => void submitJoinFamily(e)} className="mt-5 space-y-3">
-              <input
-                className="input-field"
-                value={joinValue}
-                onChange={(e) => setJoinValue(e.target.value)}
-                placeholder="https://… или токен"
-                data-autofocus
-              />
-              {joinError && (
-                <p className="text-sm text-[color:var(--danger-fg-strong)] font-body">{joinError}</p>
-              )}
-              <div className="flex gap-2 justify-end pt-1">
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle"
-                  onClick={() => setJoinOpen(false)}
-                  disabled={joining}
-                >
-                  Отмена
-                </button>
-                <button
-                  type="submit"
-                  className="ui-btn ui-btn-primary"
-                  disabled={joining || !joinValue.trim()}
-                >
-                  {joining ? "Вступление…" : "Вступить"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <Modal title="Вступить в семью" size="sm" busy={joining} onClose={() => setJoinOpen(false)}>
+          <form onSubmit={(e) => void submitJoinFamily(e)} className="space-y-4">
+            <input
+              className="input-field"
+              aria-label="Ссылка или код приглашения"
+              readOnly={joining}
+              value={joinValue}
+              onChange={(e) => setJoinValue(e.target.value)}
+              placeholder="Ссылка или код приглашения"
+              data-autofocus
+            />
+            {joinError && (
+              <p role="alert" className="text-sm text-[color:var(--danger-fg-strong)] font-body">{joinError}</p>
+            )}
+            <div className="flex flex-wrap gap-2 justify-end pt-1">
+              <button
+                type="button"
+                className="ui-btn ui-btn-subtle"
+                onClick={() => setJoinOpen(false)}
+                disabled={joining}
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="ui-btn ui-btn-primary"
+                disabled={joining || !joinValue.trim()}
+              >
+                {joining ? "Вступление…" : "Вступить"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       <FamilySettingsModal
@@ -1045,7 +972,6 @@ export default function AppPage() {
         me={me}
         isOwner={isOwner}
         chats={chats}
-        channels={channels}
         onClose={() => setFamilySettingsOpen(false)}
         onRenamed={(updated) => {
           setMyFamilies((prev) =>
@@ -1059,7 +985,7 @@ export default function AppPage() {
         }}
         onLeft={() => {
           setFamilySettingsOpen(false);
-          localStorage.removeItem("familyId");
+          try { localStorage.removeItem("familyId"); } catch {}
           void loadApp();
         }}
         onDeleted={() => {

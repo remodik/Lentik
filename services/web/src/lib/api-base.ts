@@ -158,8 +158,9 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
       headers,
     });
   } catch (error) {
+    if (init.signal?.aborted) throw error;
     throw new Error(
-      `Не удалось подключиться к API (${API_BASE}). Проверь, что backend доступен.`,
+      "Не удалось связаться с Lentik. Проверьте подключение и повторите попытку.",
       { cause: error },
     );
   }

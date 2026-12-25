@@ -6,6 +6,7 @@ import { ChatDraft, draftKey } from "@/lib/chat-draft";
 export type { ChatDraft } from "@/lib/chat-draft";
 import ChatVoiceRecorder from "@/components/ChatVoiceRecorder";
 import { CallButton } from "./CallProvider";
+import Modal from "@/components/Modal";
 import Tooltip from "@/components/Tooltip";
 import {
   Clock as ClockIcon,
@@ -227,8 +228,8 @@ function renderText(text: string, meUsername: string) {
           key={i}
           className={`inline-flex rounded px-1.5 py-0.5 text-[13px] font-medium ${
             isMe
-              ? "bg-warm-100/75 text-warm-700 border border-warm-200/55"
-              : "bg-white/55 text-ink-700 border border-white/65"
+              ? "bg-[var(--accent-soft)] text-[color:var(--text-primary)] border border-[color:var(--accent-border)]"
+              : "bg-[var(--bg-surface-strong)] text-ink-700 border border-[color:var(--border-glass)]"
           }`}
           title={isMe ? "Это вы" : `Упоминание: ${uname}`}
         >
@@ -349,6 +350,7 @@ function BotModalDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     for (const input of spec.inputs) {
       if (input.required !== false && !values[input.custom_id]?.trim()) {
         setError(`Заполните: ${input.label}`);
@@ -368,88 +370,64 @@ function BotModalDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-      onClick={() => !submitting && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-label={spec.title}
-    >
-      <div
-        className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-5">
-          <h3 className="font-display text-xl text-ink-900">{spec.title}</h3>
+    <Modal title={spec.title} busy={submitting} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="space-y-3">
+        {spec.inputs.map((input, index) => (
+          <div key={input.custom_id}>
+            <label htmlFor={`bot-input-${index}`} className="text-sm font-semibold text-ink-700 mb-1.5 block">
+              {input.label}
+              {input.required === false && (
+                <span className="text-ink-300 normal-case font-normal"> (необязательно)</span>
+              )}
+            </label>
+            {input.style === "paragraph" ? (
+              <textarea
+                className="input-field resize-none"
+                rows={3}
+                id={`bot-input-${index}`}
+                value={values[input.custom_id] ?? ""}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, [input.custom_id]: e.target.value }))
+                }
+                placeholder={input.placeholder ?? ""}
+                maxLength={input.max_length ?? 4000}
+              />
+            ) : (
+              <input
+                type="text"
+                className="input-field"
+                id={`bot-input-${index}`}
+                value={values[input.custom_id] ?? ""}
+                onChange={(e) =>
+                  setValues((p) => ({ ...p, [input.custom_id]: e.target.value }))
+                }
+                placeholder={input.placeholder ?? ""}
+                maxLength={input.max_length ?? 4000}
+              />
+            )}
+          </div>
+        ))}
+        {error && <p role="alert" className="text-[color:var(--danger-fg-bold)] text-sm font-body">{error}</p>}
+        <div className="flex flex-wrap gap-3 pt-2">
+          <button
+            type="submit"
+            className="flex-1 ui-btn ui-btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            disabled={submitting}
+          >
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
+            {submitting ? "Отправка…" : "Отправить"}
+          </button>
           <button
             type="button"
+            className="flex-1 ui-btn ui-btn-subtle py-2.5"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
             disabled={submitting}
-            aria-label="Закрыть"
           >
-            <X className="w-4 h-4" strokeWidth={2.3} />
+            Отмена
           </button>
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {spec.inputs.map((input) => (
-            <div key={input.custom_id}>
-              <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                {input.label}
-                {input.required === false && (
-                  <span className="text-ink-300 normal-case font-normal"> (необязательно)</span>
-                )}
-              </label>
-              {input.style === "paragraph" ? (
-                <textarea
-                  className="input-field resize-none"
-                  rows={3}
-                  value={values[input.custom_id] ?? ""}
-                  onChange={(e) =>
-                    setValues((p) => ({ ...p, [input.custom_id]: e.target.value }))
-                  }
-                  placeholder={input.placeholder ?? ""}
-                  maxLength={input.max_length ?? 4000}
-                />
-              ) : (
-                <input
-                  type="text"
-                  className="input-field"
-                  value={values[input.custom_id] ?? ""}
-                  onChange={(e) =>
-                    setValues((p) => ({ ...p, [input.custom_id]: e.target.value }))
-                  }
-                  placeholder={input.placeholder ?? ""}
-                  maxLength={input.max_length ?? 4000}
-                />
-              )}
-            </div>
-          ))}
-
-          {error && <p className="text-red-500 text-sm font-body">{error}</p>}
-
-          <div className="flex gap-3 pt-2">
-            <button
-              type="submit"
-              className="flex-1 btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
-              disabled={submitting}
-            >
-              {submitting ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
-              {submitting ? "Отправка…" : "Отправить"}
-            </button>
-            <button
-              type="button"
-              className="flex-1 ui-btn ui-btn-subtle py-2.5"
-              onClick={onClose}
-              disabled={submitting}
-            >
-              Отмена
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -537,7 +515,7 @@ function VoiceAttachmentPlayer({ attachment }: { attachment: MessageAttachment }
   };
 
   return (
-    <div className="flex items-center gap-2.5 py-2 px-3 rounded-xl border border-white/65 bg-white/55 max-w-[260px]">
+    <div className="flex items-center gap-2.5 py-2 px-3 rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] max-w-[260px]">
       <audio
         ref={audioRef}
         src={safeAudioSrc || undefined}
@@ -610,13 +588,13 @@ function AttachmentView({
             fileName: attachment.file_name,
           })
         }
-        className="inline-block group/img relative rounded-lg overflow-hidden border border-white/70 shadow-sm transition hover:brightness-95"
+        className="inline-block group/img w-fit max-w-[min(362px,100%)] relative rounded-lg overflow-hidden border border-[color:var(--border-glass)] shadow-sm transition hover:brightness-95"
         aria-label={`Открыть ${attachment.file_name}`}
       >
         <img
           src={safeImageSrc}
           alt={attachment.file_name}
-          className="max-w-[min(360px,100%)] max-h-[320px] block object-cover"
+          className="max-w-full max-h-[320px] block object-cover"
         />
       </button>
     );
@@ -627,7 +605,7 @@ function AttachmentView({
       <div className="max-w-[min(420px,100%)] w-full">
         <CustomVideoPlayer
           src={attachment.url}
-          className="max-h-[320px] border border-white/70 shadow-sm"
+          className="max-h-[320px] border border-[color:var(--border-glass)] shadow-sm"
         />
       </div>
     );
@@ -646,7 +624,7 @@ function AttachmentView({
     <a
       href={safeHref}
       download={attachment.file_name}
-      className="inline-flex items-center gap-2 rounded-lg border border-white/65 bg-white/52 px-3 py-2 text-ink-700 hover:bg-white/72 transition"
+      className="inline-flex items-center gap-2 rounded-lg border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-3 py-2 text-ink-700 hover:bg-[var(--bg-surface-strong)] transition"
     >
       <FileText className="w-4 h-4 text-ink-500" />
       <span className="text-[13px] font-medium">{attachment.file_name}</span>
@@ -775,6 +753,16 @@ export default function ChatView({
   // clicking the trigger again toggles (rather than close-then-reopen).
   const emojiBtnRef = useRef<HTMLButtonElement>(null);
   const reactionTriggerRef = useRef<HTMLElement | null>(null);
+  const [reactionStatus, setReactionStatus] = useState<Record<string, "pending" | "failed">>({});
+  const reactionRequests = useRef(new Map<string, { emoji: string; added: boolean }>());
+  const confirmReaction = useCallback((messageId: string) => {
+    reactionRequests.current.delete(messageId);
+    setReactionStatus((current) => {
+      const next = { ...current };
+      delete next[messageId];
+      return next;
+    });
+  }, []);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const followLatest = useRef(true);
   const lastMessageId = useRef<string | undefined>(undefined);
@@ -1203,12 +1191,31 @@ export default function ChatView({
     };
   }, [chat.id, familyId, searchOpen, searchQuery]);
 
+  // При росте поля ввода и появлении клавиатуры не теряем последнюю реплику.
+  // Если пользователь читает историю, сохраняем его позицию.
+  useEffect(() => {
+    const viewport = messagesViewportRef.current;
+    if (!viewport || loading) return;
+    const keepBottom = () => {
+      if (followLatest.current) viewport.scrollTop = viewport.scrollHeight;
+    };
+    const observer = new ResizeObserver(keepBottom);
+    observer.observe(viewport);
+    viewport.addEventListener("load", keepBottom, true);
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("load", keepBottom, true);
+    };
+  }, [ageGate.status, loading]);
+
   useEffect(() => {
     const viewport = messagesViewportRef.current;
     if (!viewport) return;
 
     const onScroll = () => {
-      followLatest.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48;
+      // Допускаем только округление scrollTop. Даже короткий жест вверх
+      // должен снять привязку к низу до следующей смены высоты окна.
+      followLatest.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
       if (followLatest.current) setNewMessages(false);
       if (viewport.scrollTop < 120 && hasMore && !loadingMore && !loading) {
         void loadMoreMessages();
@@ -1386,19 +1393,17 @@ export default function ChatView({
           } else if (d.type === "message_deleted") {
             if (recovery) deleted.add(d.message_id);
             setMessages((p) => p.filter((m) => m.id !== d.message_id));
-          } else if (d.type === "reaction_added") {
+          } else if (d.type === "reaction_added" || d.type === "reaction_removed") {
+            const added = d.type === "reaction_added";
+            const request = reactionRequests.current.get(d.message_id);
+            if (request && d.user_id === me.id && request.emoji === d.emoji && request.added === added) {
+              confirmReaction(d.message_id);
+            }
+            const update = added ? appendReactionToMessage : removeReactionFromMessage;
             applyLiveUpdate((p) =>
               p.map((message) =>
                 message.id === d.message_id
-                  ? appendReactionToMessage(message, d.emoji, d.user_id)
-                  : message,
-              ),
-            );
-          } else if (d.type === "reaction_removed") {
-            applyLiveUpdate((p) =>
-              p.map((message) =>
-                message.id === d.message_id
-                  ? removeReactionFromMessage(message, d.emoji, d.user_id)
+                  ? update(message, d.emoji, d.user_id)
                   : message,
               ),
             );
@@ -1490,7 +1495,7 @@ export default function ChatView({
         ws?.close();
       } catch {}
     };
-  }, [chat.id, familyId, ageGate.status, receiveMessage, pushWsDebug]);
+  }, [chat.id, familyId, me.id, ageGate.status, receiveMessage, pushWsDebug, confirmReaction]);
 
   const mentionSuggestions =
     mentionQuery !== null
@@ -1657,17 +1662,27 @@ export default function ChatView({
   }
 
   async function handleReactionToggle(message: Message, emoji: string) {
+    if (reactionStatus[message.id] === "pending") return;
     const alreadyReacted =
       message.reactions?.find((reaction) => reaction.emoji === emoji)?.user_ids.includes(me.id) ?? false;
+    if (!alreadyReacted && !canAddReactions) return;
 
+    const operation = { emoji, added: !alreadyReacted };
+    reactionRequests.current.set(message.id, operation);
+    setReactionStatus((current) => ({ ...current, [message.id]: "pending" }));
     try {
-      if (alreadyReacted) {
-        await removeReaction(familyId, chat.id, message.id, emoji);
-      } else {
-        await addReaction(familyId, chat.id, message.id, emoji);
-      }
-    } catch (e) {
-      console.error("toggleReaction failed", e);
+      const request = alreadyReacted ? removeReaction : addReaction;
+      await request(familyId, chat.id, message.id, emoji);
+      // Достаточно первого подтверждения. Запоздалый HTTP-ответ не должен отменять новое действие.
+      if (reactionRequests.current.get(message.id) !== operation) return;
+      const update = alreadyReacted ? removeReactionFromMessage : appendReactionToMessage;
+      setMessages((items) => items.map((item) =>
+        item.id === message.id ? update(item, emoji, me.id) : item
+      ));
+      confirmReaction(message.id);
+    } catch {
+      if (reactionRequests.current.get(message.id) !== operation) return;
+      setReactionStatus((current) => ({ ...current, [message.id]: "failed" }));
     }
   }
 
@@ -2000,7 +2015,7 @@ export default function ChatView({
   if (ageGate.status !== "ok") {
     return (
       <div className="h-full flex flex-col min-w-0 overflow-x-hidden">
-        <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
+        <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-[color:var(--border-glass)] gap-3">
           <div className="min-w-0">
             <h2 className="font-body text-[1.02rem] font-semibold text-ink-900 truncate inline-flex items-center gap-2">
               <span className="truncate" title={chat.name}># {chat.name}</span>
@@ -2034,7 +2049,7 @@ export default function ChatView({
 
   return (
     <div className="chat-view relative h-full flex flex-col min-w-0 overflow-x-hidden">
-      <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-white/40 gap-3">
+      <div className="chat-view-heading flex items-center justify-between px-4 py-3 border-b border-[color:var(--border-glass)] gap-3">
         <div className="min-w-0">
           <h2 className="font-body text-[1.02rem] font-semibold text-ink-900 truncate inline-flex items-center gap-2">
             <span className="truncate" title={chat.name}># {chat.name}</span>
@@ -2159,7 +2174,7 @@ export default function ChatView({
                 <button
                   type="button"
                   onClick={clearSearchResults}
-                  className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/72 transition"
+                  className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-[var(--bg-surface-strong)] transition"
                   aria-label="Очистить поиск"
                   title="Очистить"
                 >
@@ -2170,7 +2185,7 @@ export default function ChatView({
               <button
                 type="button"
                 onClick={closeSearchPanel}
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/72 transition"
+                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-[var(--bg-surface-strong)] transition"
                 aria-label="Закрыть поиск"
                 title="Закрыть"
               >
@@ -2178,7 +2193,7 @@ export default function ChatView({
               </button>
             </div>
 
-            <div className="border-t border-white/60 px-2.5 py-2">
+            <div className="border-t border-[color:var(--border-glass)] px-2.5 py-2">
               {!canSearchInChat ? (
                 <p className="px-1 text-[11px] text-ink-400 font-body">
                   Введи минимум {MIN_SEARCH_QUERY_LENGTH} символа
@@ -2199,7 +2214,7 @@ export default function ChatView({
                       key={`search-${result.id}`}
                       type="button"
                       onClick={() => handleSearchResultClick(result)}
-                      className="w-full text-left rounded-xl border border-white/65 bg-white/58 px-2.5 py-2 hover:bg-white/75 transition"
+                      className="w-full text-left rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-2.5 py-2 hover:bg-[var(--bg-surface-strong)] transition"
                       title={result.snippet}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -2235,14 +2250,14 @@ export default function ChatView({
                 scrollToMessage(pinnedMessageId);
               }
             }}
-            className={`w-full rounded-xl border border-white/65 bg-white/62 px-3 py-2 text-left transition ${
-              canJumpToPinned ? "hover:bg-white/75" : ""
+            className={`w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-3 py-2 text-left transition ${
+              canJumpToPinned ? "hover:bg-[var(--bg-surface-strong)]" : ""
             }`}
             title={canJumpToPinned ? "Перейти к закреплённому сообщению" : "Сообщение не загружено"}
           >
             <div className="flex items-start gap-2.5 min-w-0">
-              <span className="mt-0.5 w-5 h-5 rounded-md bg-white/70 border border-white/65 grid place-items-center shrink-0">
-                <Pin className="w-3 h-3 text-warm-700" strokeWidth={2.2} />
+              <span className="mt-0.5 w-5 h-5 rounded-md bg-[var(--bg-surface-strong)] border border-[color:var(--border-glass)] grid place-items-center shrink-0">
+                <Pin className="w-3 h-3 text-[color:var(--text-primary)]" strokeWidth={2.2} />
               </span>
               <div className="min-w-0">
                 <p className="text-[11px] text-ink-500 font-body truncate">
@@ -2324,13 +2339,14 @@ export default function ChatView({
             const canEdit = isMine && canManageOwn;
             const canDelete = (isMine && canManageOwn) || canManageMessages;
             const isPinned = pinnedMessageId === message.id;
+            const savingReaction = reactionStatus[message.id] === "pending";
             const isToolbarVisible =
               (hoveredId === message.id || emojiPickerForId === message.id) &&
               editingId !== message.id;
             const toolbarDirection = toolbarPlacement[message.id] ?? "above";
             const buildMsgEntries = (): ContextMenuEntry[] => {
               const entries: ContextMenuEntry[] = [];
-              if (canAddReactions)
+              if (canAddReactions && !savingReaction)
                 entries.push({
                   label: "Реакция",
                   icon: SmilePlus,
@@ -2422,11 +2438,11 @@ export default function ChatView({
               <React.Fragment key={message.id}>
                 {showDate && (
                   <div className="flex items-center gap-3 py-3">
-                    <div className="flex-1 h-px bg-white/40" />
-                    <div className="text-[11px] text-ink-300 font-semibold px-3 py-1 rounded-full bg-white/45 border border-white/55">
+                    <div className="flex-1 h-px bg-[var(--bg-surface-strong)]" />
+                    <div className="text-xs text-[color:var(--text-secondary)] font-medium px-3 py-1 rounded-full bg-[var(--bg-surface-strong)] border border-[color:var(--border-glass)]">
                       {formatDate(message.created_at)}
                     </div>
-                    <div className="flex-1 h-px bg-white/40" />
+                    <div className="flex-1 h-px bg-[var(--bg-surface-strong)]" />
                   </div>
                 )}
 
@@ -2488,7 +2504,7 @@ export default function ChatView({
                   } ${
                     highlightedId === message.id ? "msg-row--highlighted" : ""
                   } ${
-                    hoveredId === message.id ? "bg-white/24" : "hover:bg-white/24"
+                    hoveredId === message.id ? "bg-[var(--bg-surface-subtle)]" : "hover:bg-[var(--bg-surface-subtle)]"
                   }`}
                   tabIndex={0}
                   onFocusCapture={() => showToolbar(message.id)}
@@ -2593,7 +2609,7 @@ export default function ChatView({
                       </div>
                     ) : (
                       <div className="flex items-baseline gap-2 pr-16">
-                        <span className={`text-[14px] font-semibold ${isMine ? "text-warm-700" : "text-ink-900"}`}>
+                        <span className={`text-[14px] font-semibold ${isMine ? "text-[color:var(--text-primary)]" : "text-ink-900"}`}>
                           {authorDisplayName}
                         </span>
                         {authorIsBot && (
@@ -2621,6 +2637,7 @@ export default function ChatView({
                         <Tooltip content="Реакция">
                           <button
                             aria-label="Реакция"
+                            disabled={savingReaction}
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2657,7 +2674,7 @@ export default function ChatView({
                             aria-label={isPinned ? "Открепить" : "Закрепить"}
                             type="button"
                             onClick={() => void handlePinToggle(message)}
-                            className={`msg-actions-btn ${isPinned ? "text-warm-700" : ""}`}
+                            className={`msg-actions-btn ${isPinned ? "text-[color:var(--text-primary)]" : ""}`}
                             disabled={pinUpdatingForId === message.id}
                           >
                             <Pin className="w-4 h-4" strokeWidth={2.2} />
@@ -2696,13 +2713,13 @@ export default function ChatView({
                         <textarea
                           value={editText}
                           onChange={(e) => setEditText(e.target.value)}
-                          className="w-full min-h-[84px] rounded-lg border border-white/65 bg-white/70 px-3 py-2 text-ink-800 outline-none resize-none"
+                          className="w-full min-h-[84px] rounded-lg border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-3 py-2 text-ink-800 outline-none resize-none"
                         />
                         <div className="flex gap-2 justify-end">
                           <button
                             type="button"
                             onClick={cancelEdit}
-                            className="px-3 py-1.5 rounded-md border border-white/65 bg-white/55 text-ink-600"
+                            className="px-3 py-1.5 rounded-md border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] text-ink-600"
                           >
                             Отмена
                           </button>
@@ -2745,7 +2762,12 @@ export default function ChatView({
                           />
                         )}
 
-                        {reactions.length > 0 && (
+                        {reactionStatus[message.id] === "failed" && (
+                          <p role="alert" className="text-sm text-[color:var(--danger-fg-bold)]">
+                            Не удалось изменить реакцию. Попробуйте ещё раз.
+                          </p>
+                        )}
+                        {(reactions.length > 0 || savingReaction) && (
                           <div className="reactions-row">
                             {reactions.map((reaction) => {
                               const reacted = reaction.user_ids.includes(me.id);
@@ -2760,6 +2782,8 @@ export default function ChatView({
                                 <button
                                   key={`${message.id}-${reaction.emoji}`}
                                   type="button"
+                                  aria-pressed={reacted}
+                                  disabled={savingReaction || (!reacted && !canAddReactions)}
                                   onClick={() => void handleReactionToggle(message, reaction.emoji)}
                                   className={`reaction-chip ${reacted ? "reacted" : ""}`}
                                   title={tooltip}
@@ -2770,7 +2794,12 @@ export default function ChatView({
                                 </button>
                               );
                             })}
-                            <button
+                            {savingReaction ? (
+                              <span className="reaction-chip text-ink-500" role="status">
+                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden />
+                                <span className="sr-only">Сохраняем реакцию…</span>
+                              </span>
+                            ) : canAddReactions && <button
                               type="button"
                               className="reaction-add-btn"
                               onClick={(e) => {
@@ -2788,7 +2817,7 @@ export default function ChatView({
                               title="Добавить реакцию"
                             >
                               <SmilePlus className="w-3 h-3" strokeWidth={2.3} />
-                            </button>
+                            </button>}
                           </div>
                         )}
 
@@ -2814,7 +2843,7 @@ export default function ChatView({
                                 return (
                                   <span
                                     key={`${message.id}-reader-${reader.user_id}`}
-                                    className="w-4 h-4 rounded-full overflow-hidden border border-white/80 bg-white/55 text-[9px] font-semibold text-ink-600 grid place-items-center"
+                                    className="w-4 h-4 rounded-full overflow-hidden border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] text-[9px] font-semibold text-ink-600 grid place-items-center"
                                   >
                                     {avatar ? (
                                       <img
@@ -2878,14 +2907,14 @@ export default function ChatView({
           <p role="alert">Вложения недоступны. Уберите файлы, чтобы отправить текст.</p>
         )}
         {mentionQuery !== null && mentionSuggestions.length > 0 && (
-          <div className="mb-3 rounded-lg border border-white/65 bg-white/78 shadow-lg p-2 max-h-[min(200px,24dvh)] overflow-y-auto">
+          <div className="mb-3 rounded-lg border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] shadow-lg p-2 max-h-[min(200px,24dvh)] overflow-y-auto">
             {mentionSuggestions.map((member, idx) => (
               <button
                 key={member.username}
                 type="button"
                 onClick={() => insertMention(member.username)}
                 className={`w-full text-left px-3 py-2 rounded-md transition ${
-                  idx === mentionIndex ? "bg-white/90" : "hover:bg-white/70"
+                  idx === mentionIndex ? "bg-[var(--accent-medium)]" : "hover:bg-[var(--bg-surface-strong)]"
                 }`}
               >
                 <div className="text-[13px] text-ink-900 font-semibold">
@@ -2899,7 +2928,7 @@ export default function ChatView({
 
         {replyTo && (
           <div className="reply-bar glass-compose">
-            <CornerUpLeft className="w-3.5 h-3.5 text-warm-700 shrink-0" strokeWidth={2.4} />
+            <CornerUpLeft className="w-3.5 h-3.5 text-[color:var(--text-primary)] shrink-0" strokeWidth={2.4} />
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-semibold text-ink-700 truncate">
                 {replyAuthorDisplayName}
@@ -2910,7 +2939,7 @@ export default function ChatView({
               type="button"
               disabled={sending}
               onClick={() => setReplyTo(null)}
-              className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/70 transition shrink-0"
+              className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-[var(--bg-surface-strong)] transition shrink-0"
               aria-label="Отменить ответ"
             >
               <X className="w-3.5 h-3.5" strokeWidth={2.3} />
@@ -2923,7 +2952,7 @@ export default function ChatView({
             {selectedFiles.map((file, idx) => (
               <div
                 key={`${file.name}-${idx}`}
-                className="max-w-full inline-flex items-center gap-2 rounded-md border border-white/65 bg-white/58 px-2 py-1.5 text-ink-700"
+                className="max-w-full inline-flex items-center gap-2 rounded-md border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-2 py-1.5 text-ink-700"
               >
                 <FileText className="w-3.5 h-3.5 text-ink-500" />
                 <span className="text-[14px] max-w-[220px] truncate">{file.name}</span>
@@ -2931,7 +2960,7 @@ export default function ChatView({
                 <button
                   type="button"
                   onClick={() => removeSelectedFile(idx)}
-                  className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-white/75"
+                  className="w-11 h-11 shrink-0 rounded grid place-items-center text-ink-400 hover:text-ink-900 hover:bg-[var(--bg-surface-strong)]"
                   disabled={sending}
                   aria-label={`Убрать файл ${file.name}`}
                 >
@@ -2944,7 +2973,7 @@ export default function ChatView({
 
         </div>
         {!canSendMessages ? (
-          <div className="rounded-xl border border-white/65 bg-white/52 px-3.5 py-3 text-[13px] text-ink-500 font-body">
+          <div className="rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface-strong)] px-3.5 py-3 text-[13px] text-ink-500 font-body">
             У вас нет права писать в этом чате
           </div>
         ) : (
@@ -2954,7 +2983,7 @@ export default function ChatView({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="w-11 h-11 shrink-0 rounded-md grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-white/75 transition shrink-0"
+                className="w-11 h-11 shrink-0 rounded-md grid place-items-center text-ink-500 hover:text-ink-900 hover:bg-[var(--bg-surface-strong)] transition shrink-0"
                 disabled={sending}
                 aria-label="Прикрепить файл"
               >
@@ -3030,7 +3059,7 @@ export default function ChatView({
               className={`w-11 h-11 shrink-0 rounded-md grid place-items-center shrink-0 transition ${
                 composerEmojiOpen
                   ? "text-[var(--accent)] bg-[var(--accent-soft)]"
-                  : "text-ink-500 hover:text-ink-900 hover:bg-white/75"
+                  : "text-ink-500 hover:text-ink-900 hover:bg-[var(--bg-surface-strong)]"
               }`}
               disabled={sending}
               aria-label="Эмодзи"
@@ -3044,7 +3073,7 @@ export default function ChatView({
             <button
               type="button"
               onClick={() => setVoiceOpen(true)}
-              className="w-11 h-11 rounded-md grid place-items-center shrink-0 text-ink-700 hover:bg-white/75"
+              className="w-11 h-11 rounded-md grid place-items-center shrink-0 text-ink-700 hover:bg-[var(--bg-surface-strong)]"
               aria-label="Записать голосовое"
               title="Записать голосовое"
               data-testid="voice-record-btn"
@@ -3056,7 +3085,7 @@ export default function ChatView({
               type="button"
               onClick={handleSend}
               disabled={!canSend}
-              className="w-11 h-11 rounded-md text-ink-900 grid place-items-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-white/55"
+              className="w-11 h-11 rounded-md text-ink-900 grid place-items-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[var(--bg-surface-strong)]"
               aria-label={sending ? "Отправляем…" : "Отправить"}
               title="Отправить"
             >
@@ -3161,7 +3190,7 @@ function WsDebugPanel({
         <button
           type="button"
           onClick={onToggle}
-          className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-white/40 transition"
+          className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-[var(--bg-surface-strong)] transition"
         >
           <span className="inline-flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--success-fg)]" aria-hidden />

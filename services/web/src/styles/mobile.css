@@ -89,7 +89,7 @@
   .mobile-nav-label {
     font-size: .875rem;
     font-weight: 600;
-    font-family: 'DM Sans', sans-serif;
+    font-family: var(--font-body);
     max-width: 100%;
     overflow-wrap: anywhere;
     letter-spacing: 0.01em;
@@ -117,6 +117,8 @@
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6) !important;
   }
+
+  .app-layout .app-topbar { padding-top: max(env(safe-area-inset-top), var(--space-4)) !important; }
 
   .app-topbar h1,
   .app-family-title-row > span {
@@ -152,7 +154,7 @@
   .glass-input {
     font-size: 1.05rem !important;
     min-height: 3.25rem !important;
-    padding: 0.75rem 1rem !important;
+    padding-block: var(--space-6);
   }
 
   /* ── Elderly-friendly button sizes on auth pages ────────────────── */
@@ -211,11 +213,23 @@
 @media (max-height: 520px) and (max-width: 767px) {
   .mobile-nav-tab .mobile-nav-icon-wrap { display: none; }
   .mobile-bottom-nav, .mobile-nav-tab { min-height: 44px; }
-  .app-layout[data-section="chat"] .app-topbar { display: none; }
+  .app-layout .app-topbar {
+    min-height: 44px;
+    padding-block: env(safe-area-inset-top) 0 !important;
+  }
+  .app-topbar p { display: none; }
   .mobile-subnav { padding: 0; }
 }
 @media (max-width: 420px) {
   html[data-large-text] .app-topbar .glass-icon { display: none; }
+  html[data-large-text] .app-topbar h1 { font-size: 1rem; }
+  html[data-large-text] .app-topbar-actions { gap: var(--space-2); }
+  html[data-large-text] .app-topbar-actions :is(.ui-btn-icon, .notif-bell-btn, .mobile-profile-trigger) {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 @media (max-width: 360px) {
   .app-topbar { padding-inline: var(--space-4) !important; }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ShieldAlert, ShieldX } from "lucide-react";
 
 const ACK_KEY = "lentik_18plus_acks";
@@ -159,11 +159,9 @@ export function useAge18Gate(
   is18Plus: boolean,
   birthday: string | null | undefined,
 ) {
-  const [acked, setAcked] = useState<boolean>(() => readAcks().has(targetId));
-
-  useEffect(() => {
-    setAcked(readAcks().has(targetId));
-  }, [targetId]);
+  // Согласие на один канал нельзя применять даже на один кадр к другому.
+  const [acceptedId, setAcceptedId] = useState<string | null>(null);
+  const acked = useMemo(() => acceptedId === targetId || readAcks().has(targetId), [acceptedId, targetId]);
 
   const age = useMemo(() => ageInYears(birthday), [birthday]);
 
@@ -184,7 +182,7 @@ export function useAge18Gate(
     const acks = readAcks();
     acks.add(targetId);
     persistAcks(acks);
-    setAcked(true);
+    setAcceptedId(targetId);
   }
 
   return { status, reason, accept };

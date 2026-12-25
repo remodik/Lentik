@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Eye, Hash, Loader2, Pencil, Plus, SendHorizontal, Settings as SettingsIcon, Timer, Trash2 } from "lucide-react";
 import { useContextMenu } from "@/lib/useContextMenu";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
@@ -9,12 +9,12 @@ import {
   createPost,
   deleteChannel,
   getChannels,
-  getFamily,
   getPosts,
   type Channel,
   type FamilyMember,
   type Post,
 } from "@/lib/api";
+import Modal from "@/components/Modal";
 import ChatSettingsModal from "@/components/ChatSettingsModal";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ExpertIdRow } from "@/components/CopyIdButton";
@@ -87,10 +87,12 @@ export default function ChannelsView({
   isOwner,
   externalChannelId,
   meBirthday,
+  members,
 }: {
   familyId: string;
   isOwner: boolean;
   externalChannelId?: string | null;
+  members: FamilyMember[];
   meBirthday?: string | null;
 }) {
   const channelsSidebarResize = useCtrlResize({
@@ -100,7 +102,7 @@ export default function ChannelsView({
     max: 520,
     side: "right",
   });
-  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const [channelsFailed, setChannelsFailed] = useState(false);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelsLoading, setChannelsLoading] = useState(true);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
@@ -126,7 +128,13 @@ export default function ChannelsView({
   const [postsLoadingMore, setPostsLoadingMore] = useState(false);
   const [postsHasMore, setPostsHasMore] = useState(true);
 
-  const [newPostText, setNewPostText] = useState("");
+  // Черновики живут только в открытом разделе данной семьи.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const newPostText = selectedChannelId ? drafts[selectedChannelId] ?? "" : "";
+  const [postsFailed, setPostsFailed] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
+  const [sendingFailed, setSendingFailed] = useState<string | null>(null);
+  const [creationError, setCreationError] = useState("");
   const [creatingPost, setCreatingPost] = useState(false);
 
   const [channelSettingsTarget, setChannelSettingsTarget] = useState<Channel | null>(null);
@@ -144,7 +152,7 @@ export default function ChannelsView({
   const canPostToChannel = hasBit(channelPerms, PERM.SEND_MESSAGES);
   const { perms: familyPerms } = usePermissions();
   const { openContextMenu } = useContextMenu();
-  const { confirm } = useConfirm();
+  const { confirm, notify } = useConfirm();
   const canManageChannels =
     !!familyPerms &&
     (familyPerms.is_owner ||
@@ -172,25 +180,18 @@ export default function ChannelsView({
 
   const loadChannels = useCallback(async () => {
     setChannelsLoading(true);
+    setChannelsFailed(false);
     try {
-      const [nextChannels, family] = await Promise.all([
-        getChannels(familyId),
-        getFamily(familyId),
-      ]);
-
+      const nextChannels = await getChannels(familyId);
       setChannels(nextChannels);
-      setMembers(family.members ?? []);
       setSelectedChannelId((prev) => {
         if (prev && nextChannels.some((channel) => channel.id === prev)) {
           return prev;
         }
         return nextChannels[0]?.id ?? null;
       });
-    } catch (e) {
-      console.error("loadChannels failed", e);
-      setChannels([]);
-      setMembers([]);
-      setSelectedChannelId(null);
+    } catch {
+      setChannelsFailed(true);
     } finally {
       setChannelsLoading(false);
     }
@@ -201,6 +202,8 @@ export default function ChannelsView({
       const requestId = postsRequestIdRef.current + 1;
       postsRequestIdRef.current = requestId;
 
+      setPostsFailed(false);
+      setMoreFailed(false);
       setPostsLoading(true);
       setPostsLoadingMore(false);
       setPosts([]);
@@ -223,7 +226,7 @@ export default function ChannelsView({
         setPostsHasMore(chunk.length === POSTS_PAGE_SIZE);
       } catch (e) {
         if (postsRequestIdRef.current !== requestId) return;
-        console.error("loadPosts failed", e);
+        setPostsFailed(true);
         setPosts([]);
         setPostsOffset(0);
         setPostsHasMore(false);
@@ -252,21 +255,21 @@ export default function ChannelsView({
     setShowCreateChannel(false);
     setNewChannelName("");
     setNewChannelDescription("");
-    setNewPostText("");
+    setDrafts({});
     void loadChannels();
   }, [loadChannels]);
 
-  useEffect(() => {
-    if (!selectedChannelId) {
+  const readableChannelId = ageGate.status === "ok" ? selectedChannel?.id : null;
+  useLayoutEffect(() => {
+    if (!readableChannelId) {
       setPosts([]);
-      setPostsOffset(0);
       setPostsHasMore(false);
       setPostsLoading(false);
       return;
     }
-    setNewPostText("");
-    void loadPosts(selectedChannelId);
-  }, [selectedChannelId, loadPosts]);
+    void loadPosts(readableChannelId);
+    return () => { postsRequestIdRef.current++; };
+  }, [readableChannelId, loadPosts]);
 
   useEffect(() => {
     if (suppressAutoScrollRef.current) {
@@ -280,7 +283,9 @@ export default function ChannelsView({
   }, [posts, selectedChannelId]);
 
   const loadMorePosts = useCallback(async () => {
-    if (!selectedChannelId || postsLoadingMore || !postsHasMore) return;
+    if (!readableChannelId || postsLoading || postsLoadingMore || !postsHasMore) return;
+    const requestId = postsRequestIdRef.current;
+    setMoreFailed(false);
 
     const viewport = postsViewportRef.current;
     const prevHeight = viewport?.scrollHeight ?? 0;
@@ -290,10 +295,11 @@ export default function ChannelsView({
     try {
       const chunk = await getPosts(
         familyId,
-        selectedChannelId,
+        readableChannelId,
         POSTS_PAGE_SIZE,
         postsOffset,
       );
+      if (requestId !== postsRequestIdRef.current) return;
       const older = [...chunk].reverse();
 
       suppressAutoScrollRef.current = older.length > 0;
@@ -312,23 +318,23 @@ export default function ChannelsView({
 
       requestAnimationFrame(() => {
         const node = postsViewportRef.current;
-        if (!node || older.length === 0) return;
+        if (requestId !== postsRequestIdRef.current || !node || older.length === 0) return;
         const nextHeight = node.scrollHeight;
         node.scrollTop = Math.max(0, prevTop + (nextHeight - prevHeight));
       });
-    } catch (e) {
-      console.error("loadMorePosts failed", e);
+    } catch {
+      if (requestId === postsRequestIdRef.current) setMoreFailed(true);
     } finally {
-      setPostsLoadingMore(false);
+      if (requestId === postsRequestIdRef.current) setPostsLoadingMore(false);
     }
-  }, [familyId, postsHasMore, postsLoadingMore, postsOffset, selectedChannelId]);
+  }, [familyId, postsLoading, postsHasMore, postsLoadingMore, postsOffset, readableChannelId]);
 
   useEffect(() => {
     const viewport = postsViewportRef.current;
     if (!viewport) return;
 
     const onScroll = () => {
-      if (viewport.scrollTop < 120 && postsHasMore && !postsLoadingMore && !postsLoading) {
+      if (!moreFailed && viewport.scrollTop < 120 && postsHasMore && !postsLoadingMore && !postsLoading) {
         void loadMorePosts();
       }
     };
@@ -337,12 +343,13 @@ export default function ChannelsView({
     return () => {
       viewport.removeEventListener("scroll", onScroll);
     };
-  }, [loadMorePosts, postsHasMore, postsLoading, postsLoadingMore]);
+  }, [moreFailed, loadMorePosts, postsHasMore, postsLoading, postsLoadingMore]);
 
   async function handleCreateChannel() {
     const name = newChannelName.trim();
     if (!name || creatingChannel) return;
 
+    setCreationError("");
     setCreatingChannel(true);
     try {
       const created = await createChannel(
@@ -356,8 +363,8 @@ export default function ChannelsView({
       setShowCreateChannel(false);
       setNewChannelName("");
       setNewChannelDescription("");
-    } catch (e) {
-      console.error("createChannel failed", e);
+    } catch {
+      setCreationError("Не удалось создать канал. Проверьте название и соединение.");
     } finally {
       setCreatingChannel(false);
     }
@@ -379,40 +386,46 @@ export default function ChannelsView({
         const remaining = channels.filter((c) => c.id !== channel.id);
         return remaining[0]?.id ?? null;
       });
-    } catch (e) {
-      console.error("deleteChannel failed", e);
+    } catch {
+      void notify({ title: "Не удалось удалить канал", description: "Проверьте соединение и права доступа.", tone: "danger" });
     }
   }
 
   async function handleCreatePost() {
     const value = newPostText.trim();
-    if (!selectedChannelId || !value || creatingPost) return;
+    if (!readableChannelId || !value || creatingPost || postsLoading || postsFailed) return;
 
+    setSendingFailed(null);
     setCreatingPost(true);
+    const requestId = postsRequestIdRef.current;
     try {
-      const created = await createPost(familyId, selectedChannelId, value);
-      setPosts((prev) => [...prev, created]);
-      setPostsOffset((prev) => prev + 1);
-      setNewPostText("");
-    } catch (e) {
-      console.error("createPost failed", e);
+      const created = await createPost(familyId, readableChannelId, value);
+      if (requestId === postsRequestIdRef.current) {
+        setPosts((prev) => [...prev, created]);
+        setPostsOffset((prev) => prev + 1);
+      }
+      setDrafts(previous => previous[readableChannelId] === newPostText
+        ? { ...previous, [readableChannelId]: "" }
+        : previous);
+    } catch {
+      setSendingFailed(readableChannelId);
     } finally {
       setCreatingPost(false);
     }
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col md:flex-row">
+    <div className="h-full min-h-0 flex flex-col md:flex-row overflow-y-auto">
       <aside
-        className="relative w-full md:shrink-0 md:w-[var(--lentik-channels-w)] md:min-w-[var(--lentik-channels-w)] border-b md:border-b-0 md:border-r p-3 md:p-4"
+        className="relative flex flex-col w-full shrink-0 max-h-[42%] min-h-36 md:max-h-full md:min-h-0 md:overflow-y-auto md:w-[min(42%,var(--lentik-channels-w))] md:min-w-0 border-b md:border-b-0 md:border-r p-3 md:p-4"
         style={{
           borderColor: "var(--border-warm-dim)",
           background: "var(--bg-surface-subtle)",
           ["--lentik-channels-w" as never]: `${channelsSidebarResize.width}px`,
         }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="hidden sm:block">
             <p className="text-[11px] uppercase tracking-[0.14em] text-ink-400 font-body">Каналы</p>
             <p className="text-sm text-ink-600 font-body mt-0.5">Объявления семьи</p>
           </div>
@@ -421,7 +434,8 @@ export default function ChannelsView({
             <button
               type="button"
               className="ui-btn ui-btn-subtle !px-2.5 !py-1.5 inline-flex items-center gap-1.5"
-              onClick={() => setShowCreateChannel((value) => !value)}
+              disabled={channelsLoading || channelsFailed}
+              onClick={() => { setCreationError(""); setShowCreateChannel(true); }}
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
               Создать канал
@@ -429,70 +443,63 @@ export default function ChannelsView({
           )}
         </div>
 
-        {isOwner && showCreateChannel && (
-          <div
-            className="mt-3 rounded-2xl border p-3 space-y-2.5"
-            style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
-          >
-            <input
-              className="ui-input"
-              value={newChannelName}
-              onChange={(e) => setNewChannelName(e.target.value)}
-              placeholder="Название канала"
-              maxLength={32}
-            />
+        {canManageChannels && showCreateChannel && (
+          <Modal title="Создать канал" busy={creatingChannel} onClose={() => setShowCreateChannel(false)}>
+            <form className="space-y-3" onSubmit={(event) => {
+              event.preventDefault();
+              void handleCreateChannel();
+            }}>
+              <input
+                className="glass-input"
+                data-autofocus aria-label="Название канала" disabled={creatingChannel}
+                value={newChannelName}
+                onChange={(e) => setNewChannelName(e.target.value)}
+                placeholder="Название канала"
+                maxLength={32}
+              />
 
-            <textarea
-              className="ui-input min-h-[70px] resize-none"
-              value={newChannelDescription}
-              onChange={(e) => setNewChannelDescription(e.target.value)}
-              placeholder="Описание (необязательно)"
-              maxLength={500}
-            />
+              <textarea
+                className="glass-input min-h-[70px] resize-none"
+                aria-label="Описание канала" disabled={creatingChannel}
+                value={newChannelDescription}
+                onChange={(e) => setNewChannelDescription(e.target.value)}
+                placeholder="Описание (необязательно)"
+                maxLength={500}
+              />
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                className="ui-btn ui-btn-subtle"
-                onClick={() => {
-                  setShowCreateChannel(false);
-                  setNewChannelName("");
-                  setNewChannelDescription("");
-                }}
-                disabled={creatingChannel}
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                className="ui-btn ui-btn-primary"
-                onClick={() => void handleCreateChannel()}
-                disabled={creatingChannel || !newChannelName.trim()}
-              >
-                {creatingChannel ? "Создание…" : "Создать"}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="mt-3 md:mt-4 space-y-1.5 max-h-[220px] md:max-h-none md:h-[calc(100%-88px)] overflow-y-auto sidebar-scroll pr-1">
-          {channelsLoading ? (
-            <div className="text-sm text-ink-400 font-body px-1">Загрузка каналов…</div>
-          ) : channels.length === 0 ? (
-            <div
-              className="rounded-2xl border p-4 text-sm text-ink-400 font-body"
-              style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
-            >
-              <p>Каналов пока нет</p>
-              {isOwner && (
+              {creationError && <p role="alert" className="text-sm text-[color:var(--danger-fg-bold)]">{creationError}</p>}
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
-                  className="ui-btn ui-btn-subtle mt-3"
-                  onClick={() => setShowCreateChannel(true)}
+                  className="ui-btn ui-btn-subtle"
+                  onClick={() => {
+                    setShowCreateChannel(false);
+                    setNewChannelName("");
+                    setNewChannelDescription("");
+                  }}
+                  disabled={creatingChannel}
                 >
-                  Создать канал
+                  Отмена
                 </button>
-              )}
+                <button
+                  type="submit"
+                  className="ui-btn ui-btn-primary"
+                  disabled={creatingChannel || !newChannelName.trim()}
+                >
+                  {creatingChannel ? "Создание…" : "Создать"}
+                </button>
+              </div>
+            </form>
+          </Modal>
+        )}
+
+        <div className="mt-2 md:mt-4 min-h-0 flex-1 space-y-1.5 overflow-y-auto sidebar-scroll pr-1">
+          {channelsLoading ? (
+            <div role="status" className="text-sm text-ink-400 font-body px-1">Загрузка каналов…</div>
+          ) : channelsFailed ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <p role="alert">Не удалось загрузить каналы.</p>
+              <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void loadChannels()}>Повторить</button>
             </div>
           ) : (
             channels.map((channel) => {
@@ -500,16 +507,6 @@ export default function ChannelsView({
               return (
                 <div
                   key={channel.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setSelectedChannelId(channel.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setSelectedChannelId(channel.id);
-                    }
-                  }}
                   onContextMenu={(e) => {
                     const entries: ContextMenuEntry[] = [
                       { label: "Открыть", icon: Eye, onClick: () => setSelectedChannelId(channel.id) },
@@ -539,16 +536,23 @@ export default function ChannelsView({
                     }
                     openContextMenu(e, entries);
                   }}
-                  className={`group relative w-full text-left rounded-xl border px-3 py-2.5 transition cursor-pointer ${
-                    isOwner ? "pr-16" : ""
-                  } ${active ? "shadow-sm" : "hover:translate-y-[-1px]"}`}
+                  className={`group relative w-full min-h-11 text-left rounded-xl border px-3 py-2.5 transition-colors ${
+                    isOwner ? "pr-24" : ""
+                  } ${active ? "shadow-sm" : ""}`}
                   style={{
                     borderColor: active ? "var(--accent-border)" : "var(--border-glass)",
                     background: active ? "var(--accent-soft)" : "var(--bg-surface)",
                   }}
                 >
+                  <button
+                    type="button"
+                    className="absolute inset-0 w-full rounded-[inherit]"
+                    aria-label={`# ${channel.name}${channel.is_18plus ? ", 18+" : ""}`}
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setSelectedChannelId(channel.id)}
+                  />
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <p className="text-sm font-semibold text-ink-800 truncate flex-1"># {channel.name}</p>
+                    <p className="pointer-events-none text-sm font-semibold text-ink-800 truncate flex-1"># {channel.name}</p>
                     {channel.is_18plus && (
                       <span
                         className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold border border-[color:var(--danger-border)] bg-[var(--danger-bg-soft)] text-[color:var(--danger-fg-bold)]"
@@ -566,16 +570,18 @@ export default function ChannelsView({
                     )}
                   </div>
                   {channel.description && (
-                    <p className="text-xs text-ink-400 font-body mt-1 line-clamp-2">
+                    <p className="text-xs text-ink-400 font-body mt-1 line-clamp-2 [overflow-wrap:anywhere]">
                       {channel.description}
                     </p>
                   )}
 
-                  <ExpertIdRow
-                    value={channel.id}
-                    label={`канал # ${channel.name}`}
-                    onClick={(e) => e.stopPropagation()}
-                  />
+                  <div className="relative">
+                    <ExpertIdRow
+                      value={channel.id}
+                      label={`канал # ${channel.name}`}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </div>
 
                   {isOwner && (
                     <>
@@ -585,7 +591,7 @@ export default function ChannelsView({
                           e.stopPropagation();
                           setChannelSettingsTarget(channel);
                         }}
-                        className="absolute top-2 right-9 w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/70 transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
+                        className="absolute top-0 right-11 w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-[var(--bg-surface)] transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
                         title="Настройки канала"
                         aria-label="Настройки канала"
                         data-testid={`channel-settings-${channel.id}`}
@@ -598,7 +604,7 @@ export default function ChannelsView({
                           e.stopPropagation();
                           void handleDeleteChannel(channel);
                         }}
-                        className="absolute top-2 right-2 w-7 h-7 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)] transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
+                        className="absolute top-0 right-0 w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-bold)] hover:bg-[var(--danger-bg-soft)] transition opacity-0 group-hover:opacity-100 max-md:opacity-100 focus:opacity-100"
                         title="Удалить канал"
                         aria-label="Удалить канал"
                         data-testid={`channel-delete-${channel.id}`}
@@ -615,7 +621,7 @@ export default function ChannelsView({
 
         <div
           {...channelsSidebarResize.handleProps}
-          className={`hidden md:block absolute top-0 right-0 h-full w-1.5 -mr-[3px] z-10 transition ${
+          className={`hidden md:block absolute top-0 right-0 h-full w-1.5 z-10 transition ${
             channelsSidebarResize.ctrlReady || channelsSidebarResize.dragging
               ? "cursor-col-resize bg-warm-400/55"
               : "cursor-default"
@@ -624,23 +630,10 @@ export default function ChannelsView({
         />
       </aside>
 
-      <section className="flex-1 min-h-0 min-w-0 flex flex-col">
-        {!selectedChannel ? (
+      <section className="flex-1 min-h-56 md:min-h-0 min-w-0 flex flex-col [overflow-wrap:anywhere]">
+        {channelsFailed || channelsLoading ? null : !selectedChannel ? (
           <div className="h-full grid place-items-center px-6 text-center">
-            <div>
-              <p className="text-base font-semibold text-ink-800">Каналов пока нет</p>
-              {isOwner ? (
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-subtle mt-3"
-                  onClick={() => setShowCreateChannel(true)}
-                >
-                  Создать канал
-                </button>
-              ) : (
-                <p className="text-sm text-ink-400 font-body mt-2">Попросите владельца создать канал</p>
-              )}
-            </div>
+            <p>{channels.length ? "Выберите канал" : canManageChannels ? "Создайте первый канал для семейных объявлений." : "Попросите владельца создать канал."}</p>
           </div>
         ) : ageGate.status !== "ok" ? (
           <>
@@ -674,20 +667,31 @@ export default function ChannelsView({
         ) : (
           <>
             <div className="px-4 py-3 border-b" style={{ borderColor: "var(--border-warm-dim)" }}>
-              <h2 className="text-[1rem] font-semibold text-ink-900"># {selectedChannel.name}</h2>
-              <p className="text-[11px] text-ink-400 font-body mt-0.5">
+              <h2 className="text-[1rem] font-semibold text-ink-900 truncate"># {selectedChannel.name}</h2>
+              <p className="text-sm text-ink-400 font-body mt-0.5 line-clamp-2">
                 {selectedChannel.description || "Канал объявлений"}
               </p>
             </div>
 
             <div ref={postsViewportRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-4 sidebar-scroll">
+              {moreFailed && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                  <p role="alert">Не удалось загрузить предыдущие посты.</p>
+                  <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void loadMorePosts()}>Повторить</button>
+                </div>
+              )}
               {postsLoadingMore && (
                 <div className="flex justify-center py-2">
                   <Loader2 className="w-5 h-5 animate-spin text-ink-400" strokeWidth={2.2} />
                 </div>
               )}
 
-              {postsLoading ? (
+              {postsFailed ? (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <p role="alert">Не удалось загрузить посты.</p>
+                  <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void loadPosts(selectedChannel.id)}>Повторить</button>
+                </div>
+              ) : postsLoading ? (
                 showSkeleton ? (
                   <div className="space-y-3">
                     <PostSkeleton />
@@ -709,7 +713,7 @@ export default function ChannelsView({
                         boxShadow: "var(--shadow-sm)",
                       }}
                     >
-                      <div className="flex items-center justify-between gap-3 mb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <p className="text-[13px] font-semibold text-ink-700">
                           {resolveAuthorName(post)}
                         </p>
@@ -729,29 +733,39 @@ export default function ChannelsView({
 
             {canPostToChannel && (
               <div className="border-t px-4 py-3" style={{ borderColor: "var(--border-warm-dim)" }}>
+                {sendingFailed === selectedChannel.id && (
+                  <p role="alert" className="mb-2 text-sm text-[color:var(--danger-fg-bold)]">
+                    Публикация не подтверждена. Проверьте канал перед повторной отправкой.
+                  </p>
+                )}
                 <div
                   className="flex items-end gap-2 rounded-xl border px-2.5 py-2"
                   style={{ background: "var(--bg-surface)", borderColor: "var(--border-glass)" }}
                 >
                   <textarea
+                    aria-label={`Написать пост в #${selectedChannel.name}`}
+                    maxLength={10000}
                     value={newPostText}
-                    onChange={(e) => setNewPostText(e.target.value)}
+                    onChange={(e) => {
+                      setSendingFailed(null);
+                      setDrafts({ ...drafts, [selectedChannel.id]: e.target.value });
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         void handleCreatePost();
                       }
                     }}
-                    className="flex-1 min-h-[40px] max-h-[150px] resize-none bg-transparent outline-none focus:outline-none focus-visible:outline-none text-sm text-ink-900 placeholder:text-ink-300"
+                    className="flex-1 min-w-0 min-h-11 max-h-[150px] resize-none bg-transparent text-sm text-ink-900 placeholder:text-ink-300"
                     placeholder={`Написать пост в #${selectedChannel.name}`}
                     rows={1}
                   />
 
                   <button
                     type="button"
-                    className="w-10 h-10 rounded-md grid place-items-center text-ink-900 hover:bg-white/55 transition disabled:opacity-45"
+                    className="ui-btn ui-btn-icon"
                     onClick={() => void handleCreatePost()}
-                    disabled={creatingPost || !newPostText.trim()}
+                    disabled={postsLoading || postsFailed || creatingPost || !newPostText.trim()}
                     aria-label="Опубликовать пост"
                   >
                     {creatingPost ? (

@@ -2,7 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { Download, Maximize, Minimize, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { focusDialog } from "@/lib/focusDialog";
+import { useExit } from "@/lib/useExit";
 import Tooltip from "@/components/Tooltip";
 
 function sanitizeMediaUrl(url?: string): string | null {
@@ -46,6 +48,8 @@ export function CustomVideoPlayer({
   const safePoster = useMemo(() => sanitizeMediaUrl(poster), [poster]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState("");
+  const [fullscreen, setFullscreen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
@@ -58,8 +62,10 @@ export function CustomVideoPlayer({
   const toggle = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) void v.play();
-    else v.pause();
+    if (!v.paused) return v.pause();
+    void v.play().catch(e => {
+      if (e.name !== "AbortError") setError("Не удалось воспроизвести видео.");
+    });
   };
 
   const onTimeUpdate = () => {
@@ -92,11 +98,9 @@ export function CustomVideoPlayer({
   const toggleFullscreen = () => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
-    } else {
-      void wrap.requestFullscreen?.();
-    }
+    const action = document.fullscreenElement
+      ? document.exitFullscreen() : wrap.requestFullscreen?.();
+    void action?.catch(() => setError("Полноэкранный режим недоступен."));
   };
 
   const onPointerMove = () => {
@@ -108,7 +112,10 @@ export function CustomVideoPlayer({
   };
 
   useEffect(() => {
+    const onFullscreen = () => setFullscreen(document.fullscreenElement === wrapRef.current);
+    document.addEventListener("fullscreenchange", onFullscreen);
     return () => {
+      document.removeEventListener("fullscreenchange", onFullscreen);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
   }, []);
@@ -116,11 +123,13 @@ export function CustomVideoPlayer({
   const progressPct = duration > 0 ? (currentTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (buffered / duration) * 100 : 0;
 
+  const control = "w-10 h-10 shrink-0 rounded-[var(--radius-sm)] grid place-items-center hover:bg-[var(--media-overlay)] transition-colors";
+
   return (
     <div
       ref={wrapRef}
-      className={`relative group/player rounded-xl overflow-hidden bg-black select-none ${className ?? ""}`}
-      onMouseMove={onPointerMove}
+      className={`relative rounded-[var(--radius-md)] overflow-hidden bg-[var(--media-overlay)] text-[color:var(--text-on-photo)] select-none ${className ?? ""}`}
+      onPointerMove={onPointerMove}
       onMouseLeave={() => playing && setShowControls(false)}
     >
       <video
@@ -129,11 +138,13 @@ export function CustomVideoPlayer({
         poster={safePoster ?? undefined}
         autoPlay={autoPlay}
         onClick={toggle}
-        onPlay={() => setPlaying(true)}
+        playsInline
+        onPlay={() => { setError(""); setPlaying(true); }}
+        onError={() => setError("Не удалось загрузить видео. Проверьте соединение и попробуйте ещё раз.")}
         onPause={() => setPlaying(false)}
         onTimeUpdate={onTimeUpdate}
         onLoadedMetadata={() => {
-          if (videoRef.current) setDuration(videoRef.current.duration || 0);
+          if (videoRef.current) setDuration(Number.isFinite(videoRef.current.duration) ? videoRef.current.duration : 0);
         }}
         onVolumeChange={() => {
           if (videoRef.current) {
@@ -141,38 +152,33 @@ export function CustomVideoPlayer({
             setMuted(videoRef.current.muted);
           }
         }}
-        className="block w-full h-full object-contain bg-black cursor-pointer"
+        className="block w-full h-full max-h-[inherit] min-h-36 object-contain cursor-pointer"
       />
 
-      {/* Большая центральная Play-кнопка, когда видео на паузе */}
-      {!playing && (
-        <button
-          type="button"
-          onClick={toggle}
-          aria-label="Воспроизвести"
-          className="absolute inset-0 grid place-items-center bg-black/30 transition-opacity"
-        >
-          <span className="w-16 h-16 rounded-full bg-white/95 grid place-items-center shadow-2xl backdrop-blur-sm">
-            <Play className="w-7 h-7 text-ink-900 ml-1" strokeWidth={2.4} />
+      {error && <p role="status" className="absolute inset-x-0 top-0 p-2 text-sm bg-[var(--media-overlay)]">{error}</p>}
+      {!playing && !error && (
+        <span aria-hidden className="absolute inset-x-0 top-0 bottom-16 pointer-events-none grid place-items-center">
+          <span className="w-14 h-14 rounded-full bg-[var(--media-overlay)] grid place-items-center shadow-[var(--shadow-md)]">
+            <Play className="w-7 h-7 ml-1" strokeWidth={2.4} />
           </span>
-        </button>
+        </span>
       )}
 
       {/* Нижняя панель управления */}
       <div
-        className={`absolute left-0 right-0 bottom-0 px-3 pt-8 pb-2.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
-          showControls ? "opacity-100" : "opacity-0 pointer-events-none"
+        className={`absolute inset-x-0 bottom-0 px-2 bg-[var(--media-overlay)] transition-opacity duration-[var(--dur-short)] focus-within:opacity-100 focus-within:pointer-events-auto ${
+          showControls || !playing ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
         {/* Полоса прогресса */}
-        <div className="relative h-1.5 group/seek">
-          <div className="absolute inset-0 rounded-full bg-white/20" />
+        <div className="relative h-6 group/seek flex items-center focus-within:outline">
+          <div className="absolute inset-x-0 h-1.5 rounded-full bg-[var(--text-on-photo)] opacity-30" />
           <div
-            className="absolute inset-y-0 left-0 rounded-full bg-white/40"
+            className="absolute h-1.5 left-0 rounded-full bg-[var(--text-on-photo)] opacity-50"
             style={{ width: `${bufferedPct}%` }}
           />
           <div
-            className="absolute inset-y-0 left-0 rounded-full bg-warm-400"
+            className="absolute h-1.5 left-0 rounded-full bg-warm-400"
             style={{ width: `${progressPct}%` }}
           />
           <input
@@ -184,19 +190,20 @@ export function CustomVideoPlayer({
             onChange={onSeek}
             className="absolute inset-0 w-full opacity-0 cursor-pointer"
             aria-label="Перемотать"
+            aria-valuetext={formatTime(currentTime)}
           />
           <span
-            className="absolute -top-1 w-3.5 h-3.5 rounded-full bg-white shadow-md opacity-0 group-hover/seek:opacity-100 transition-opacity"
+            className="absolute pointer-events-none w-3.5 h-3.5 rounded-full bg-[var(--text-on-photo)] opacity-0 group-hover/seek:opacity-100 group-focus-within/seek:opacity-100 transition-opacity"
             style={{ left: `calc(${progressPct}% - 7px)` }}
             aria-hidden
           />
         </div>
 
-        <div className="flex items-center gap-3 mt-2 text-white">
+        <div className="flex items-center justify-between">
           <button
             type="button"
             onClick={toggle}
-            className="w-8 h-8 grid place-items-center rounded-lg hover:bg-white/15 transition"
+            className={control}
             aria-label={playing ? "Пауза" : "Воспроизвести"}
           >
             {playing ? (
@@ -206,16 +213,17 @@ export function CustomVideoPlayer({
             )}
           </button>
 
-          <div className="flex items-center gap-1.5 group/vol">
+          <div className="flex items-center min-w-[4rem] flex-1 max-w-36 mr-1">
             <button
               type="button"
               onClick={() => {
                 if (!videoRef.current) return;
                 const next = !muted;
+                if (!next && !volume) videoRef.current.volume = 1;
                 videoRef.current.muted = next;
                 setMuted(next);
               }}
-              className="w-8 h-8 grid place-items-center rounded-lg hover:bg-white/15 transition"
+              className={control}
               aria-label={muted ? "Включить звук" : "Выключить звук"}
             >
               {muted || volume === 0 ? (
@@ -231,29 +239,27 @@ export function CustomVideoPlayer({
               step={0.05}
               value={muted ? 0 : volume}
               onChange={onVolume}
-              className="w-0 group-hover/vol:w-20 transition-[width] duration-200 accent-warm-400"
+              className="min-w-0 w-full h-8 accent-warm-400"
+              aria-valuetext={`${Math.round((muted ? 0 : volume) * 100)}%`}
               aria-label="Громкость"
             />
           </div>
 
-          <div className="text-[12px] font-body tabular-nums">
-            {formatTime(currentTime)} / {formatTime(duration)}
+          <div className="text-xs font-body tabular-nums text-center leading-tight">
+            {formatTime(currentTime)}<wbr /> / {formatTime(duration)}
           </div>
 
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="ml-auto text-[11px] font-body uppercase tracking-wider px-2 py-1 rounded-md hover:bg-white/15 transition"
-          >
-            На весь экран
-          </button>
+          {typeof document !== "undefined" && document.fullscreenEnabled && (
+            <button type="button" onClick={toggleFullscreen} className={control}
+              aria-label={fullscreen ? "Свернуть видео" : "На весь экран"}>
+              {fullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
-
-const CLOSE_ANIM_MS = 170;
 
 export default function MediaLightbox({
   media,
@@ -262,126 +268,86 @@ export default function MediaLightbox({
   media: LightboxMedia | null;
   onClose: () => void;
 }) {
-  const [mounted, setMounted] = useState(false);
-  // Локальный кэш контента — чтобы он не пропадал во время exit-анимации,
-  // когда parent уже занулил media.
-  const [renderMedia, setRenderMedia] = useState<LightboxMedia | null>(null);
-  const [closing, setClosing] = useState(false);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const renderMedia = useExit(media, panel);
+  const closing = !media;
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Когда снаружи пришло новое media — показываем сразу.
-  useEffect(() => {
-    if (media) {
-      setRenderMedia(media);
-      setClosing(false);
-    }
-  }, [media]);
-
-  const triggerClose = () => {
     if (closing) return;
-    setClosing(true);
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = setTimeout(() => {
-      setRenderMedia(null);
-      setClosing(false);
-      onClose();
-    }, CLOSE_ANIM_MS);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!renderMedia) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") triggerClose();
-    };
-    document.addEventListener("keydown", onKey);
+    const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [renderMedia]);
+    return () => { document.body.style.overflow = previous; };
+  }, [closing]);
 
-  if (!mounted || !renderMedia) return null;
+  if (!renderMedia || typeof document === "undefined") return null;
+  const src = sanitizeMediaUrl(renderMedia.url);
+  const close = () => {
+    panel.current?.querySelector("video")?.pause();
+    onClose();
+  };
+  const button = "w-11 h-11 grid place-items-center rounded-full hover:bg-[var(--media-overlay)] transition-colors";
 
   return createPortal(
     <div
-      className={`lentik-overlay-anim ${closing ? "is-closing" : ""} fixed inset-0 z-[400] bg-black/85 backdrop-blur-md`}
-      onClick={triggerClose}
+      ref={closing ? undefined : focusDialog}
+      inert={closing}
+      className={`lentik-overlay-anim ${closing ? "is-closing" : ""} fixed inset-0 z-[400] flex flex-col p-2 gap-2 bg-[var(--media-overlay)] text-[color:var(--text-on-photo)]`}
       role="dialog"
       aria-modal="true"
       aria-label="Просмотр вложения"
+      onKeyDown={e => {
+        if (e.key === "Escape" && !document.fullscreenElement) {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+      onClick={e => { if (e.target === e.currentTarget || e.target === panel.current) close(); }}
     >
-      {/* Плавающие кнопки в правом верхнем углу экрана */}
-      <div
-        className="absolute top-4 right-4 z-10 flex items-center gap-1.5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Tooltip content="Скачать">
-          <a
-            href={renderMedia.url}
-            download={renderMedia.fileName}
-            target="_blank"
-            rel="noreferrer"
-            className="w-10 h-10 rounded-full grid place-items-center bg-white/8 hover:bg-white/18 text-white transition backdrop-blur"
-            aria-label="Скачать"
-          >
-            <Download className="w-4 h-4" strokeWidth={2.2} />
-          </a>
-        </Tooltip>
+      <div className="flex items-center gap-2 pl-2">
+        <p className="truncate mr-auto">{renderMedia.fileName}</p>
+        {src && (
+          <Tooltip content="Скачать">
+            <a href={src} download={renderMedia.fileName} target="_blank" rel="noreferrer" className={button}>
+              <Download size={20} aria-hidden />
+            </a>
+          </Tooltip>
+        )}
         <Tooltip content="Закрыть">
-          <button
-            type="button"
-            onClick={triggerClose}
-            className="w-10 h-10 rounded-full grid place-items-center bg-white/8 hover:bg-white/18 text-white transition backdrop-blur"
-            aria-label="Закрыть"
-          >
-            <X className="w-5 h-5" strokeWidth={2.4} />
+          <button type="button" onClick={close} className={button} data-autofocus>
+            <X size={20} aria-hidden />
           </button>
         </Tooltip>
       </div>
-
-      {/* Имя файла в правом нижнем углу, тонкое */}
       <div
-        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-full bg-white/8 backdrop-blur text-white/85 text-xs font-body max-w-[80vw] truncate pointer-events-none"
+        ref={panel}
+        className={`lentik-dialog-anim ${closing ? "is-closing" : ""} flex-1 min-h-0 flex items-center justify-center`}
       >
-        {renderMedia.fileName}
-      </div>
-
-      {/* Контент по центру. Клик по обёртке (вокруг медиа) — закрывает,
-          клик по самому изображению/видео — нет. */}
-      <div className={`lentik-dialog-anim ${closing ? "is-closing" : ""} absolute inset-0 flex items-center justify-center p-6`}>
-        {renderMedia.kind === "image" ? (
-          <img
-            src={renderMedia.url}
-            alt={renderMedia.fileName}
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-[92vw] max-h-[88vh] object-contain rounded-xl shadow-2xl cursor-default"
+        {renderMedia.kind === "video" && src ? (
+          <CustomVideoPlayer
+            key={src}
+            src={src}
+            className="max-w-[1200px] w-full h-full"
+            autoPlay
           />
         ) : (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[min(1200px,92vw)]"
-          >
-            <CustomVideoPlayer
-              src={renderMedia.url}
-              className="max-h-[88vh] w-full"
-              autoPlay
-            />
-          </div>
+          <PreviewImage key={src} src={src} name={renderMedia.fileName} />
         )}
       </div>
     </div>,
     document.body,
+  );
+}
+
+function PreviewImage({ src, name }: { src: string | null; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <p role="status">Не удалось открыть вложение. Попробуйте ещё раз.</p>;
+  return (
+    <img
+      src={src}
+      alt={name}
+      onError={() => setFailed(true)}
+      className="max-w-full max-h-full object-contain rounded-[var(--radius-md)] shadow-[var(--shadow-deep)]"
+    />
   );
 }

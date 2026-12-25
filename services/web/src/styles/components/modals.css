@@ -7,19 +7,17 @@
 }
 
 .glass-modal-overlay {
-    background: var(--scrim-4);
-    backdrop-filter: var(--blur-extra-012);
-    -webkit-backdrop-filter: var(--blur-extra-012);
+    background: var(--bg-overlay);
+    overscroll-behavior: contain;
 }
 
 .glass-modal-panel {
-    background: var(--bg-surface-strong);
-    backdrop-filter: var(--blur-xl);
-    -webkit-backdrop-filter: var(--blur-xl);
-    border: 1px solid var(--border-glass);
-    border-radius: 1.75rem;
-    box-shadow:
-        0 32px 80px var(--scrim-3),
-        0 8px 20px var(--scrim-1),
-        inset 0 1px 0 var(--bg-elevated);
+    /* Непрозрачная подложка сохраняет контраст и не размывает всё окно на каждом кадре. */
+    background: linear-gradient(var(--bg-elevated), var(--bg-elevated)), var(--bg-page);
+    border: 1px solid var(--border-glass-strong);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-deep);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
 }

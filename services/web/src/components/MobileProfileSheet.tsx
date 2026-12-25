@@ -1,5 +1,6 @@
 "use client";
 
+import AvatarImage from "@/components/AvatarImage";
 import { focusDialog } from "@/lib/focusDialog";
 import { useState } from "react";
 import {
@@ -48,7 +49,6 @@ export default function MobileProfileSheet({
   onMeUpdate,
 }: Props) {
   const [showSettings, setShowSettings] = useState(false);
-  const initial = me.display_name?.[0]?.toUpperCase() ?? "?";
 
   if (showSettings) {
     return <SettingsModal me={me} onClose={() => setShowSettings(false)} onUpdate={onMeUpdate} />;
@@ -71,12 +71,8 @@ export default function MobileProfileSheet({
         <div className="cal-sheet-panel relative z-10 max-h-[92dvh] flex flex-col overflow-hidden rounded-t-3xl border-t border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] shadow-[0_-20px_60px_var(--scrim-4)]">
           {/* Шапка с профилем */}
           <div className="shrink-0 flex items-center gap-3 px-5 pt-5 pb-4 border-b border-[color:var(--border-warm-dim)]">
-            <div className="w-12 h-12 rounded-full overflow-hidden grid place-items-center bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white font-display text-lg shrink-0">
-              {me.avatar_url ? (
-                <img src={me.avatar_url} alt="" className="w-full h-full object-cover" />
-              ) : (
-                initial
-              )}
+            <div className="w-12 h-12 rounded-full overflow-hidden grid place-items-center bg-[var(--accent)] text-[color:var(--text-on-dark)] font-display text-lg shrink-0">
+              <AvatarImage url={me.avatar_url} name={me.display_name} />
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-display text-lg text-ink-900 leading-tight truncate">
@@ -94,7 +90,7 @@ export default function MobileProfileSheet({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto sidebar-scroll px-4 py-4 space-y-4">
+          <div className="flex-1 overflow-y-auto sidebar-scroll px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-4">
             {/* Профиль */}
             <button
               type="button"
@@ -131,7 +127,8 @@ export default function MobileProfileSheet({
                     >
                       <button
                         type="button"
-                        className="flex-1 min-w-0 text-left flex items-center gap-2"
+                        aria-current={isActive ? "true" : undefined}
+                        className="flex-1 min-w-0 min-h-11 text-left flex items-center gap-2"
                         onClick={() => {
                           if (!isActive) onFamilySwitch(item.family_id);
                           onClose();

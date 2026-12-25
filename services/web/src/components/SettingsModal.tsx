@@ -1,6 +1,9 @@
 "use client";
 
+import AvatarImage from "@/components/AvatarImage";
+
 import { useEffect, useRef, useState } from "react";
+import { useUsernameCheck } from "@/lib/useUsernameCheck";
 import { focusDialog } from "@/lib/focusDialog";
 import PinInput from "@/components/PinInput";
 import { isValidPin, PIN_ERROR } from "@/lib/pin";
@@ -73,44 +76,16 @@ function ProfileSection({
 
   const [avatarLoading, setAvatarLoading] = useState(false);
 
-  const [checkingUsername, setChecking] = useState(false);
-  const [usernameTaken, setTaken] = useState(false);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const checkTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const { status, suggestions } = useUsernameCheck(username, me.username);
+  const checkingUsername = status === "checking";
+  const usernameTaken = status === "taken";
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    return () => {
-      if (checkTimeout.current) clearTimeout(checkTimeout.current);
-    };
-  }, []);
-
-  function handleUsernameChange(value: string) {
-    setUsername(value);
-    setTaken(false);
-    setSuggestions([]);
-
-    if (value === me.username) return;
-    if (checkTimeout.current) clearTimeout(checkTimeout.current);
-    if (!value.trim()) return;
-
-    checkTimeout.current = setTimeout(async () => {
-      setChecking(true);
-      try {
-        const res = await apiFetch(
-          `/auth/check-username?username=${encodeURIComponent(value.trim())}`,
-        );
-        const data = await res.json().catch(() => ({}) as any);
-        if (!data.available) {
-          setTaken(true);
-          setSuggestions(data.suggestions ?? []);
-        }
-      } finally {
-        setChecking(false);
-      }
-    }, 500);
-  }
+    if (!saved) return;
+    const timeout = setTimeout(() => setSaved(false), 2500);
+    return () => clearTimeout(timeout);
+  }, [saved]);
 
   async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -139,7 +114,13 @@ function ProfileSection({
   }
 
   async function handleSave() {
-    if (usernameTaken) return;
+    if (usernameTaken || saving || avatarLoading) return;
+    if (!displayName.trim() || username.trim().length < 2) {
+      const field = !displayName.trim() ? "displayName" : "username";
+      setError(field === "displayName" ? "Введите имя" : "Логин должен содержать не меньше двух символов");
+      document.getElementById("profile-" + field)?.focus();
+      return;
+    }
 
     setSaving(true);
     setError("");
@@ -158,12 +139,12 @@ function ProfileSection({
 
       if (!res.ok) {
         const e = await res.json().catch(() => ({}));
-        throw new Error((e as any).detail ?? "Ошибка");
+        throw new Error(typeof e.detail === "string" ? e.detail : "Не удалось сохранить профиль. Проверьте поля и повторите попытку.");
       }
 
       onUpdate(normalizeApiPayload<Me>(await res.json()));
       setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
+
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка");
     } finally {
@@ -171,7 +152,6 @@ function ProfileSection({
     }
   }
 
-  const initial = me.display_name[0]?.toUpperCase() ?? "?";
 
   return (
     <div className="p-6 overflow-y-auto h-full sidebar-scroll">
@@ -184,15 +164,7 @@ function ProfileSection({
           <div
             className="settings-avatar-lg"
           >
-            {me.avatar_url ? (
-              <img
-                src={me.avatar_url}
-                alt=""
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              initial
-            )}
+            <AvatarImage url={me.avatar_url} name={me.display_name} />
           </div>
 
           {avatarLoading && (
@@ -205,7 +177,7 @@ function ProfileSection({
         <div className="min-w-[180px]">
           <button
             onClick={() => fileRef.current?.click()}
-            disabled={avatarLoading}
+            disabled={avatarLoading || saving}
             className="ui-btn ui-btn-primary disabled:opacity-50"
             type="button"
           >
@@ -225,10 +197,10 @@ function ProfileSection({
         />
       </div>
 
-      <div className="space-y-5">
+      <div className="space-y-5" onInput={() => { setError(""); setSaved(false); }}>
         <Field id="profile-displayName" label="Имя" hint="Видно всем в семье">
           <input
-            id="profile-displayName" value={displayName}
+            id="profile-displayName" maxLength={64} readOnly={saving} value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             className="input-field"
             placeholder="Никита"
@@ -238,8 +210,8 @@ function ProfileSection({
         <Field id="profile-username" label="Логин" hint="Только для входа">
           <div className="relative">
             <input
-              id="profile-username" value={username}
-              onChange={(e) => handleUsernameChange(e.target.value)}
+              id="profile-username" maxLength={64} readOnly={saving} aria-invalid={usernameTaken} value={username}
+              onChange={(e) => setUsername(e.target.value)}
               className={`input-field pr-10 ${usernameTaken ? "!border-[color:var(--danger-border)]" : ""}`}
               placeholder="nikita_325"
             />
@@ -248,16 +220,16 @@ function ProfileSection({
                 <div className="w-4 h-4 border-2 border-warm-300 border-t-warm-500 rounded-full animate-spin" />
               </div>
             )}
-            {!checkingUsername &&
-              username &&
-              !usernameTaken &&
-              username !== me.username && (
+            {status === "available" && (
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[color:var(--success-fg-bold)] text-sm font-bold">
                   ✓
                 </span>
               )}
           </div>
 
+          {status === "failed" && (
+            <p role="status" className="mt-2 text-sm text-ink-500">Проверим логин при сохранении.</p>
+          )}
           {usernameTaken && (
             <div className="mt-2">
               <p className="text-xs text-[color:var(--danger-fg-strong)] mb-1.5 font-body">
@@ -268,11 +240,7 @@ function ProfileSection({
                   <button
                     key={s}
                     type="button"
-                    onClick={() => {
-                      setUsername(s);
-                      setTaken(false);
-                      setSuggestions([]);
-                    }}
+                    onClick={() => setUsername(s)}
                     className="ui-chip ui-chip-action"
                   >
                     {s}
@@ -285,7 +253,7 @@ function ProfileSection({
 
         <Field id="profile-bio" label="О себе" hint="до 300 символов">
           <textarea
-            id="profile-bio" value={bio}
+            id="profile-bio" readOnly={saving} value={bio}
             onChange={(e) => setBio(e.target.value)}
             maxLength={300}
             rows={3}
@@ -316,7 +284,7 @@ function ProfileSection({
       </div>
 
       {error && (
-        <p className="text-[color:var(--danger-fg-strong)] text-sm mt-4 font-body animate-fade-in">
+        <p role="alert" className="text-[color:var(--danger-fg-strong)] text-sm mt-4 font-body animate-fade-in">
           {error}
         </p>
       )}
@@ -324,7 +292,7 @@ function ProfileSection({
       <div className="mt-6 flex items-center gap-3">
         <button
           onClick={handleSave}
-          disabled={saving || usernameTaken || checkingUsername}
+          disabled={saving || avatarLoading || usernameTaken || checkingUsername}
           className="ui-btn ui-btn-primary"
           type="button"
         >
@@ -339,7 +307,7 @@ function ProfileSection({
         </button>
 
         {saved && (
-          <span className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
+          <span role="status" className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
             <Check className="w-4 h-4" strokeWidth={2.5} />
             Сохранено
           </span>
@@ -431,7 +399,7 @@ function SecuritySection({ me, onUpdate }: Pick<Props, "me" | "onUpdate">) {
           </button>
 
           {saved && (
-            <span className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
+            <span role="status" className="text-sm text-[color:var(--success-fg-bold)] font-body animate-fade-in flex items-center gap-1.5">
               <Check className="w-4 h-4" strokeWidth={2.5} />
               PIN изменён
             </span>
@@ -700,21 +668,17 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
     setMounted(true);
   }, []);
 
-  useEffect(() => {
-    if (!mounted) return;
-
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [mounted, onClose]);
-
   if (!mounted) return null;
 
   const content = (
     <div
       ref={overlayRef}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       className="settings-modal-overlay"
       onClick={(e) => e.target === overlayRef.current && onClose()}
       role="dialog"
@@ -752,6 +716,7 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
               return (
                 <button
                   key={id}
+                  aria-pressed={active}
                   onClick={() => setCategory(id)}
                   className={`settings-nav-item ${active ? "active" : ""}`}
                   type="button"
@@ -770,15 +735,7 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
 
             <div className="p-4 flex items-center gap-3 border-t border-white/35">
               <div className="settings-avatar-sm" aria-hidden>
-                {me.avatar_url ? (
-                  <img
-                    src={me.avatar_url}
-                    alt=""
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  (me.display_name[0]?.toUpperCase() ?? "?")
-                )}
+                <AvatarImage url={me.avatar_url} name={me.display_name} />
               </div>
 
               <div className="min-w-0">
@@ -793,9 +750,9 @@ export default function SettingsModal({ me, onClose, onUpdate }: Props) {
           </aside>
 
           <main className="flex-1 overflow-hidden">
-            {category === "profile" && (
+            <div className={category === "profile" ? "h-full" : "hidden"}>
               <ProfileSection me={me} onUpdate={onUpdate} />
-            )}
+            </div>
             <div className={category === "security" ? "h-full" : "hidden"}>
               <SecuritySection me={me} onUpdate={onUpdate} />
             </div>

@@ -35,7 +35,7 @@ export default function BanUserModal({
   userId: string;
   displayName: string;
   onClose: () => void;
-  onBanned?: () => void;
+  onBanned?: (data: { reason: string; expires_at: string | null }) => void;
 }) {
   const [reason, setReason] = useState("");
   const [preset, setPreset] = useState<DurationPreset>("24h");
@@ -43,6 +43,7 @@ export default function BanUserModal({
   const [error, setError] = useState("");
 
   async function handleBan() {
+    if (loading) return;
     if (!reason.trim()) {
       setError("Укажите причину");
       return;
@@ -50,14 +51,12 @@ export default function BanUserModal({
     setError("");
     setLoading(true);
     try {
-      await adminBanUser(userId, {
-        reason: reason.trim(),
-        expires_at: computeExpiry(preset),
-      });
-      onBanned?.();
+      const data = { reason: reason.trim(), expires_at: computeExpiry(preset) };
+      await adminBanUser(userId, data);
+      onBanned?.(data);
       onClose();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось забанить");
+    } catch {
+      setError("Не удалось заблокировать пользователя. Проверьте соединение и права доступа.");
     } finally {
       setLoading(false);
     }
@@ -67,59 +66,66 @@ export default function BanUserModal({
     <Modal
       onClose={onClose}
       eyebrow="Модерация"
-      title={`Забанить ${displayName}`}
-      ariaLabel="Бан пользователя"
-      closeOnBackdrop={!loading}
+      title="Блокировка пользователя"
+      busy={loading}
     >
-        <label className="text-xs text-ink-500 font-body block mb-1.5">Причина</label>
-        <textarea
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          rows={3}
-          maxLength={500}
-          placeholder="За что блокируется аккаунт"
-          className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body resize-none"
-          autoFocus
-        />
+      <p className="mb-3 text-sm [overflow-wrap:anywhere]">
+        <strong>{displayName}</strong> потеряет доступ к приложению на выбранный срок.
+      </p>
+      <label htmlFor="ban-reason" className="text-sm text-ink-500 font-body block mb-1.5">Причина</label>
+      <textarea
+        id="ban-reason"
+        required
+        disabled={loading}
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        rows={3}
+        maxLength={500}
+        placeholder="За что блокируется аккаунт"
+        className="w-full rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-ink-700 font-body resize-none"
+        data-autofocus
+      />
 
-        <label className="text-xs text-ink-500 font-body block mt-4 mb-1.5">Срок</label>
-        <div className="flex flex-wrap gap-2">
-          {PRESETS.map((p) => (
-            <button
-              key={p.value}
-              type="button"
-              onClick={() => setPreset(p.value)}
-              className={`px-3 py-1.5 rounded-xl text-sm font-body border transition ${
-                preset === p.value
-                  ? "bg-ink-900 text-cream-50 border-ink-900"
-                  : "bg-[var(--bg-surface-subtle)] text-ink-600 border-[color:var(--border-glass)] hover:bg-[var(--bg-surface)]"
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {error && <p className="text-[color:var(--danger-fg-strong)] text-sm font-body mt-3">{error}</p>}
-
-        <div className="flex justify-end gap-2 mt-6">
+      <p id="ban-period" className="text-sm text-ink-500 font-body block mt-4 mb-1.5">Срок</p>
+      <div role="group" aria-labelledby="ban-period" className="flex flex-wrap gap-2">
+        {PRESETS.map((p) => (
           <button
-            type="button"
-            className="ui-btn ui-btn-subtle"
-            onClick={onClose}
+            key={p.value}
             disabled={loading}
-          >
-            Отмена
-          </button>
-          <button
+            aria-pressed={preset === p.value}
             type="button"
-            className="ui-btn ui-btn-danger"
-            onClick={() => void handleBan()}
-            disabled={loading}
+            onClick={() => setPreset(p.value)}
+            className={`min-h-11 px-3 py-1.5 rounded-xl text-sm font-body border transition-transform ${
+              preset === p.value
+                ? "bg-[var(--accent)] text-[color:var(--text-on-dark)] border-[color:var(--accent)] underline underline-offset-4"
+                : "bg-[var(--bg-surface-subtle)] text-ink-600 border-[color:var(--border-glass)] hover:bg-[var(--bg-surface)]"
+            }`}
           >
-            {loading ? "Бан…" : "Забанить"}
+            {p.label}
           </button>
-        </div>
+        ))}
+      </div>
+
+      {error && <p role="alert" className="text-[color:var(--danger-fg-strong)] text-sm font-body mt-3">{error}</p>}
+
+      <div className="flex flex-wrap justify-end gap-2 mt-6">
+        <button
+          type="button"
+          className="ui-btn ui-btn-subtle"
+          onClick={onClose}
+          disabled={loading}
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          className="ui-btn ui-btn-danger"
+          onClick={() => void handleBan()}
+          disabled={loading}
+        >
+          {loading ? "Блокируем…" : "Заблокировать"}
+        </button>
+      </div>
     </Modal>
   );
 }

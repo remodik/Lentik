@@ -33,6 +33,7 @@ import {
   type TreeRelationType,
 } from "@/lib/api";
 import { useConfirm } from "@/components/ConfirmDialog";
+import Modal from "@/components/Modal";
 import Select from "@/components/Select";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 
@@ -731,11 +732,11 @@ export default function FamilyTreeView({ familyId, family, meId }: Props) {
             <div className="min-w-0">
               <h2 className="tree-title">Семейное древо</h2>
               <p className="tree-sub">
-                {persons.length} {persons.length === 1 ? "человек" : "людей"}
-                {relations.length ? ` · ${relations.length} связей` : ""}
+                Участников: {persons.length}
+                {relations.length ? ` · Связей: ${relations.length}` : ""}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap max-w-full">
               <button
                 type="button"
                 className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
@@ -774,15 +775,17 @@ export default function FamilyTreeView({ familyId, family, meId }: Props) {
 
       <div className="tree-body">
         {error && (
-          <div className="rounded-2xl border border-[color:var(--danger-border-faint)] bg-[var(--danger-bg-soft)] p-3 text-sm text-[color:var(--danger-fg-bold)] font-body mb-3">
+          <div role="alert" className="rounded-2xl border border-[color:var(--danger-border-faint)] bg-[var(--danger-bg-soft)] p-3 text-sm text-[color:var(--danger-fg-bold)] font-body mb-3">
             {error}
           </div>
         )}
 
         {loading && persons.length === 0 ? (
-          <div className="text-center py-16 text-ink-400 font-body text-sm">
+          <div role="status" className="text-center py-16 text-ink-400 font-body text-sm">
             Загрузка…
           </div>
+        ) : error && persons.length === 0 ? (
+          <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
         ) : persons.length === 0 ? (
           <div className="tree-empty">
             <Users
@@ -791,7 +794,7 @@ export default function FamilyTreeView({ familyId, family, meId }: Props) {
               strokeWidth={2.1}
             />
             <p className="text-ink-500 text-sm font-body">
-              Древо пока пустое. Добавь первого человека — себя или предка.
+              Начните с себя или добавьте кого-нибудь из близких.
             </p>
             <button
               type="button"
@@ -948,7 +951,7 @@ function PersonFormModal({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!values.display_name.trim()) return;
+    if (busy || !values.display_name.trim()) return;
     onSubmit({
       ...values,
       display_name: values.display_name.trim(),
@@ -958,164 +961,133 @@ function PersonFormModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-      onClick={() => !busy && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-label={person ? "Редактировать человека" : "Добавить человека"}
-    >
-      <div
-        className="w-full max-w-md rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)] max-h-[92vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-              {person ? "Редактирование" : "Новый человек"}
-            </p>
-            <h3 className="font-display text-2xl text-ink-900 mt-1">
-              {person ? person.display_name : "Добавить в древо"}
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="w-8 h-8 rounded-xl grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition shrink-0"
-            aria-label="Закрыть"
-          >
-            <X className="w-4 h-4" strokeWidth={2.2} />
-          </button>
-        </div>
+    <Modal title={person ? "Редактировать человека" : "Добавить в древо"} busy={busy} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">Имя</span>
+          <input
+            className="input-field mt-1"
+            value={values.display_name}
+            onChange={(e) =>
+              setValues((v) => ({ ...v, display_name: e.target.value }))
+            }
+            placeholder="Например: Иван Иванович"
+            data-autofocus
+            required
+          />
+        </label>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">Пол</span>
+          <Select<TreeGender>
+            className="mt-1"
+            value={values.gender}
+            onChange={(g) => setValues((v) => ({ ...v, gender: g }))}
+            options={[
+              { value: "unknown", label: "Не указан" },
+              { value: "male", label: "Мужской" },
+              { value: "female", label: "Женский" },
+              { value: "other", label: "Другой" },
+            ]}
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2">
           <label className="block">
-            <span className="text-xs text-ink-500 font-body">Имя</span>
+            <span className="text-xs text-ink-500 font-body">Дата рождения</span>
             <input
+              type="date"
               className="input-field mt-1"
-              value={values.display_name}
+              value={values.birth_date}
               onChange={(e) =>
-                setValues((v) => ({ ...v, display_name: e.target.value }))
+                setValues((v) => ({ ...v, birth_date: e.target.value }))
               }
-              placeholder="Например: Иван Иванович"
-              autoFocus
-              required
             />
           </label>
-
           <label className="block">
-            <span className="text-xs text-ink-500 font-body">Пол</span>
-            <Select<TreeGender>
+            <span className="text-xs text-ink-500 font-body">Дата смерти</span>
+            <input
+              type="date"
+              className="input-field mt-1"
+              value={values.death_date}
+              onChange={(e) =>
+                setValues((v) => ({ ...v, death_date: e.target.value }))
+              }
+            />
+          </label>
+        </div>
+
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">URL аватарки</span>
+          <input
+            className="input-field mt-1"
+            value={values.avatar_url}
+            onChange={(e) =>
+              setValues((v) => ({ ...v, avatar_url: e.target.value }))
+            }
+            placeholder="https://…"
+          />
+        </label>
+
+        {linkOptions.length > 0 || person?.user_id ? (
+          <label className="block">
+            <span className="text-xs text-ink-500 font-body">
+              Привязать к участнику семьи
+            </span>
+            <Select<string>
               className="mt-1"
-              value={values.gender}
-              onChange={(g) => setValues((v) => ({ ...v, gender: g }))}
+              value={values.user_id}
+              onChange={(v) => setValues((s) => ({ ...s, user_id: v }))}
               options={[
-                { value: "unknown", label: "Не указан" },
-                { value: "male", label: "Мужской" },
-                { value: "female", label: "Женский" },
-                { value: "other", label: "Другой" },
+                { value: "", label: "— не привязывать —" },
+                ...(person?.user_id
+                  ? [
+                      {
+                        value: person.user_id,
+                        label: `${person.display_name} (текущая привязка)`,
+                      },
+                    ]
+                  : []),
+                ...linkOptions.map((m) => ({
+                  value: m.user_id,
+                  label: `${m.display_name} (@${m.username})`,
+                })),
               ]}
             />
           </label>
+        ) : null}
 
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block">
-              <span className="text-xs text-ink-500 font-body">Дата рождения</span>
-              <input
-                type="date"
-                className="input-field mt-1"
-                value={values.birth_date}
-                onChange={(e) =>
-                  setValues((v) => ({ ...v, birth_date: e.target.value }))
-                }
-              />
-            </label>
-            <label className="block">
-              <span className="text-xs text-ink-500 font-body">Дата смерти</span>
-              <input
-                type="date"
-                className="input-field mt-1"
-                value={values.death_date}
-                onChange={(e) =>
-                  setValues((v) => ({ ...v, death_date: e.target.value }))
-                }
-              />
-            </label>
-          </div>
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">Биография</span>
+          <textarea
+            className="input-field mt-1 min-h-[80px]"
+            value={values.bio}
+            onChange={(e) =>
+              setValues((v) => ({ ...v, bio: e.target.value }))
+            }
+            placeholder="Кем работал, где жил, чем запомнился…"
+          />
+        </label>
 
-          <label className="block">
-            <span className="text-xs text-ink-500 font-body">URL аватарки</span>
-            <input
-              className="input-field mt-1"
-              value={values.avatar_url}
-              onChange={(e) =>
-                setValues((v) => ({ ...v, avatar_url: e.target.value }))
-              }
-              placeholder="https://…"
-            />
-          </label>
-
-          {linkOptions.length > 0 || person?.user_id ? (
-            <label className="block">
-              <span className="text-xs text-ink-500 font-body">
-                Привязать к участнику семьи
-              </span>
-              <Select<string>
-                className="mt-1"
-                value={values.user_id}
-                onChange={(v) => setValues((s) => ({ ...s, user_id: v }))}
-                options={[
-                  { value: "", label: "— не привязывать —" },
-                  ...(person?.user_id
-                    ? [
-                        {
-                          value: person.user_id,
-                          label: `${person.display_name} (текущая привязка)`,
-                        },
-                      ]
-                    : []),
-                  ...linkOptions.map((m) => ({
-                    value: m.user_id,
-                    label: `${m.display_name} (@${m.username})`,
-                  })),
-                ]}
-              />
-            </label>
-          ) : null}
-
-          <label className="block">
-            <span className="text-xs text-ink-500 font-body">Биография</span>
-            <textarea
-              className="input-field mt-1 min-h-[80px]"
-              value={values.bio}
-              onChange={(e) =>
-                setValues((v) => ({ ...v, bio: e.target.value }))
-              }
-              placeholder="Кем работал, где жил, чем запомнился…"
-            />
-          </label>
-
-          <div className="flex gap-2 justify-end pt-1">
-            <button
-              type="button"
-              className="ui-btn ui-btn-subtle"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Отмена
-            </button>
-            <button
-              type="submit"
-              className="ui-btn ui-btn-primary"
-              disabled={busy || !values.display_name.trim()}
-            >
-              {busy ? "Сохранение…" : person ? "Сохранить" : "Создать"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="flex flex-wrap gap-2 justify-end pt-1">
+          <button
+            type="button"
+            className="ui-btn ui-btn-subtle"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            className="ui-btn ui-btn-primary"
+            disabled={busy || !values.display_name.trim()}
+          >
+            {busy ? "Сохранение…" : person ? "Сохранить" : "Создать"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -1139,9 +1111,10 @@ function RelationFormModal({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setWarn("");
     if (!aId || !bId || aId === bId) {
-      setWarn("Выбери разных людей");
+      setWarn("Выберите разных людей");
       return;
     }
     const dup = relations.find((r) => {
@@ -1162,90 +1135,72 @@ function RelationFormModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-      onClick={() => !busy && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Создать связь"
-    >
-      <div
-        className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className="text-xs uppercase tracking-[0.16em] text-ink-400 font-body">
-          Связь
-        </p>
-        <h3 className="font-display text-2xl text-ink-900 mt-1">
-          Создать связь
-        </h3>
+    <Modal title="Создать связь" busy={busy} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">Тип связи</span>
+          <Select<TreeRelationType>
+            className="mt-1"
+            value={type}
+            onChange={setType}
+            options={[
+              { value: "parent", label: "Родитель → ребёнок" },
+              { value: "spouse", label: "Супруги" },
+            ]}
+          />
+        </label>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3">
-          <label className="block">
-            <span className="text-xs text-ink-500 font-body">Тип связи</span>
-            <Select<TreeRelationType>
-              className="mt-1"
-              value={type}
-              onChange={setType}
-              options={[
-                { value: "parent", label: "Родитель → ребёнок" },
-                { value: "spouse", label: "Супруги" },
-              ]}
-            />
-          </label>
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">
+            {type === "parent" ? "Родитель" : "Супруг(а)"}
+          </span>
+          <Select<string>
+            className="mt-1"
+            value={aId}
+            onChange={setAId}
+            options={persons.map((p) => ({
+              value: p.id,
+              label: p.display_name,
+            }))}
+          />
+        </label>
 
-          <label className="block">
-            <span className="text-xs text-ink-500 font-body">
-              {type === "parent" ? "Родитель" : "Супруг(а)"}
-            </span>
-            <Select<string>
-              className="mt-1"
-              value={aId}
-              onChange={setAId}
-              options={persons.map((p) => ({
-                value: p.id,
-                label: p.display_name,
-              }))}
-            />
-          </label>
+        <label className="block">
+          <span className="text-xs text-ink-500 font-body">
+            {type === "parent" ? "Ребёнок" : "Супруг(а)"}
+          </span>
+          <Select<string>
+            className="mt-1"
+            value={bId}
+            onChange={setBId}
+            options={persons.map((p) => ({
+              value: p.id,
+              label: p.display_name,
+            }))}
+          />
+        </label>
 
-          <label className="block">
-            <span className="text-xs text-ink-500 font-body">
-              {type === "parent" ? "Ребёнок" : "Супруг(а)"}
-            </span>
-            <Select<string>
-              className="mt-1"
-              value={bId}
-              onChange={setBId}
-              options={persons.map((p) => ({
-                value: p.id,
-                label: p.display_name,
-              }))}
-            />
-          </label>
+        {warn && <p role="alert" className="text-xs text-[color:var(--danger-fg-strong)] font-body">{warn}</p>}
 
-          {warn && <p className="text-xs text-[color:var(--danger-fg-strong)] font-body">{warn}</p>}
-
-          <div className="flex gap-2 justify-end pt-1">
-            <button
-              type="button"
-              className="ui-btn ui-btn-subtle"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Отмена
-            </button>
-            <button
-              type="submit"
-              className="ui-btn ui-btn-primary"
-              disabled={busy}
-            >
-              {busy ? "Сохранение…" : "Создать"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="flex flex-wrap gap-2 justify-end pt-1">
+          <button
+            type="button"
+            className="ui-btn ui-btn-subtle"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            className="ui-btn ui-btn-primary"
+            disabled={busy}
+          >
+            {busy ? "Сохранение…" : "Создать"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -1297,11 +1252,11 @@ function PersonDetailsCard({
 
       <div className="grid grid-cols-2 gap-2 mt-3">
         <div className="tree-info-cell">
-          <p className="tree-info-k">Родился</p>
+          <p className="tree-info-k">Дата рождения</p>
           <p className="tree-info-v">{birth ?? "—"}</p>
         </div>
         <div className="tree-info-cell">
-          <p className="tree-info-k">Ушёл</p>
+          <p className="tree-info-k">Дата смерти</p>
           <p className="tree-info-v">{death ?? "—"}</p>
         </div>
       </div>
@@ -1320,7 +1275,7 @@ function PersonDetailsCard({
             {relations.map(({ relation, other, label }) => (
               <li
                 key={relation.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-white/65 bg-white/65 px-3 py-2"
+                className="flex items-center justify-between gap-2 rounded-xl border border-[color:var(--border-glass)] bg-[var(--bg-surface)] px-3 py-2"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <PersonAvatar person={other} size={28} />
@@ -1350,7 +1305,7 @@ function PersonDetailsCard({
       )}
 
       {canManage && (
-        <div className="flex gap-2 justify-end mt-4">
+        <div className="flex flex-wrap gap-2 justify-end mt-4">
           <button
             type="button"
             className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"

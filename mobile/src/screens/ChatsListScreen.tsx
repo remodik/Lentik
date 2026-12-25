@@ -27,7 +27,7 @@ async function loadChats(familyId: string, signal: AbortSignal) {
 export default function ChatsListScreen({ navigation }: Props) {
   const { currentFamily, clearFamily } = useFamily();
   const familyId = currentFamily?.family_id;
-  const { items, loading, error, reload } = useFamilyList(familyId, loadChats, "Не удалось загрузить чаты");
+  const { items, setItems, loading, error, reload } = useFamilyList(familyId, loadChats, "Не удалось загрузить чаты");
   const root = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { rights, reload: reloadAccess } = useFamilyDetails(familyId);
   const admin = rights?.is_owner || rights?.is_administrator;
@@ -42,14 +42,18 @@ export default function ChatsListScreen({ navigation }: Props) {
     last.current = focused;
   }, [focused, reload]);
   useFamilyEvent(event => {
-    if (["chat_settings_updated", "permissions_changed", "chat_created", "chat_deleted"].includes(event.type)) reload();
+    if (["chat_settings_updated", "permissions_changed", "chat_deleted"].includes(event.type)) {
+      // После изменения доступов не показываем прежние закреплённые сообщения.
+      setItems([]);
+      reload();
+    } else if (event.type === "chat_created") reload();
   });
   if (!familyId) return null;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <FlatList
-        data={error ? [] : items}
+        data={items}
         onRefresh={refresh}
         refreshing={loading && items.length > 0}
         contentContainerStyle={styles.list}
@@ -59,7 +63,7 @@ export default function ChatsListScreen({ navigation }: Props) {
           <View style={styles.header}>
             <View style={styles.heading}>
               <Text accessibilityRole="header" style={styles.title}>Чаты</Text>
-              <Text style={styles.subtitle}>{currentFamily.family_name}</Text>
+              <Text style={styles.subtitle} numberOfLines={2}>{currentFamily.family_name}</Text>
             </View>
             <TouchableOpacity style={styles.switchBtn} onPress={() => void clearFamily()}
               accessibilityRole="button" accessibilityLabel="Сменить семью">
@@ -68,11 +72,11 @@ export default function ChatsListScreen({ navigation }: Props) {
             </TouchableOpacity>
           </View>
           <View style={styles.actions}>
-            <TouchableOpacity accessibilityRole="button" onPress={() => root.navigate("Channels")} style={styles.option}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Каналы" onPress={() => root.navigate("Channels")} style={styles.option}>
               <Ionicons name="megaphone-outline" color={colors.primary} size={22} />
               <Text style={styles.switchText}>Каналы</Text>
             </TouchableOpacity>
-            {canCreate && <TouchableOpacity accessibilityRole="button" onPress={() => setCreating(true)} style={styles.option}>
+            {canCreate && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Создать чат" onPress={() => setCreating(true)} style={styles.option}>
               <Ionicons name="add" color={colors.primary} size={23} />
               <Text style={styles.switchText}>Создать чат</Text>
             </TouchableOpacity>}
@@ -82,6 +86,12 @@ export default function ChatsListScreen({ navigation }: Props) {
               <Text style={styles.switchText}>{unread}</Text>
             </TouchableOpacity>}
           </View>
+          {!!error && items.length > 0 && (
+            <View style={styles.refreshError}>
+              <Text accessibilityRole="alert" style={styles.emptyText}>{error}</Text>
+              <ActionButton label="Повторить" secondary onPress={refresh} />
+            </View>
+          )}
           </>
         }
         ListEmptyComponent={
@@ -123,6 +133,7 @@ export default function ChatsListScreen({ navigation }: Props) {
 
 const styles = themedStyles(() => StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
+  refreshError: { padding: spacing.md, gap: spacing.sm },
   list: { flexGrow: 1, paddingBottom: spacing.lg },
   header: {
     flexDirection: "row", alignItems: "center", gap: spacing.sm,
@@ -135,7 +146,7 @@ const styles = themedStyles(() => StyleSheet.create({
   title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text },
   subtitle: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
   switchBtn: { minHeight: touchMin, alignItems: "center", justifyContent: "center", maxWidth: "42%" },
-  switchText: { fontSize: fontSize.base, color: colors.primary, textAlign: "center" },
+  switchText: { flexShrink: 1, fontSize: fontSize.base, color: colors.primary, textAlign: "center" },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.lg, gap: spacing.md },
   emptyText: { fontSize: fontSize.base, color: colors.textSecondary, textAlign: "center" },
 }));

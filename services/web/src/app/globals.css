@@ -26,6 +26,7 @@
 @import "../styles/components/tree.css";
 
 @import "../styles/mobile.css";
+@import "../styles/components/welcome.css";
 
 @tailwind base;
 @tailwind components;

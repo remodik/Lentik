@@ -1,5 +1,7 @@
 "use client";
 
+import AvatarImage from "@/components/AvatarImage";
+
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import Tooltip from "@/components/Tooltip";
@@ -22,7 +24,7 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { type Chat, type Channel, type Family, type Me, type MyFamily } from "@/lib/api";
+import { type Family, type Me, type MyFamily } from "@/lib/api";
 import { useUserMode } from "@/lib/useUserMode";
 import ProfileMenu from "@/components/ProfileMenu";
 import { CallProvider, MinimizedCall } from "./CallProvider";
@@ -57,13 +59,6 @@ type Props = {
   onPresenceUpdate?: (event: PresenceUpdateEvent) => void;
   onFamilyDeleted?: (familyId: string) => void;
   onShoppingRefresh?: () => void;
-  chats: Chat[];
-  activeChatId: string | null;
-  channels: Channel[];
-  selectedChannelId: string | null;
-  onChatSelect: (id: string) => void;
-  onChannelSelect: (id: string) => void;
-  onCreateChat?: () => void;
   children: React.ReactNode;
 };
 
@@ -94,13 +89,6 @@ export default function AppLayout({
   onPresenceUpdate,
   onFamilyDeleted,
   onShoppingRefresh,
-  chats,
-  activeChatId,
-  channels,
-  selectedChannelId,
-  onChatSelect,
-  onChannelSelect,
-  onCreateChat,
   children,
 }: Props) {
   const {
@@ -109,6 +97,8 @@ export default function AppLayout({
     unread,
     allNotifications,
     dismiss,
+    dismissToast,
+    markRead,
     clearUnread,
     clearAll,
     countsByType,
@@ -117,6 +107,11 @@ export default function AppLayout({
     onFamilyDeleted,
     onShoppingRefresh,
   });
+
+  function openMention(chatId: string, notificationId: string) {
+    markRead(notificationId);
+    onChatOpen?.(chatId);
+  }
 
   const { isAdvanced } = useUserMode();
   const visibleCategories = isAdvanced ? navigation : navigation.map(cat => ({
@@ -138,6 +133,18 @@ export default function AppLayout({
     }
   });
   const familyMenuRef = useRef<HTMLDivElement>(null);
+  const familyTrigger = useRef<HTMLButtonElement>(null);
+
+  function toggleFamilies(event: React.MouseEvent<HTMLButtonElement>) {
+    familyTrigger.current = event.currentTarget;
+    setFamilyMenuOpen(open => !open);
+  }
+
+  useEffect(() => {
+    if (isFamilyMenuOpen) {
+      familyMenuRef.current?.querySelector<HTMLButtonElement>(".app-family-menu button")?.focus();
+    }
+  }, [isFamilyMenuOpen]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -148,8 +155,9 @@ export default function AppLayout({
     });
   }, []);
 
-  const meInitial = me.display_name?.[0]?.toUpperCase() ?? "?";
 
+  const count = family.members.length;
+  const membersLabel = new Intl.PluralRules("ru").select(count);
   const current = sections[section];
   const CurrentIcon = current.icon;
 
@@ -202,23 +210,36 @@ export default function AppLayout({
   return (
     <CallProvider key={family.id} self={me.id} members={family.members ?? []} socket={wsRef} handler={callHandler}>
     <div className="app-layout" data-section={section}>
-      <aside className={`app-sidebar glass-sidebar glossy ${isSidebarCollapsed ? "collapsed" : ""}`}>
+      <a href="#main-content" className="skip-nav ui-btn" onClick={event => {
+        event.preventDefault();
+        document.getElementById("main-content")?.focus();
+      }}>К содержимому</a>
+      <aside className={`app-sidebar glass-sidebar ${isSidebarCollapsed ? "collapsed" : ""}`}>
         <div className="app-sidebar-inner" inert={isSidebarCollapsed ? true : undefined}>
-          <div className="app-sidebar-brand" ref={familyMenuRef}>
+          <div className="app-sidebar-brand" ref={familyMenuRef}
+            onKeyDown={event => {
+              if (isFamilyMenuOpen && event.key === "Escape") {
+                setFamilyMenuOpen(false);
+                familyTrigger.current?.focus();
+              }
+            }}
+            onBlur={event => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFamilyMenuOpen(false);
+            }}>
             <div className="app-family-menu-anchor">
               <button
                 type="button"
                 className={`app-brand-mark app-brand-home-btn ${isFamilyMenuOpen ? "active" : ""}`}
-                onClick={() => setFamilyMenuOpen((open) => !open)}
+                onClick={toggleFamilies}
                 aria-label="Открыть список семей"
-                aria-haspopup="menu"
+                aria-controls={isFamilyMenuOpen ? "family-switch" : undefined}
                 aria-expanded={isFamilyMenuOpen}
               >
                 <House className="w-[15px] h-[15px]" strokeWidth={2.2} />
               </button>
 
               {isFamilyMenuOpen && (
-                <div className="app-family-menu glass-dropdown" role="menu" aria-label="Список семей">
+                <div className="app-family-menu glass-dropdown" id="family-switch" role="group" aria-label="Список семей">
                   <div className="app-family-menu-list">
                     {myFamilies.map((item) => {
                       const isActiveFamily = item.family_id === family.id;
@@ -230,9 +251,8 @@ export default function AppLayout({
                         >
                           <button
                             type="button"
-                            role="menuitemradio"
-                            aria-checked={isActiveFamily}
-                            className="flex-1 min-w-0 text-left truncate"
+                            aria-current={isActiveFamily ? "true" : undefined}
+                            className="flex-1 min-w-0 min-h-8 text-left truncate"
                             onClick={() => {
                               setFamilyMenuOpen(false);
                               if (!isActiveFamily) onFamilySwitch(item.family_id);
@@ -249,7 +269,7 @@ export default function AppLayout({
                                 setFamilyMenuOpen(false);
                                 onRenameFamily?.(item.family_id, item.family_name);
                               }}
-                              className="w-6 h-6 shrink-0 rounded-md grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
+                              className="w-8 h-8 shrink-0 rounded-md grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
                               aria-label={`Переименовать семью «${item.family_name}»`}
                               title="Переименовать"
                             >
@@ -294,7 +314,7 @@ export default function AppLayout({
               <button
                 type="button"
                 className="app-family-title-row min-w-0 w-full"
-                onClick={() => setFamilyMenuOpen((open) => !open)}
+                onClick={toggleFamilies}
                 aria-label="Открыть список семей"
                 aria-expanded={isFamilyMenuOpen}
               >
@@ -309,7 +329,7 @@ export default function AppLayout({
               </button>
               <div className="flex items-center gap-1.5 mt-0.5">
                 <p className="text-sm text-ink-400 font-body truncate flex-1">
-                  Семейное пространство
+                  Моя семья
                 </p>
                 {onOpenFamilySettings && (
                   <Tooltip content="Настройки семьи">
@@ -354,6 +374,7 @@ export default function AppLayout({
                   </button>
 
                   <div inert={!isExpanded} className={`nav-accordion-items ${isExpanded ? "expanded" : ""}`}>
+                    <div className="nav-accordion-list">
                     {category.sections.map(item => (
                       <button
                         key={item.id}
@@ -365,6 +386,7 @@ export default function AppLayout({
                         <span className="truncate">{item.label}</span>
                       </button>
                     ))}
+                    </div>
                   </div>
                 </div>
               );
@@ -372,7 +394,7 @@ export default function AppLayout({
           </nav>
 
           <div className="app-family-card-wrap">
-            <div className="app-family-card glass-card glossy">
+            <div className="app-family-card glass-card">
               <div className="flex -space-x-2">
                 {(family.members ?? []).slice(0, 5).map((m) => (
                   <div
@@ -381,21 +403,13 @@ export default function AppLayout({
                     title={m.display_name}
                     aria-label={m.display_name}
                   >
-                    {m.avatar_url ? (
-                      <img
-                        src={m.avatar_url}
-                        alt=""
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      (m.display_name?.[0] ?? "?")
-                    )}
+                    <AvatarImage url={m.avatar_url} name={m.display_name} />
                   </div>
                 ))}
               </div>
 
               <span className="text-sm text-ink-400 font-body whitespace-nowrap">
-                {family.members?.length ?? 0} участников
+                {count} {membersLabel === "one" ? "участник" : membersLabel === "few" ? "участника" : "участников"}
               </span>
             </div>
           </div>
@@ -410,7 +424,7 @@ export default function AppLayout({
       </aside>
 
       <div className="app-column flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-        <header className="app-topbar glass-topbar glossy">
+        <header className="app-topbar glass-topbar">
           <div className="flex items-center gap-3 min-w-0">
             <Tooltip className="hidden md:block" content={isSidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}>
               <button
@@ -427,7 +441,7 @@ export default function AppLayout({
                 )}
               </button>
             </Tooltip>
-            <div aria-hidden="true" className="glass-icon glossy w-[40px] h-[40px] rounded-[var(--radius-lg)] flex items-center justify-center shrink-0 max-[360px]:hidden">
+            <div aria-hidden="true" className="glass-icon w-[40px] h-[40px] rounded-[var(--radius-lg)] flex items-center justify-center shrink-0 max-[360px]:hidden">
               <CurrentIcon className="w-[19px] h-[19px] text-ink-700" strokeWidth={2.2} />
             </div>
             <div className="min-w-0">
@@ -443,16 +457,12 @@ export default function AppLayout({
           <div className="app-topbar-actions shrink-0">
             <button
               onClick={() => setMobileProfileOpen(true)}
-              className="md:hidden w-11 h-11 rounded-full overflow-hidden grid place-items-center shrink-0 border border-[color:var(--border-glass-strong)] bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white font-display text-sm"
+              className="mobile-profile-trigger md:hidden w-11 h-11 rounded-full overflow-hidden grid place-items-center shrink-0 border border-[color:var(--border-glass-strong)] bg-[var(--accent)] text-[color:var(--text-on-dark)] font-display text-sm"
               type="button"
               aria-label="Профиль и семьи"
               title="Профиль и семьи"
             >
-              {me.avatar_url ? (
-                <img src={me.avatar_url} alt="" className="w-full h-full object-cover" />
-              ) : (
-                meInitial
-              )}
+              <AvatarImage url={me.avatar_url} name={me.display_name} />
             </button>
 
             <button
@@ -469,15 +479,16 @@ export default function AppLayout({
               unread={unread}
               notifications={allNotifications}
               onClear={clearUnread}
+              onClearAll={clearAll}
               onDismiss={dismiss}
-              onChatOpen={onChatOpen}
+              onChatOpen={openMention}
               onOpenCenter={() => setCenterOpen(true)}
             />
           </div>
         </header>
 
         <MinimizedCall />
-        <main className="app-main">{children}</main>
+        <main className="app-main" id="main-content" tabIndex={-1}>{children}</main>
       </div>
 
       <NotificationCenter
@@ -489,7 +500,7 @@ export default function AppLayout({
         onClearUnread={clearUnread}
         onClearAll={clearAll}
         onClose={() => setCenterOpen(false)}
-        onChatOpen={onChatOpen}
+        onChatOpen={openMention}
       />
 
       <MobileBottomNav section={section} onSection={onSection} categories={mobileCategories} />
@@ -512,12 +523,12 @@ export default function AppLayout({
 
       {toasts.length > 0 && (
         <div
-          className="toast-wrap fixed bottom-5 right-5 z-[70] flex flex-col gap-2.5 items-end pointer-events-none"
+          className="toast-wrap [overflow-wrap:anywhere] fixed bottom-5 right-5 z-[70] flex flex-col gap-2.5 items-end pointer-events-none"
           aria-live="polite"
           aria-relevant="additions"
         >
           {toasts.map((t) => (
-            <ToastItem key={t.id} toast={t} onDismiss={dismiss} />
+            <ToastItem key={t.id} toast={t} onDismiss={dismissToast} />
           ))}
         </div>
       )}
@@ -542,10 +553,10 @@ function ToastItem({
       </div>
 
       <div className="flex-1 min-w-0 pl-0.5">
-        <p className="text-sm font-semibold text-ink-900 font-body leading-tight">
+        <p className="text-sm line-clamp-2 font-semibold text-ink-900 font-body leading-tight">
           {toast.title}
         </p>
-        <p className="text-xs text-ink-500 font-body mt-0.5 line-clamp-2 leading-relaxed">
+        <p className="text-sm text-ink-500 font-body mt-0.5 line-clamp-2 leading-relaxed">
           {toast.body}
         </p>
       </div>
@@ -553,7 +564,7 @@ function ToastItem({
       <button
         onClick={() => onDismiss(toast.id)}
         className="toast-glass-close"
-        aria-label="Закрыть"
+        aria-label="Скрыть уведомление"
       >
         <X className="w-[14px] h-[14px]" strokeWidth={2.4} />
       </button>

@@ -124,3 +124,15 @@ def test_decode_rejects_wrong_algorithm_expired_or_missing_exp(algorithm, expire
         claims["exp"] = now + expires_in
     token = jwt.encode(claims, signing_key, algorithm=algorithm)
     assert decode_access_token(token) is None
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_long_taken_username_has_distinct_valid_suggestions(db, client):
+    username = "x" * 64
+    await make_user(db, username=username)
+    response = await client.get("/auth/check-username", params={"username": username})
+    assert response.status_code == 200
+    assert response.json()["available"] is False
+    suggestions = response.json()["suggestions"]
+    assert len(set(suggestions)) == len(suggestions) == 3
+    assert all(2 <= len(name) <= 64 and name != username for name in suggestions)

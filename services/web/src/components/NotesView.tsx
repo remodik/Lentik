@@ -255,9 +255,8 @@ export default function NotesView({
             <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
           </div>
         )}
-        {loading ? (
-          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
-        ) : !failed && displayed.length === 0 ? (
+        {loading && <div role="status" className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>}
+        {!loading && !failed && displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <p className="text-ink-800 font-semibold font-display text-base">
               {tab === "personal" ? "Личных заметок нет" : "Семейных заметок нет"}
@@ -318,7 +317,7 @@ export default function NotesView({
         <Modal
           size="lg"
           title={modalMode === "create" ? "Новая заметка" : "Редактировать заметку"}
-          onClose={() => !saving && closeModal()}
+          busy={saving} onClose={closeModal}
           footer={
             <>
               {formError && (
@@ -354,7 +353,7 @@ export default function NotesView({
               id="note-title"
               required
               className="glass-input w-full min-w-0"
-              placeholder="Например, Список покупок"
+              placeholder="Например, «Планы на выходные»"
               value={formTitle}
               onChange={(e) => setFormTitle(e.target.value)}
               maxLength={200}

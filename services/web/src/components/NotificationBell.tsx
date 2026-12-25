@@ -1,266 +1,157 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { LucideIcon } from "lucide-react";
-import {
-  Bell,
-  CalendarDays,
-  Hourglass,
-  Info,
-  MessageCircle,
-  UserMinus,
-  UserPlus,
-  X,
-} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bell, X } from "lucide-react";
+import { useExit } from "@/lib/useExit";
+import { useConfirm } from "@/components/ConfirmDialog";
+import NotificationItem from "@/components/NotificationItem";
 import type { Notification } from "@/components/NotificationSystem";
 
 type Props = {
   unread: number;
   notifications: Notification[];
   onClear: () => void;
+  onClearAll: () => void;
   onDismiss: (id: string) => void;
-  onChatOpen?: (chatId: string) => void;
+  onChatOpen?: (chatId: string, notificationId: string) => void;
   onOpenCenter?: () => void;
 };
-
-const ICONS: Record<Notification["type"], LucideIcon> = {
-  mention: MessageCircle,
-  member_joined: UserPlus,
-  member_kicked: UserMinus,
-  calendar_event: CalendarDays,
-  capsule_opened: Hourglass,
-  info: Info,
-};
-
-const ICON_COLORS: Record<Notification["type"], string> = {
-  mention: "rgba(196,149,106,0.18)",
-  member_joined: "rgba(74,222,128,0.18)",
-  member_kicked: "rgba(248,113,113,0.18)",
-  calendar_event: "rgba(96,165,250,0.18)",
-  capsule_opened: "rgba(196,149,106,0.18)",
-  info: "rgba(148,163,184,0.14)",
-};
-
-const ACCENT: Record<Notification["type"], string> = {
-  mention: "#c4956a",
-  member_joined: "#4ade80",
-  member_kicked: "#f87171",
-  calendar_event: "#60a5fa",
-  capsule_opened: "#c4956a",
-  info: "#94a3b8",
-};
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const s = Math.floor(diff / 1000);
-  if (s < 60) return "Только что";
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} мин назад`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h} ч назад`;
-  return `${Math.floor(h / 24)} д назад`;
-}
 
 export default function NotificationBell({
   unread,
   notifications,
   onClear,
+  onClearAll,
   onDismiss,
   onChatOpen,
   onOpenCenter,
 }: Props) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const present = useExit(open ? true : null, panel);
+  const { confirm } = useConfirm();
 
-  useEffect(() => {
-    if (open && unread > 0) onClear();
-  }, [open, unread, onClear]);
+  function close() {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const position = () => {
+      if (!button.current || !panel.current) return;
+      const rect = button.current.getBoundingClientRect();
+      panel.current.style.setProperty("--notif-top", (rect.bottom + 8) + "px");
+      panel.current.style.right = Math.max(8, window.innerWidth - rect.right) + "px";
+    };
+    position();
+    panel.current?.querySelector<HTMLElement>("[data-close]")?.focus({ preventScroll: true });
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
-
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (panelRef.current?.contains(target)) return;
-      if (buttonRef.current?.contains(target)) return;
+    const outside = (event: Event) => {
+      const target = event.target as Node;
+      if (panel.current?.contains(target) || button.current?.contains(target)) return;
       setOpen(false);
     };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-
-    document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
     };
   }, [open]);
 
-  const countLabel = useMemo(() => {
-    const n = notifications.length;
-    if (n === 0) return "";
-    if (n === 1) return "1 уведомление";
-    if (n >= 2 && n <= 4) return `${n} уведомления`;
-    return `${n} уведомлений`;
-  }, [notifications.length]);
-
-  const recent = notifications.slice(0, 6);
-
-  function handleClearAll() {
-    notifications.forEach((n) => onDismiss(n.id));
+  async function clearAll() {
+    close();
+    if (await confirm({ title: "Удалить все уведомления?", confirmLabel: "Удалить", tone: "danger" })) {
+      onClearAll();
+    }
   }
 
   return (
-    <div ref={rootRef} className="notif-root">
+    <div className="notif-root" onKeyDown={event => {
+      if (open && event.key === "Escape") {
+        event.stopPropagation();
+        close();
+      }
+    }}>
       <button
-        ref={buttonRef}
-        className={`notif-bell-btn ${open ? "is-open" : ""}`}
-        onClick={() => setOpen((v) => !v)}
-        aria-label="Уведомления"
+        ref={button}
+        className="notif-bell-btn ui-btn ui-btn-icon"
+        onClick={() => setOpen(!open)}
+        aria-label={unread ? `Уведомления, непрочитанных ${unread}` : "Уведомления"}
+        aria-haspopup="dialog"
         aria-expanded={open}
         type="button"
       >
-        <Bell className="w-4 h-4 text-ink-600" strokeWidth={2.2} />
-        {unread > 0 && (
-          <span className="notif-badge">{unread > 99 ? "99+" : unread}</span>
-        )}
+        <Bell className="w-5 h-5" aria-hidden />
+        {unread > 0 && <span className="notif-badge">{unread}</span>}
       </button>
 
-      {open && (
+      {present && createPortal(
         <div
-          ref={panelRef}
-          className="notif-panel glossy"
+          ref={panel}
+          inert={!open}
+          className={`notif-panel lentik-popover ${open ? "" : "is-closing"}`}
           role="dialog"
           aria-label="Уведомления"
         >
-          <div className="notif-panel-header">
-            <div className="min-w-0">
-              <p className="notif-title">Уведомления</p>
-              {notifications.length > 0 && <p className="notif-sub">{countLabel}</p>}
-            </div>
-
-            {notifications.length > 0 && (
-              <div className="notif-actions">
-                <button
-                  onClick={onClear}
-                  className="notif-action-btn"
-                  title="Отметить все как прочитанные"
-                  type="button"
-                >
-                  Прочитано
-                </button>
-
-                <button
-                  onClick={handleClearAll}
-                  className="notif-action-btn"
-                  title="Удалить все уведомления"
-                  type="button"
-                >
-                  Очистить
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="notif-list sidebar-scroll">
-            {recent.length === 0 ? (
-              <EmptyState />
-            ) : (
-              recent.map((n) => {
-                const Icon = ICONS[n.type];
-                return (
-                  <div
-                    key={n.id}
-                    className={`notif-item ${n.chat_id ? "clickable" : ""}`}
-                    onClick={() => {
-                      if (!n.chat_id) return;
-                      onChatOpen?.(n.chat_id);
-                      setOpen(false);
-                    }}
-                    role={n.chat_id ? "button" : undefined}
-                    tabIndex={n.chat_id ? 0 : undefined}
-                    onKeyDown={(e) => {
-                      if (!n.chat_id) return;
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onChatOpen?.(n.chat_id);
-                        setOpen(false);
-                      }
-                    }}
-                  >
-                    <div
-                      className="notif-accent"
-                      style={{ background: ACCENT[n.type] }}
-                      aria-hidden
-                    />
-
-                    <div
-                      className="notif-item-icon"
-                      style={{ background: ICON_COLORS[n.type] }}
-                    >
-                      <Icon className="w-4 h-4 text-ink-700" strokeWidth={2.1} />
-                    </div>
-
-                    <div className="notif-item-main">
-                      <div className="notif-item-top">
-                        <p className="notif-item-title">{n.title}</p>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDismiss(n.id);
-                          }}
-                          className="notif-x"
-                          aria-label="Удалить уведомление"
-                          title="Удалить"
-                          type="button"
-                        >
-                          <X className="w-4 h-4" strokeWidth={2.2} />
-                        </button>
-                      </div>
-
-                      <p className="notif-item-body">{n.body}</p>
-                      <p className="notif-time">{timeAgo(n.timestamp)}</p>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-
-          <div className="notif-footer">
-            <p className="notif-hint">Esc — закрыть</p>
-            <button
-              onClick={() => {
-                setOpen(false);
-                onOpenCenter?.();
-              }}
-              className="ui-btn ui-btn-subtle"
-              type="button"
-            >
-              Открыть центр
+          <div className="notif-center-head">
+            <h2 className="font-display text-lg">Уведомления {notifications.length || ""}</h2>
+            <button type="button" className="ui-btn ui-btn-icon shrink-0" data-close onClick={close} aria-label="Закрыть уведомления">
+              <X className="w-5 h-5" aria-hidden />
             </button>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
-function EmptyState() {
-  return (
-    <div className="flex flex-col items-center justify-center py-10 px-6">
-      <div className="glass-icon glossy w-14 h-14 rounded-2xl flex items-center justify-center mb-3">
-        <Bell className="w-6 h-6 text-ink-500" strokeWidth={2.1} />
-      </div>
-      <p className="text-sm font-semibold text-ink-700 font-body">Всё тихо</p>
-      <p className="text-xs text-ink-400 font-body mt-1 text-center leading-relaxed">
-        Новые уведомления появятся здесь
-      </p>
+          {notifications.length > 0 && (
+            <div className="notif-center-actions">
+              <button
+                onClick={() => {
+                  onClear();
+                  panel.current?.querySelector<HTMLElement>("[data-close]")?.focus();
+                }}
+                className="ui-btn ui-btn-subtle"
+                disabled={!unread}
+                type="button"
+              >
+                Прочитать все
+              </button>
+              <button onClick={clearAll} className="ui-btn ui-btn-danger" type="button">
+                Удалить все
+              </button>
+            </div>
+          )}
+
+          <div className="notif-list sidebar-scroll">
+            {!notifications.length ? (
+              <p className="text-center text-sm text-ink-500 p-4">Новых уведомлений пока нет</p>
+            ) : notifications.slice(0, 6).map(item => (
+              <NotificationItem key={item.id} item={item} onDismiss={onDismiss} onChatOpen={id => {
+                close();
+                onChatOpen?.(id, item.id);
+              }} />
+            ))}
+          </div>
+
+          <button
+            onClick={() => {
+              close();
+              onOpenCenter?.();
+            }}
+            className="ui-btn ui-btn-subtle self-end mx-3 mb-3"
+            type="button"
+          >
+            Открыть центр
+          </button>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

@@ -2,12 +2,13 @@
 
 import Modal from "@/components/Modal";
 import { useConfirm } from "@/components/ConfirmDialog";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
   CalendarClock,
   Check,
   Lock,
+  Loader2,
   Pencil,
   Plus,
   Repeat,
@@ -123,6 +124,7 @@ function ReminderCard({
   reminder,
   meId,
   canManageOthers,
+  pending,
   onToggle,
   onEdit,
   onDelete,
@@ -130,6 +132,7 @@ function ReminderCard({
   reminder: Reminder;
   meId: string;
   canManageOthers: boolean;
+  pending: boolean;
   onToggle: (r: Reminder) => void;
   onEdit: (r: Reminder) => void;
   onDelete: (id: string) => void;
@@ -147,9 +150,8 @@ function ReminderCard({
 
   return (
     <div
-      className={`group rounded-2xl border p-4 transition hover:shadow-md ${
-        reminder.is_done ? "opacity-70" : ""
-      }`}
+      className="rounded-2xl border p-4 [overflow-wrap:anywhere]"
+      aria-busy={pending}
       style={{
         background: "var(--bg-surface)",
         borderColor: "var(--border-glass)",
@@ -160,6 +162,7 @@ function ReminderCard({
       <div className="flex items-start gap-3">
         {canModify && <button
           type="button"
+          disabled={pending}
           onClick={() => onToggle(reminder)}
           className={`shrink-0 w-11 h-11 rounded-full grid place-items-center border-2 transition ${
             reminder.is_done
@@ -175,7 +178,7 @@ function ReminderCard({
               : "Отметить выполненным"
           }
         >
-          {reminder.is_done && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
+          {pending ? <Loader2 className="w-4 h-4 animate-spin" /> : reminder.is_done && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
         </button>}
 
         <div className="min-w-0 flex-1">
@@ -191,6 +194,7 @@ function ReminderCard({
               <div className="flex items-center gap-1 shrink-0 transition">
                 <button
                   type="button"
+                  disabled={pending}
                   onClick={() => onEdit(reminder)}
                   className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-[var(--bg-surface-strong)] transition"
                   title="Редактировать"
@@ -200,6 +204,7 @@ function ReminderCard({
                 </button>
                 <button
                   type="button"
+                  disabled={pending}
                   onClick={() => onDelete(reminder.id)}
                   className="w-11 h-11 rounded-lg grid place-items-center text-ink-400 hover:text-[color:var(--danger-fg-strong)] hover:bg-[var(--danger-bg-soft)] transition"
                   title="Удалить"
@@ -224,7 +229,7 @@ function ReminderCard({
               }`}
             >
               <CalendarClock className="w-3.5 h-3.5" strokeWidth={2.2} />
-              {formatLocalDateTime(reminder.remind_at)}
+              {overdue && "Просрочено · "}{formatLocalDateTime(reminder.remind_at)}
             </span>
 
             {repeatShort && (
@@ -270,6 +275,9 @@ export default function RemindersView({
     (perms.is_owner ||
       perms.is_administrator ||
       hasBit(perms.base, PERM.MANAGE_REMINDERS));
+  const pending = useRef(new Set<string>());
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const loadId = useRef(0);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -288,15 +296,17 @@ export default function RemindersView({
   const [formError, setFormError] = useState("");
 
   const load = useCallback(async () => {
+    const requestId = ++loadId.current;
     setLoading(true);
     try {
       const data = await getReminders(familyId);
+      if (requestId !== loadId.current) return;
       setReminders(data);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (requestId === loadId.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (requestId === loadId.current) setLoading(false);
     }
   }, [familyId]);
 
@@ -388,6 +398,9 @@ export default function RemindersView({
       description: `«${r.title}» на ${formatLocalDateTime(r.remind_at)}. Остальные повторы сохранятся.`,
       confirmLabel: "Пропустить",
     })) return;
+    if (pending.current.has(r.id)) return;
+    pending.current.add(r.id);
+    setPendingIds(new Set(pending.current));
     try {
       const { is_done, next_remind_at } = await toggleReminderDone(r.id);
       setReminders((prev) =>
@@ -399,6 +412,9 @@ export default function RemindersView({
       await load();
     } catch {
       void notify({ title: "Не удалось изменить напоминание", tone: "danger" });
+    } finally {
+      pending.current.delete(r.id);
+      setPendingIds(new Set(pending.current));
     }
   }
 
@@ -462,9 +478,8 @@ export default function RemindersView({
             <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
           </div>
         )}
-        {loading ? (
-          <div className="text-sm text-ink-400 font-body py-6 text-center">Загрузка…</div>
-        ) : !failed && displayed.length === 0 ? (
+        {loading && <div role="status" className={reminders.length ? "sr-only" : "text-sm text-ink-400 font-body py-6 text-center"}>Загрузка…</div>}
+        {!loading && !failed && displayed.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 gap-3 text-center">
             <AlarmClock className="w-10 h-10 text-ink-300" strokeWidth={1.6} />
             <p className="text-ink-800 font-semibold font-display text-base">
@@ -486,6 +501,7 @@ export default function RemindersView({
               <ReminderCard
                 key={r.id}
                 reminder={r}
+                pending={pendingIds.has(r.id)}
                 meId={meId}
                 canManageOthers={canManageOthers}
                 onToggle={handleToggle}
@@ -501,7 +517,7 @@ export default function RemindersView({
         <Modal
           size="lg"
           title={modalMode === "create" ? "Новое напоминание" : "Редактировать напоминание"}
-          onClose={() => !saving && closeModal()}
+          busy={saving} onClose={closeModal}
           footer={
             <>
               {formError && (

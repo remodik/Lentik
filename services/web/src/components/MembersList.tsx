@@ -658,12 +658,13 @@ export default function MembersList({
           <div className="members-head__row">
             <div className="min-w-0">
               <h2 className="members-title">Участники</h2>
-              <p className="members-sub">
-                Семья · {family.members.length} человек
+              <p className="members-sub truncate" title={family.name}>
+                {family.name}
               </p>
             </div>
 
             <span className="members-count" title="Всего участников">
+              <span className="sr-only">Всего участников </span>
               {family.members.length}
             </span>
           </div>

@@ -4,10 +4,11 @@ import React, {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
+  useId,
   useRef,
   useState,
 } from "react";
+import { useExit } from "@/lib/useExit";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -35,7 +36,7 @@ type SelectProps<T extends string = string> = {
   popoverMinWidth?: number;
 };
 
-type PopoverRect = { top: number; left: number; width: number; openUp: boolean };
+type PopoverRect = { top: number; left: number; width: number; maxHeight: number; openUp: boolean };
 
 export default function Select<T extends string = string>({
   value,
@@ -50,34 +51,28 @@ export default function Select<T extends string = string>({
   id,
   popoverMinWidth,
 }: SelectProps<T>) {
-  const [open, setOpen] = useState(false);
-  const [exiting, setExiting] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const [rect, setRect] = useState<PopoverRect | null>(null);
-
+  const uid = useId();
+  const buttonId = id ?? uid;
+  const listId = uid + "-options";
+  const [expanded, setExpanded] = useState(false);
+  const open = expanded && !disabled;
+  const [highlighted, setHighlighted] = useState<T | null>(null);
+  const [position, setPosition] = useState<PopoverRect | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const rect = useExit(open ? position : null, listRef);
 
-  useEffect(() => {
-    setMounted(true);
+  const selected = options.find((opt) => opt.value === value) ?? null;
+  const active = options.findIndex(opt => opt.value === (highlighted ?? value) && !opt.disabled);
+  const activeIndex = active >= 0 ? active : options.findIndex(opt => !opt.disabled);
+  const closePopover = useCallback(() => {
+    setExpanded(false);
+    setHighlighted(null);
   }, []);
 
-  const closePopover = useCallback(() => {
-    if (!open && !exiting) return;
-    setExiting(true);
-    // Allow the exit animation to play before unmounting
-    setTimeout(() => {
-      setOpen(false);
-      setExiting(false);
-      setRect(null);
-    }, 150);
-  }, [open, exiting]);
-
-  const selected = useMemo(
-    () => options.find((o) => o.value === value) ?? null,
-    [options, value],
-  );
+  useEffect(() => {
+    if (disabled) closePopover();
+  }, [disabled, closePopover]);
 
   const positionPopover = useCallback(() => {
     const btn = buttonRef.current;
@@ -86,9 +81,10 @@ export default function Select<T extends string = string>({
     const desiredHeight = Math.min(320, options.length * 44 + 16);
     const spaceBelow = window.innerHeight - r.bottom;
     const openUp = spaceBelow < desiredHeight + 16 && r.top > spaceBelow;
-    const width = Math.max(r.width, popoverMinWidth ?? 0);
+    const width = Math.min(window.innerWidth - 16, Math.max(r.width, popoverMinWidth ?? 0));
     const left = Math.min(r.left, window.innerWidth - width - 8);
-    setRect({
+    setPosition({
+      maxHeight: Math.max(0, Math.min(320, (openUp ? r.top : spaceBelow) - 12)),
       top: openUp ? r.top - 4 : r.bottom + 4,
       left: Math.max(8, left),
       width,
@@ -103,7 +99,10 @@ export default function Select<T extends string = string>({
 
   useEffect(() => {
     if (!open) return;
-    const onReposition = () => positionPopover();
+    const onReposition = (event: Event) => {
+      if (event.target !== window && listRef.current?.contains(event.target as Node)) return;
+      positionPopover();
+    };
     window.addEventListener("resize", onReposition);
     window.addEventListener("scroll", onReposition, true);
     return () => {
@@ -114,56 +113,44 @@ export default function Select<T extends string = string>({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (buttonRef.current?.contains(target)) return;
-      if (listRef.current?.contains(target)) return;
-      closePopover();
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!buttonRef.current?.contains(target) && !listRef.current?.contains(target)) closePopover();
     };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [open]);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open, closePopover]);
 
-  useEffect(() => {
-    if (!open) return;
-    const initial = options.findIndex((o) => o.value === value && !o.disabled);
-    setActiveIndex(initial >= 0 ? initial : options.findIndex((o) => !o.disabled));
-  }, [open, options, value]);
+  useLayoutEffect(() => {
+    if (!open || !rect) return;
+    listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({
+      block: "nearest", behavior: "instant",
+    });
+  }, [open, rect, activeIndex]);
 
-  const moveActive = useCallback(
-    (delta: number) => {
-      setActiveIndex((current) => {
-        if (options.length === 0) return -1;
-        let next = current;
-        for (let i = 0; i < options.length; i++) {
-          next = (next + delta + options.length) % options.length;
-          if (!options[next]?.disabled) return next;
-        }
-        return current;
-      });
-    },
-    [options],
-  );
+  function moveActive(delta: number) {
+    for (let i = 1; i <= options.length; i++) {
+      const next = options[(activeIndex + delta * i + options.length) % options.length];
+      if (!next.disabled) {
+        setHighlighted(next.value);
+        return;
+      }
+    }
+  }
 
-  const commit = useCallback(
-    (option: SelectOption<T>) => {
-      if (option.disabled) return;
-      onChange(option.value);
-      closePopover();
-      requestAnimationFrame(() => buttonRef.current?.focus());
-    },
-    [onChange],
-  );
+  function commit(option: SelectOption<T>) {
+    if (!open || option.disabled) return;
+    closePopover();
+    buttonRef.current?.focus({ preventScroll: true });
+    onChange(option.value);
+  }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (disabled) return;
     if (!open) {
       if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setOpen(true);
+        setExpanded(true);
       }
       return;
     }
@@ -179,16 +166,16 @@ export default function Select<T extends string = string>({
       moveActive(-1);
     } else if (e.key === "Home") {
       e.preventDefault();
-      setActiveIndex(options.findIndex((o) => !o.disabled));
+      setHighlighted(options.find(o => !o.disabled)?.value ?? null);
     } else if (e.key === "End") {
       e.preventDefault();
       for (let i = options.length - 1; i >= 0; i--) {
         if (!options[i].disabled) {
-          setActiveIndex(i);
+          setHighlighted(options[i].value);
           break;
         }
       }
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       const opt = options[activeIndex];
       if (opt) commit(opt);
@@ -204,65 +191,70 @@ export default function Select<T extends string = string>({
       );
 
   const popover =
-    mounted && (open || exiting) && rect ? (
+    rect ? (
       createPortal(
         <div
           ref={listRef}
           role="listbox"
-          aria-labelledby={id}
-          className={`lentik-popover z-[300] fixed rounded-2xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-surface-strong)] backdrop-blur-xl shadow-[0_20px_60px_var(--scrim-3)] overflow-hidden ${exiting ? "is-closing" : ""}`}
+          id={listId}
+          aria-labelledby={buttonId}
+          inert={!open}
+          className={`lentik-popover z-[300] fixed rounded-2xl border border-[color:var(--border-glass-strong)] bg-[var(--bg-page)] bg-[image:linear-gradient(var(--bg-elevated),var(--bg-elevated))] shadow-[var(--shadow-float)] overflow-y-auto overscroll-contain py-1.5 ${!open ? "is-closing" : ""}`}
           style={{
             top: rect.openUp ? "auto" : rect.top,
             bottom: rect.openUp ? window.innerHeight - rect.top : "auto",
             left: rect.left,
             width: rect.width,
-            maxHeight: 320,
+            maxHeight: rect.maxHeight,
             transformOrigin: rect.openUp ? "bottom center" : "top center",
           }}
         >
-          <div className="overflow-y-auto py-1.5 max-h-[320px]">
-            {options.map((opt, i) => {
-              const isSelected = opt.value === value;
-              const isActive = i === activeIndex;
-              return (
-                <button
-                  key={String(opt.value)}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={opt.disabled}
-                  onMouseEnter={() => !opt.disabled && setActiveIndex(i)}
-                  onClick={() => commit(opt)}
-                  className={`w-full text-left px-3 py-2 text-sm flex items-start gap-2 transition ${
-                    opt.disabled
-                      ? "opacity-40 cursor-not-allowed"
-                      : isActive
-                        ? "bg-[color:var(--bg-elevated)] text-ink-900"
-                        : "text-ink-700 hover:bg-[color:var(--bg-elevated)]"
+          {options.length === 0 && <div role="option" aria-disabled="true" aria-selected="false" className="px-3 py-2 text-sm text-ink-500">Нет вариантов</div>}
+          {options.map((opt, i) => {
+            const isSelected = opt.value === value;
+            const isActive = i === activeIndex;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                id={listId + "-" + i}
+                role="option"
+                tabIndex={-1}
+                data-active={isActive}
+                onMouseDown={event => event.preventDefault()}
+                aria-selected={isSelected}
+                disabled={opt.disabled}
+                onMouseMove={() => !opt.disabled && !isActive && setHighlighted(opt.value)}
+                onClick={() => commit(opt)}
+                className={`w-full min-h-11 text-left px-3 py-2 text-sm flex items-center gap-2 transition-colors duration-[var(--dur-fast)] ${
+                  opt.disabled
+                    ? "opacity-40 cursor-not-allowed"
+                    : isActive
+                      ? "bg-[var(--accent-soft)] text-ink-900 outline outline-2 -outline-offset-2 outline-[color:var(--text-secondary)]"
+                      : "text-ink-700 hover:bg-[color:var(--bg-elevated)]"
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 shrink-0 ${
+                    isSelected ? "text-ink-900" : "text-transparent"
                   }`}
+                  aria-hidden
                 >
-                  <span
-                    className={`mt-0.5 w-4 h-4 shrink-0 ${
-                      isSelected ? "text-ink-900" : "text-transparent"
-                    }`}
-                    aria-hidden
-                  >
-                    <Check className="w-4 h-4" strokeWidth={2.4} />
+                  <Check className="w-4 h-4" strokeWidth={2.4} />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block font-medium leading-snug [overflow-wrap:anywhere]">
+                    {opt.label}
                   </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="block font-medium leading-snug truncate">
-                      {opt.label}
+                  {opt.description && (
+                    <span className="block text-sm text-ink-400 font-body mt-0.5 [overflow-wrap:anywhere]">
+                      {opt.description}
                     </span>
-                    {opt.description && (
-                      <span className="block text-xs text-ink-400 font-body mt-0.5">
-                        {opt.description}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  )}
+                </span>
+              </button>
+            );
+          })}
         </div>,
         document.body,
       )
@@ -272,7 +264,10 @@ export default function Select<T extends string = string>({
     <div className={className}>
       <button
         ref={buttonRef}
-        id={id}
+        id={buttonId}
+        role="combobox"
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open && activeIndex >= 0 ? listId + "-" + activeIndex : undefined}
         type="button"
         disabled={disabled}
         aria-haspopup="listbox"
@@ -280,11 +275,10 @@ export default function Select<T extends string = string>({
         aria-label={ariaLabel}
         onClick={() => {
           if (disabled) return;
-          if (open || exiting) {
+          if (open) {
             closePopover();
           } else {
-            setOpen(true);
-            setExiting(false);
+            setExpanded(true);
           }
         }}
         onKeyDown={onKeyDown}

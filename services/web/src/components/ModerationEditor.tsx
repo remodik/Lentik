@@ -207,11 +207,12 @@ export default function ModerationEditor({ familyId, canManage }: Props) {
 
       <Field
         title="Максимальная длина сообщения"
-        description="Дополнительный лимит поверх стандартных 4000 символов. 0 — без доп. ограничения."
+        description="От 1 до 4000 символов. Укажите 0, чтобы оставить стандартный лимит."
       >
         <input
           type="number"
           min={0}
+          aria-label="Максимальная длина сообщения"
           max={4000}
           className="input-field max-w-[200px]"
           value={maxLen}
@@ -245,6 +246,7 @@ export default function ModerationEditor({ familyId, canManage }: Props) {
         <input
           type="number"
           min={0}
+          aria-label="Лимит активных приглашений"
           max={1000}
           className="input-field max-w-[200px]"
           value={inviteMax}

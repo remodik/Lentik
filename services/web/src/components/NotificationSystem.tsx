@@ -106,7 +106,7 @@ function buildNotification(
     return {
       id: mkId(),
       type: "mention",
-      title: `${str(d.from, "Кто-то")} упомянул тебя`,
+      title: `Упоминание в чате · ${str(d.from, "Участник")}`,
       body: str(d.text, ""),
       timestamp: now,
       chat_id: strOrUndef(d.chat_id),
@@ -120,7 +120,7 @@ function buildNotification(
       id: mkId(),
       type: "member_joined",
       title: "Новый участник",
-      body: `${name} вступил в семью`,
+      body: `${name} теперь с нами`,
       timestamp: now,
       read: false,
     };
@@ -132,7 +132,7 @@ function buildNotification(
       id: mkId(),
       type: "member_kicked",
       title: "Участник покинул семью",
-      body: `${name} был исключён`,
+      body: `${name} больше не в семье`,
       timestamp: now,
       read: false,
     };
@@ -172,12 +172,12 @@ function buildNotification(
   }
 
   if (t === "ownership_transferred") {
-    const name = str(d.new_owner_name, "участнику");
+    const name = str(d.new_owner_name, "участник семьи");
     return {
       id: mkId(),
       type: "info",
       title: "Изменение владельца",
-      body: `Права владельца переданы ${name}`,
+      body: `Новый владелец — ${name}`,
       timestamp: now,
       read: false,
     };
@@ -226,7 +226,14 @@ export function useNotifications(
 ) {
   const [toasts, setToasts] = useState<Notification[]>([]);
   const [allNotifications, setAll] = useState<Notification[]>([]);
-  const [unread, setUnread] = useState(0);
+  const [scope, setScope] = useState(familyId);
+  // Смена семьи не должна даже на один кадр показывать старые уведомления.
+  if (familyId !== scope) {
+    setScope(familyId);
+    setAll([]);
+    setToasts([]);
+  }
+  const unread = allNotifications.filter(item => !item.read).length;
 
   const callHandler = useRef<((data: WsPayload) => void) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -357,8 +364,7 @@ export function useNotifications(
         if (!notif) return;
 
         setAll((prev) => cap([notif, ...prev], 50));
-        setUnread((prev) => prev + 1);
-        setToasts((prev) => [...prev, notif]);
+        setToasts((prev) => [...prev.slice(-1), notif]);
         scheduleToastAutoDismiss(notif.id, 5000);
       };
 
@@ -389,14 +395,24 @@ export function useNotifications(
     };
   }, [familyId]);
 
-  function dismiss(id: string) {
+  function dismissToast(id: string) {
     clearToastTimeout(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  function markRead(id: string) {
+    dismissToast(id);
+    setAll((prev) => prev.map((n) => n.id === id ? { ...n, read: true } : n));
+  }
+
+  function dismiss(id: string) {
+    dismissToast(id);
     setAll((prev) => prev.filter((n) => n.id !== id));
   }
 
   function clearUnread() {
-    setUnread(0);
+    for (const id of toastTimeoutsRef.current.keys()) clearToastTimeout(id);
+    setToasts([]);
     setAll((prev) => prev.map((n) => ({ ...n, read: true })));
   }
 
@@ -417,10 +433,9 @@ export function useNotifications(
   }, [allNotifications]);
 
   function clearAll() {
-    for (const n of allNotifications) clearToastTimeout(n.id);
+    for (const id of toastTimeoutsRef.current.keys()) clearToastTimeout(id);
     setToasts([]);
     setAll([]);
-    setUnread(0);
   }
 
   return {
@@ -429,6 +444,8 @@ export function useNotifications(
     toasts,
     allNotifications,
     unread,
+    dismissToast,
+    markRead,
     dismiss,
     clearUnread,
     hasAny,

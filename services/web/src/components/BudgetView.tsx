@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, Users, Wallet } from "lucide-react";
 import {
   createExpense,
@@ -37,7 +37,7 @@ function formatSignedRub(value: number): string {
   }).format(abs);
   if (value > 0) return `+${amount} ₽`;
   if (value < 0) return `-${amount} ₽`;
-  return `0.00 ₽`;
+  return `${amount} ₽`;
 }
 
 function splitEvenly(totalAmount: number, userIds: string[]): Record<string, string> {
@@ -72,6 +72,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [balances, setBalances] = useState<Balance[]>([]);
   const [loading, setLoading] = useState(true);
+  const latestLoad = useRef(0);
   const [loadingError, setLoadingError] = useState("");
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -84,24 +85,27 @@ export default function BudgetView({ familyId, meId, members }: Props) {
   const [shares, setShares] = useState<Record<string, string>>({});
 
   const loadData = useCallback(async () => {
+    const requestId = ++latestLoad.current;
+    setLoading(true);
     setLoadingError("");
     try {
       const [expensesData, balancesData] = await Promise.all([
         getExpenses(familyId),
         getBalances(familyId),
       ]);
+      if (requestId !== latestLoad.current) return;
       setExpenses(expensesData);
       setBalances(balancesData);
-    } catch (error) {
-      setLoadingError(error instanceof Error ? error.message : "Не удалось загрузить бюджет");
+    } catch {
+      if (requestId === latestLoad.current) setLoadingError("Не удалось обновить бюджет. Проверьте соединение.");
     } finally {
-      setLoading(false);
+      if (requestId === latestLoad.current) setLoading(false);
     }
   }, [familyId]);
 
   useEffect(() => {
-    setLoading(true);
     void loadData();
+    return () => { latestLoad.current++; };
   }, [loadData]);
 
   useEffect(() => {
@@ -168,7 +172,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
       alive = false;
       stopPing();
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws && ws.readyState < WebSocket.CLOSING) {
         try { ws.close(); } catch {}
       }
       ws = undefined;
@@ -286,7 +290,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
         })),
       });
       setModalOpen(false);
-      await loadData();
+      void loadData();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Не удалось создать расход");
     } finally {
@@ -296,7 +300,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
 
   return (
     <div
-      className="h-full min-h-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_var(--lentik-balance-w)] gap-4 p-5 overflow-y-auto xl:overflow-hidden"
+      className="h-full min-h-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_min(48%,var(--lentik-balance-w))] gap-4 p-5 overflow-y-auto xl:overflow-hidden"
       style={{ ["--lentik-balance-w" as never]: `${balanceResize.width}px` }}
     >
       <section
@@ -317,6 +321,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
             type="button"
             className="ui-btn ui-btn-primary inline-flex items-center gap-1.5"
             onClick={openModal}
+            disabled={saving}
             data-testid="budget-add-expense"
           >
             <Plus className="w-4 h-4" strokeWidth={2.4} />
@@ -325,11 +330,16 @@ export default function BudgetView({ familyId, meId, members }: Props) {
         </header>
 
         <div className="xl:flex-1 xl:overflow-y-auto sidebar-scroll px-5 py-4">
-          {loading ? (
-            <p className="text-sm text-ink-400 font-body text-center py-8">Загрузка…</p>
-          ) : loadingError ? (
-            <p className="text-sm text-[color:var(--danger-fg-strong)] font-body text-center py-8">{loadingError}</p>
-          ) : expenses.length === 0 ? (
+          {loading && !expenses.length && (
+            <p role="status" className="text-sm text-ink-400 font-body text-center py-8">Загрузка…</p>
+          )}
+          {loadingError && (
+            <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
+              <p role="alert" className="text-sm text-[color:var(--danger-fg-bold)]">{loadingError}</p>
+              <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void loadData()}>Повторить</button>
+            </div>
+          )}
+          {!expenses.length ? !loading && !loadingError && (
             <div className="h-full grid place-items-center py-10 text-center">
               <div>
                 <Wallet className="w-8 h-8 text-ink-300 mx-auto mb-3" strokeWidth={1.8} />
@@ -347,14 +357,14 @@ export default function BudgetView({ familyId, meId, members }: Props) {
                   className="rounded-2xl border px-4 py-3"
                   style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface-subtle)" }}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 [overflow-wrap:anywhere]">
                     <div className="min-w-0">
-                      <p className="font-semibold text-ink-900 truncate">{expense.title}</p>
-                      <p className="text-xs text-ink-500 font-body mt-1 truncate">
+                      <p className="font-semibold text-ink-900">{expense.title}</p>
+                      <p className="text-xs text-ink-500 font-body mt-1">
                         Оплатил: {expense.paid_by_name ?? "Участник"}
                       </p>
                     </div>
-                    <p className="font-semibold text-ink-900 whitespace-nowrap">
+                    <p className="font-semibold text-ink-900">
                       {formatExpenseAmount(expense.amount, expense.currency)}
                     </p>
                   </div>
@@ -395,10 +405,10 @@ export default function BudgetView({ familyId, meId, members }: Props) {
         </header>
 
         <div className="xl:flex-1 xl:overflow-y-auto sidebar-scroll px-5 py-4">
-          {loading ? (
+          {loading && !balances.length ? (
             <p className="text-sm text-ink-400 font-body text-center py-8">Загрузка…</p>
           ) : balances.length === 0 ? (
-            <p className="text-sm text-ink-400 font-body text-center py-8">Нет данных</p>
+            <p className="text-sm text-ink-400 font-body text-center py-8">{loadingError ? "Баланс недоступен" : "Нет данных"}</p>
           ) : (
             <div className="space-y-2.5">
               {balances.map((row) => {
@@ -416,10 +426,10 @@ export default function BudgetView({ familyId, meId, members }: Props) {
                     className="rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
                     style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface-subtle)" }}
                   >
-                    <p className="text-sm font-semibold text-ink-900 truncate">
+                    <p className="text-sm font-semibold text-ink-900 [overflow-wrap:anywhere]">
                       {row.display_name}
                     </p>
-                    <p className={`text-sm font-semibold whitespace-nowrap ${colorClass}`}>
+                    <p className={`text-sm font-semibold ${colorClass}`}>
                       {formatSignedRub(value)}
                     </p>
                   </div>
@@ -434,6 +444,7 @@ export default function BudgetView({ familyId, meId, members }: Props) {
         <Modal
           title="Новый расход"
           size="xl"
+          busy={saving}
           onClose={closeModal}
           footer={
             <>

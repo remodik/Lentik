@@ -24,9 +24,8 @@ import {
 } from "lucide-react";
 import { focusDialog } from "@/lib/focusDialog";
 import { createPortal } from "react-dom";
-import { getGallery, type GalleryItem } from "@/lib/api";
-import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
-import { useConfirm } from "@/components/ConfirmDialog";
+import type { GalleryItem } from "@/lib/api";
+import { useGalleryItems } from "@/components/useGalleryItems";
 import Select from "@/components/Select";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 import { useContextMenu } from "@/lib/useContextMenu";
@@ -35,10 +34,6 @@ import { Eye, Hash } from "lucide-react";
 
 type ViewMode = "grid" | "list";
 type SortMode = "newest" | "oldest" | "name" | "size";
-
-// Должно совпадать с MAX_FILE_SIZE в services/api/app/routers/gallery.py.
-const MAX_UPLOAD_SIZE = 50 * 1024 * 1024;
-const MAX_UPLOAD_LABEL = "50 МБ";
 
 function fileLabel(item: GalleryItem) {
   return `${item.caption || item.file_name || "Медиа"} · ${item.file_name && item.caption ? item.file_name + " · " : ""}${formatDate(item.created_at)}`;
@@ -572,9 +567,9 @@ const FILTER_EMPTY_TITLE: Record<MediaFilter, string> = {
 };
 
 const FILTER_EMPTY_SUB: Record<MediaFilter, string> = {
-  all: "Загрузи первое фото или видео",
-  image: "Загрузи первое фото",
-  video: "Загрузи первое видео",
+  all: "Загрузите первое фото или видео",
+  image: "Загрузите первое фото",
+  video: "Загрузите первое видео",
 };
 
 export default function GalleryView({
@@ -584,7 +579,6 @@ export default function GalleryView({
   familyId: string;
   meId: string;
 }) {
-  const { confirm, notify } = useConfirm();
   const { perms } = usePermissions();
   const { openContextMenu } = useContextMenu();
   const canManageOthers =
@@ -592,20 +586,16 @@ export default function GalleryView({
     (perms.is_owner ||
       perms.is_administrator ||
       hasBit(perms.base, PERM.MANAGE_GALLERY));
-  const [items, setItems] = useState<GalleryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-
+  const {
+    items, selected, setSelected, more, footer, busy, loadError, deleting,
+    uploading, uploadProgress, uploadFiles, deleteItems,
+  } = useGalleryItems(familyId, fileLabel);
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
   const [sort, setSort] = useState<SortMode>("newest");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+
   const [lightbox, setPhoto] = useState<string | null>(null);
-  const deletingRef = useRef(false);
 
   useEffect(() => {
     const restore = () => {
@@ -633,17 +623,6 @@ export default function GalleryView({
   const [isDragging, setIsDragging] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setLoadError(false);
-    getGallery(familyId)
-      .then(items => { if (active) setItems(items); })
-      .catch(() => { if (active) setLoadError(true); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [familyId, attempt]);
 
   const mediaItems = useMemo(
     () => items.filter((it) => it.media_type !== "file"),
@@ -686,80 +665,6 @@ export default function GalleryView({
       });
   }, [mediaItems, search, sort, mediaFilter]);
 
-  async function uploadFiles(files: FileList | File[]) {
-    const arr = Array.from(files);
-    if (!arr.length) return;
-
-    // Проверяем размер на клиенте — мгновенный понятный ответ, без ожидания 413.
-    const tooBig = arr.filter((f) => f.size > MAX_UPLOAD_SIZE);
-    const allowed = arr.filter((f) => f.size <= MAX_UPLOAD_SIZE);
-    const failed: string[] = [];
-
-    if (allowed.length > 0) {
-      setUploading(true);
-      setUploadProgress(0);
-
-      const results: GalleryItem[] = [];
-      for (let i = 0; i < allowed.length; i++) {
-        const form = new FormData();
-        form.append("file", allowed[i]);
-        try {
-          const res = await apiFetch(`/families/${familyId}/gallery`, {
-            method: "POST",
-            body: form,
-          });
-          if (res.ok) {
-            results.push(normalizeApiPayload<GalleryItem>(await res.json()));
-          } else {
-            let detail = "";
-            try {
-              detail = (await res.json())?.detail ?? "";
-            } catch {}
-            failed.push(
-              `${allowed[i].name} — ${detail || `ошибка ${res.status}`}`,
-            );
-          }
-        } catch {
-          failed.push(`${allowed[i].name} — нет соединения с сервером`);
-        }
-        setUploadProgress(Math.round(((i + 1) / allowed.length) * 100));
-      }
-      setItems((p) => [...results, ...p]);
-      setUploading(false);
-    }
-
-    if (tooBig.length > 0 || failed.length > 0) {
-      const onlySize = tooBig.length > 0 && failed.length === 0;
-      await notify({
-        title: onlySize
-          ? tooBig.length === 1
-            ? "Файл слишком большой"
-            : "Файлы слишком большие"
-          : "Не все файлы загружены",
-        tone: "danger",
-        description: (
-          <div className="space-y-1 text-left">
-            {tooBig.length > 0 && (
-              <>
-                <p>Максимальный размер — {MAX_UPLOAD_LABEL}. Не загружены:</p>
-                {tooBig.map((f) => (
-                  <p key={f.name} className="text-ink-500">
-                    • {f.name} — {formatSize(f.size)}
-                  </p>
-                ))}
-              </>
-            )}
-            {failed.map((line, i) => (
-              <p key={`f-${i}`} className="text-ink-500">
-                • {line}
-              </p>
-            ))}
-          </div>
-        ),
-      });
-    }
-  }
-
   const onDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(true);
@@ -793,43 +698,6 @@ export default function GalleryView({
     e.preventDefault();
     e.stopPropagation();
     toggleSelect(id);
-  }
-
-  async function deleteItems(ids: string[]) {
-    if (deletingRef.current || !ids.length) return false;
-    const item = items.find(it => it.id === ids[0]);
-    if (!item) return false;
-    deletingRef.current = true;
-    try {
-      const single = ids.length === 1;
-      const accepted = await confirm({
-        title: single ? "Удалить файл?" : "Удалить выбранные файлы?",
-        description: single ? fileLabel(item) : `Выбрано файлов: ${ids.length}. Они будут удалены из семейной галереи.`,
-        confirmLabel: "Удалить",
-        tone: "danger",
-      });
-      if (!accepted) return false;
-
-      const path = `/families/${familyId}/gallery`;
-      const response = single
-        ? await apiFetch(`${path}/${ids[0]}`, { method: "DELETE" })
-        : await apiFetch(`${path}/bulk-delete`, { method: "POST", body: JSON.stringify({ ids }) });
-      if (!response.ok) throw new Error();
-      // Массовый запрос может пропустить файлы без права на удаление.
-      const remaining = single ? [] : await getGallery(familyId);
-      const skipped = remaining.filter(it => ids.includes(it.id));
-      setItems(prev => single ? prev.filter(it => it.id !== item.id) : remaining);
-      setSelected(new Set(skipped.map(it => it.id)));
-      if (skipped.length) {
-        await notify({ title: "Некоторые файлы остались", description: "Проверьте права на удаление отмеченных файлов." });
-      }
-      return true;
-    } catch {
-      await notify({ title: "Удаление не подтверждено", description: "Проверьте соединение и права доступа. Обновите галерею перед повторной попыткой.", tone: "danger" });
-      return false;
-    } finally {
-      deletingRef.current = false;
-    }
   }
 
   function openItemMenu(item: GalleryItem, e: React.MouseEvent) {
@@ -894,7 +762,7 @@ export default function GalleryView({
               📁
             </div>
             <p className="text-ink-700 font-semibold font-display text-lg">
-              Отпусти для загрузки
+              Отпустите для загрузки
             </p>
             <p className="text-ink-400 text-sm font-body mt-1">
               Можно загружать фото и видео
@@ -907,24 +775,13 @@ export default function GalleryView({
         <div className="head-row">
           <div className="min-w-0">
             <h2 className="head-title">Галерея</h2>
-            <p className="head-sub">
-              {filtered.length} файлов ·{" "}
-              <span className="opacity-80">
-                {sort === "newest"
-                  ? "Сначала новые"
-                  : sort === "oldest"
-                    ? "Сначала старые"
-                    : sort === "name"
-                      ? "По имени"
-                      : "По размеру"}
-              </span>
-            </p>
+            <p className="head-sub">В галерее: {filtered.length}</p>
           </div>
 
           <div className="head-actions">
             <button
               onClick={() => fileRef.current?.click()}
-              disabled={uploading}
+              disabled={busy || loadError}
               className="ui-btn ui-btn-primary"
               type="button"
             >
@@ -994,6 +851,7 @@ export default function GalleryView({
           </div>
 
           <Select<SortMode>
+            ariaLabel="Сортировка галереи"
             value={sort}
             onChange={setSort}
             options={[
@@ -1012,13 +870,15 @@ export default function GalleryView({
           <span className="bulk-text">Выбрано: {selected.size}</span>
           <button
             onClick={() => void deleteItems(Array.from(selected))}
+            disabled={busy}
             className="ui-btn ui-btn-danger"
             type="button"
           >
-            <IconTrash /> Удалить
+            <IconTrash /> {deleting ? "Удаляем…" : "Удалить"}
           </button>
           <button
             onClick={() => setSelected(new Set())}
+            disabled={deleting}
             className="ui-btn ui-btn-subtle"
             type="button"
           >
@@ -1027,21 +887,7 @@ export default function GalleryView({
         </div>
       )}
       <div className="gallery-body">
-        {loading && (
-          <div className="flex justify-center pt-20">
-            <div className="w-8 h-8 border-2 border-cream-300 border-t-warm-400 rounded-full animate-spin" />
-          </div>
-        )}
-
-        {loadError && (
-          <div className="empty">
-            <p role="alert">Не удалось загрузить галерею. Проверьте соединение.</p>
-            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => setAttempt(n => n + 1)}>
-              Повторить
-            </button>
-          </div>
-        )}
-        {!loading && !loadError && filtered.length === 0 && (
+        {!busy && !loadError && !more && filtered.length === 0 && (
           <div className="empty">
             <div className="empty-badge" aria-hidden>
               {search ? (
@@ -1055,7 +901,7 @@ export default function GalleryView({
                 {search ? "Ничего не найдено" : FILTER_EMPTY_TITLE[mediaFilter]}
               </p>
               <p className="empty-sub">
-                {search ? "Попробуй другой запрос" : FILTER_EMPTY_SUB[mediaFilter]}
+                {search ? "Попробуйте другой запрос" : FILTER_EMPTY_SUB[mediaFilter]}
               </p>
             </div>
             {!search && (
@@ -1070,7 +916,7 @@ export default function GalleryView({
           </div>
         )}
 
-        {!loading && viewMode === "grid" && filtered.length > 0 && (
+        {viewMode === "grid" && filtered.length > 0 && (
           <div className="grid-wrap">
             {filtered.map((item) => {
               const isSelected = selected.has(item.id);
@@ -1164,7 +1010,7 @@ export default function GalleryView({
           </div>
         )}
 
-        {!loading && viewMode === "list" && filtered.length > 0 && (
+        {viewMode === "list" && filtered.length > 0 && (
           <div className="list-wrap">
             {filtered.map((item) => {
               const isSelected = selected.has(item.id);
@@ -1256,6 +1102,10 @@ export default function GalleryView({
             })}
           </div>
         )}
+        {more && !loadError && filtered.length === 0 && (
+          <p className="pt-4 text-center text-sm">Среди загруженных файлов совпадений нет.</p>
+        )}
+        {footer}
       </div>
 
       {lightboxItem && (

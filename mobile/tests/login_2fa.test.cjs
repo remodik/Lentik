@@ -9,23 +9,29 @@ test("Вход на Android сохраняет сессию только пос�
   const requests = [];
   const saved = [];
   const alerts = [];
+  let release;
   const fields = load("api/authFields.ts", {});
   const auth = load("api/auth.ts", {
     "./authFields": fields,
     "./client": {
       async post(path, body) {
         requests.push([path, body]);
+        if (body.pin === "0000" || body.code === "000000") {
+          throw { isAxiosError: true, response: { status: 401, data: { detail: "Unauthorized" } } };
+        }
         if (path === "/auth/pin") {
           return { data: { requires_2fa: true, challenge_token: "request-" + requests.length } };
         }
-        if (body.challenge_token === "request-1") {
-          throw { isAxiosError: true, response: { status: 410, data: { detail: "Срок истёк" } } };
+        if (body.challenge_token === "request-2") {
+          throw { isAxiosError: true, response: { status: 410, data: { detail: "Expired" } } };
         }
+        await new Promise(resolve => { release = resolve; });
         return { data: { access_token: "session" } };
       },
     },
   });
   const context = load("context/AuthContext.tsx", {
+    axios,
     react: React,
     "expo-secure-store": {
       getItemAsync: async () => null,
@@ -46,6 +52,7 @@ test("Вход на Android сохраняет сессию только пос�
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "../context/AuthContext": context,
+    "../components/AuthForm": { authForm: {}, useStepBack() {} },
     "../api/authFields": fields,
     "../api/errors": load("api/errors.ts", { axios }),
     "../theme": load("theme.ts", {}),
@@ -61,6 +68,12 @@ test("Вход на Android сохраняет сессию только пос�
   t.after(() => act(() => tree.unmount()));
   const inputs = () => tree.root.findAllByType("TextInput");
   const submit = () => act(async () => tree.root.findAllByType("Button")[0].props.onPress());
+  act(() => {
+    inputs()[0].props.onChangeText(" Test ");
+    inputs()[1].props.onChangeText("0000");
+  });
+  await submit();
+  assert.equal(alerts.shift(), "Проверьте логин и PIN-код.");
   for (const attempt of [1, 2]) {
     assert.equal(inputs().length, 2);
     assert.equal(inputs()[1].props.value, "");
@@ -75,13 +88,30 @@ test("Вход на Android сохраняет сессию только пос�
     assert.deepEqual(saved, []);
     assert.equal(inputs().length, 1);
     assert.equal(inputs()[0].props.value, "");
+    assert.equal(inputs()[0].props.returnKeyType, "done");
+    assert.equal(inputs()[0].props.editable, true);
+    if (attempt === 2) {
+      act(() => inputs()[0].props.onChangeText("000000"));
+      await submit();
+      assert.equal(alerts.pop(), "Неверный или использованный код. Введите новый код.");
+      assert.equal(inputs()[0].props.value, "");
+      assert.deepEqual(saved, []);
+    }
     act(() => inputs()[0].props.onChangeText("012345"));
-    await submit();
+    if (attempt === 1) {
+      await submit();
+    } else {
+      let pending;
+      act(() => { pending = inputs()[0].props.onSubmitEditing(); });
+      assert.equal(inputs()[0].props.editable, false);
+      assert.equal(tree.root.findAllByType("Button")[0].props.disabled, true);
+      await act(async () => { release(); await pending; });
+    }
     assert.deepEqual(requests.at(-1), ["/auth/2fa/verify", {
-      challenge_token: attempt === 1 ? "request-1" : "request-3", code: "012345",
+      challenge_token: attempt === 1 ? "request-2" : "request-4", code: "012345",
     }]);
   }
-  assert.deepEqual(alerts, ["Срок истёк"]);
+  assert.deepEqual(alerts, ["Срок подтверждения истёк. Войдите заново."]);
   assert.deepEqual(saved, [["token", "session"]]);
   assert.equal(tree.root.findAllByType("SignedIn").length, 1);
 });

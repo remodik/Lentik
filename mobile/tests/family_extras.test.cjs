@@ -266,6 +266,19 @@ test("Галерея разделяет файлы и видео, фильтру
   assert.ok(!screen.button("Удалить"));
 });
 
+test("Недоступная миниатюра не оставляет дыру в галерее и не мешает открыть фото", async t => {
+  const item = { id: "a", media_type: "image", file_name: "a.jpg", url: "/static/uploads/f/a.jpg", uploaded_by: "me" };
+  const screen = await render(t, "Gallery", { async get() { return { data: [item] }; } });
+  const image = screen.tree.root.findByType("Image");
+  const size = image.props.style;
+  act(() => image.props.onError());
+  const message = screen.tree.root.findAllByType("Text").find(node => node.children[0] === "Нет миниатюры");
+  assert.ok(message);
+  assert.deepEqual(message.parent.props.style[0], size);
+  await screen.press("a.jpg");
+  assert.equal(screen.tree.root.findAllByType("AttachmentView").length, 1);
+});
+
 test("Готовый бот требует чат, отправляет выбранный час и не предлагает зашифрованные чаты", async t => {
   const calls = [];
   const screen = await render(t, "Bots", {

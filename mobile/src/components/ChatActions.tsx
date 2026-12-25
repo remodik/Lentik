@@ -159,7 +159,7 @@ export default function ChatActions({ permissions, canManageAccess, path, chat, 
 const styles = themedStyles(() => StyleSheet.create({
   search: {
     flexDirection: "row", alignItems: "center", marginVertical: spacing.sm, backgroundColor: colors.inputBg,
-    borderRadius: radius.md, borderWidth: 1, borderColor: colors.border,
+    borderRadius: radius.md, borderWidth: 1, borderColor: colors.inputBorder,
   },
   query: { flex: 1, minHeight: 48, paddingVertical: spacing.sm, paddingLeft: 12, color: colors.text, fontSize: fontSize.sm },
   hit: { minHeight: 48, width: 48, alignItems: "center", justifyContent: "center" },

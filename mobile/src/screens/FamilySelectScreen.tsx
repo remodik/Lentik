@@ -20,6 +20,7 @@ export default function FamilySelectScreen() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitting = React.useRef(false);
   const [form, setForm] = useState<"join" | "create" | null>(null);
   const [value, setValue] = useState("");
   const joining = form === "join";
@@ -47,29 +48,39 @@ export default function FamilySelectScreen() {
   }
 
   async function submit() {
-    if (busy) return;
+    if (submitting.current || !value.trim()) return;
     const token = inviteToken(value);
     if (joining && !token) {
       Alert.alert("Не удалось распознать приглашение", "Вставьте весь код или ссылку, которую вам прислали.");
       return;
     }
+    submitting.current = true;
     setBusy(true);
     try {
-      let joinedId: string | undefined;
+      let joinedId: string;
       if (joining) {
         const { data } = await client.post<{ family_id: string }>("/families/join", { token });
         joinedId = data.family_id;
       } else {
-        await createFamily(value.trim());
+        const { data } = await createFamily(value.trim());
+        joinedId = data.id;
       }
-      close();
       const updated = await loadFamilies();
       const joined = updated?.find(family => family.family_id === joinedId);
-      if (joined) await selectFamily(joined);
+      close();
+      if (joined) {
+        await selectFamily(joined).catch(() => {
+          Alert.alert("Семья открыта", "В следующий раз нужно будет выбрать её снова.");
+        });
+      } else {
+        setFailed(true);
+        Alert.alert(joining ? "Вы вступили в семью" : "Семья создана", "Обновите список семей, чтобы открыть её.");
+      }
     } catch (error) {
       Alert.alert(joining ? "Не удалось вступить в семью" : "Не удалось создать семью",
         apiErrorMessage(error, "Проверьте соединение и попробуйте ещё раз."));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -82,7 +93,7 @@ export default function FamilySelectScreen() {
             <Text accessibilityRole="header" style={styles.title}>Выберите семью</Text>
             <Text style={ui.text}>Привет, {user?.display_name}!</Text>
           </View>
-          <TouchableOpacity style={styles.logout} accessibilityRole="button" accessibilityLabel="Выйти из аккаунта"
+          <TouchableOpacity disabled={busy} style={styles.logout} accessibilityRole="button" accessibilityLabel="Выйти из аккаунта"
             onPress={() => Alert.alert("Выйти из аккаунта?", undefined, [
               { text: "Отмена", style: "cancel" },
               { text: "Выйти", style: "destructive", onPress: () => void logout() },
@@ -92,7 +103,7 @@ export default function FamilySelectScreen() {
           </TouchableOpacity>
         </View>
 
-        {loading ? <ActivityIndicator size="large" color={colors.primary} /> : failed ? (
+        {loading ? <ActivityIndicator accessibilityLabel="Загрузка семей" size="large" color={colors.primary} /> : failed ? (
           <View style={ui.row}>
             <Text accessibilityRole="alert" style={ui.error}>Не удалось загрузить список семей</Text>
             <ActionButton label="Повторить" onPress={() => void loadFamilies()} />
@@ -103,7 +114,9 @@ export default function FamilySelectScreen() {
             <Text style={ui.text}>Если родные уже пользуются Lentik, попросите у них приглашение. Можно также создать свою семью.</Text>
           </View>
         ) : families.map(item => (
-          <TouchableOpacity key={item.family_id} accessibilityRole="button" style={[ui.row, styles.row]}
+          <TouchableOpacity disabled={busy} key={item.family_id} accessibilityRole="button"
+            accessibilityLabel={item.family_name + " · " + (item.role === "owner" ? "Владелец" : "Участник")}
+            style={[ui.row, styles.row]}
             onPress={() => void selectFamily(item)}>
             <Ionicons name="home" size={26} color={colors.primary} />
             <View style={styles.copy}>
@@ -114,8 +127,8 @@ export default function FamilySelectScreen() {
           </TouchableOpacity>
         ))}
 
-        <ActionButton label="Вступить по приглашению" onPress={() => setForm("join")} />
-        <ActionButton label="Создать семью" secondary onPress={() => setForm("create")} />
+        <ActionButton label="Вступить по приглашению" disabled={busy || loading} onPress={() => setForm("join")} />
+        <ActionButton label="Создать семью" disabled={busy || loading} secondary onPress={() => setForm("create")} />
       </ScrollView>
 
       {form && (

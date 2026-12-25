@@ -1,0 +1,73 @@
+.welcome {
+    max-width: 76rem;
+    overflow-wrap: anywhere;
+}
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-6);
+    font: 2rem/1.2 var(--font-display);
+    color: var(--text-primary);
+}
+.brand > svg {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: var(--space-5);
+    border-radius: var(--radius-lg);
+    color: var(--bg-page);
+    background-color: var(--text-primary);
+}
+.welcome-story {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: clamp(var(--space-12), 5vw, var(--space-48));
+    align-items: center;
+    padding-block: var(--space-16) clamp(var(--space-16), 6vw, var(--space-48));
+}
+.welcome-story h1 {
+    font-size: clamp(2.5rem, 5.2vw, 4.5rem);
+    line-height: 1.04;
+    letter-spacing: -0.035em;
+}
+.welcome-story p { max-width: 39ch; line-height: 1.55; }
+.welcome-story img {
+    width: 100%;
+    height: auto;
+    border-radius: var(--radius-2xl);
+    background: var(--bg-surface-subtle);
+}
+.welcome-features {
+    border-block: 1px solid var(--separator);
+    padding-block: clamp(var(--space-16), 4vw, var(--space-48));
+}
+.welcome .ui-btn, .auth-page .ui-btn-primary {
+    min-height: 3rem;
+    font-size: 1rem;
+    padding-inline: var(--space-8);
+}
+.auth-page {
+    min-height: 100svh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(env(safe-area-inset-top), var(--space-12)) var(--space-8)
+             max(env(safe-area-inset-bottom), var(--space-12));
+}
+.auth-page > div { width: min(100%, 26rem); min-width: 0; }
+.auth-page .brand { margin-bottom: var(--space-12); }
+.auth-page input[type="radio"] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.auth-choice.ui-btn {
+    display: block;
+    text-align: left;
+    padding: var(--space-8);
+}
+@media (max-width: 899px) {
+    .welcome-story { grid-template-columns: 1fr; }
+    .welcome-story p { max-width: 54ch; }
+    .welcome-story h1 { font-size: clamp(2.25rem, 9.5vw, 4rem); }
+}
+@media (max-width: 540px) {
+    .welcome-story { padding-top: var(--space-8); }
+    .welcome-story .ui-btn { width: 100%; }
+    .welcome-features { gap: var(--space-12); }
+}

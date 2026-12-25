@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, RefreshControl, ActivityIndicator,
+  View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, RefreshControl, ActivityIndicator, useWindowDimensions,
 } from "react-native";
 import { ActionButton, EditModal, familyScreenStyles as ui } from "../components/FamilyScreenControls";
 import UserAvatar from "../components/UserAvatar";
@@ -77,7 +77,7 @@ function MenuItem({ label, icon, onPress }: {
   label: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void;
 }) {
   return (
-    <TouchableOpacity accessibilityRole="button" style={styles.item} onPress={onPress}>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} style={styles.item} onPress={onPress}>
       <Ionicons name={icon} size={24} color={colors.primary} />
       <Text style={[ui.label, styles.copy]}>{label}</Text>
       <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
@@ -88,6 +88,8 @@ function MenuItem({ label, icon, onPress }: {
 export default function ProfileScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, logout } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 280 * fontScale;
   const { currentFamily, clearFamily } = useFamily();
   const { detail, rights, failed, loading, reload } = useFamilyDetails(currentFamily?.family_id);
   const [selectedId, setSelectedId] = useState<string>();
@@ -100,12 +102,12 @@ export default function ProfileScreen() {
         <View style={styles.group}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Мой профиль и безопасность"
             style={styles.item} onPress={() => navigation.navigate("Account")}>
-            <UserAvatar name={user?.display_name || ""} url={user?.avatar_url} size={60} />
+            <UserAvatar name={user?.display_name || ""} url={user?.avatar_url} size={compact ? 42 : 60} />
             <View style={styles.copy}>
               <Text style={ui.title}>{user?.display_name}</Text>
               <Text style={ui.text}>Профиль и безопасность</Text>
             </View>
-            <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
+            {!compact && <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />}
           </TouchableOpacity>
           <MenuItem label="Уведомления" icon="notifications-outline" onPress={() => navigation.navigate("Notifications")} />
         </View>

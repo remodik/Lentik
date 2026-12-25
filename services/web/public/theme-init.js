@@ -14,6 +14,6 @@
             return;
         }
         root.setAttribute("data-theme", theme);
-        root.style.colorScheme = theme === "dark" ? "dark" : "light";
+        root.style.colorScheme = theme === "dark" || theme === "cyberpunk" || theme === "retro" ? "dark" : "light";
     } catch (_) {}
 })();

@@ -32,9 +32,11 @@ function useResource<T>(
   merge?: (current: T | undefined, incoming: T) => T,
 ) {
   const [data, setData] = useState<T>();
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
+    setError("");
     load(controller.signal).then((value) => {
       if (controller.signal.aborted) return;
       setData(current => merge ? merge(current, value) : value);
@@ -43,8 +45,8 @@ function useResource<T>(
       if (!controller.signal.aborted) setError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [load, revision, merge]);
-  return { data, setData, error };
+  }, [load, revision, merge, attempt]);
+  return { data, setData, error, retry: () => setAttempt(n => n + 1) };
 }
 
 function useActions() {
@@ -79,8 +81,13 @@ function Choice({ selected, children, onClick }: {
   );
 }
 
-function Feedback({ error, loading }: { error: string; loading?: boolean }) {
-  if (error) return <p role="alert" className="text-sm text-[color:var(--danger-fg-bold)]">{error}</p>;
+function Feedback({ error, loading, retry }: { error: string; loading?: boolean; retry?: () => void }) {
+  if (error) return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="alert" className="text-sm text-[color:var(--danger-fg-bold)]">{error}</p>
+      {retry && <button type="button" className="ui-btn ui-btn-subtle" onClick={retry}>Повторить</button>}
+    </div>
+  );
   return loading ? <p role="status" className={muted}>Загрузка…</p> : null;
 }
 
@@ -94,7 +101,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
 }) {
   const [confirming, setConfirming] = useState(false);
   return (
-    <Modal title={title} onClose={() => { if (!actions.busy) onClose(); }} closeOnBackdrop={!actions.busy}>
+    <Modal title={title} onClose={onClose} busy={actions.busy}>
       <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={(event) => {
         event.preventDefault();
         if (actions.busy || confirming) return;
@@ -109,7 +116,7 @@ function Editor({ title, actions, onClose, onSubmit, children, onDelete }: {
             <button type="button" className="ui-btn ui-btn-danger" disabled={actions.busy}
               onClick={() => { if (onDelete) void actions.run(onDelete, { onSuccess: onClose }); }}>Подтвердить удаление</button>
           ) : (
-            <button className="ui-btn ui-btn-primary" disabled={actions.busy}>Сохранить</button>
+            <button className="ui-btn ui-btn-primary" disabled={actions.busy}>{actions.busy ? "Сохраняем…" : "Сохранить"}</button>
           )}
           <button type="button" className="ui-btn ui-btn-subtle" disabled={actions.busy}
             onClick={confirming ? () => setConfirming(false) : onClose}>Отмена</button>
@@ -149,7 +156,7 @@ function Gifts({ familyId, meId, memberId, memberName }: {
   const [editor, setEditor] = useState<{ wish?: Wish }>();
   const load = useCallback((signal: AbortSignal) =>
     wishlistApi.list(familyId, memberId, signal), [familyId, memberId]);
-  const { data: wishes, error } = useResource(load, actions.revision);
+  const { data: wishes, error, retry } = useResource(load, actions.revision);
   const edited = editor?.wish;
 
   function openEditor(wish?: Wish) {
@@ -164,7 +171,7 @@ function Gifts({ familyId, meId, memberId, memberName }: {
       ) : (
         <p className={muted}>Забронируйте подарок, чтобы другие не купили такой же. Получатель не увидит бронь.</p>
       )}
-      <Feedback error={error || (!editor ? actions.error : "")} loading={!wishes} />
+      <Feedback retry={error ? retry : undefined} error={error || (!editor ? actions.error : "")} loading={!wishes} />
       {wishes?.length === 0 && <p className={muted}>В списке желаний пока пусто.</p>}
       {wishes?.map((wish) => {
         const reservedByMe = wish.reserved_by_user_id === meId;
@@ -264,7 +271,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
   const [pendingPurchase, setPendingPurchase] = useState<{ id: string; checked: boolean }>();
   const load = useCallback((signal: AbortSignal) =>
     shoppingApi.items(familyId, listId, signal), [familyId, listId]);
-  const { data: items, setData: setItems, error } = useResource(load, revision + actions.revision, mergeShoppingList);
+  const { data: items, setData: setItems, error, retry } = useResource(load, revision + actions.revision, mergeShoppingList);
   const edited = editor?.entry;
 
   async function changePurchase(id: string, checked: boolean) {
@@ -279,7 +286,7 @@ function ShoppingItems({ familyId, listId, revision, memberName }: {
   return (
     <section className="grid min-w-0 grid-cols-1 gap-3" aria-label="Пункты списка">
       <div><button className="ui-btn ui-btn-primary" disabled={actions.busy} onClick={() => openEditor()}>Добавить пункт</button></div>
-      <Feedback error={error || (!editor ? actions.error : "")} loading={!items} />
+      <Feedback retry={error ? retry : undefined} error={error || (!editor ? actions.error : "")} loading={!items} />
       {items?.length === 0 && <p className={muted}>В списке пока нет покупок.</p>}
       {items && items.length > 0 && (
         <ul className="grid min-w-0 grid-cols-1 gap-2">
@@ -321,7 +328,7 @@ function Shopping({ familyId, revision, memberName }: {
   const { actions, editor, openEditor, closeEditor } = useShoppingEditor<ShoppingList>();
   const [selectedId, setSelectedId] = useState<string>();
   const load = useCallback((signal: AbortSignal) => shoppingApi.lists(familyId, signal), [familyId]);
-  const { data: lists, error } = useResource(load, revision + actions.revision);
+  const { data: lists, error, retry } = useResource(load, revision + actions.revision);
   const selected = lists?.find((list) => list.id === selectedId) ?? lists?.[0];
   const edited = editor?.entry;
 
@@ -341,7 +348,7 @@ function Shopping({ familyId, revision, memberName }: {
         <button className="ui-btn ui-btn-subtle" onClick={() => openEditor()}>Новый список</button>
         {selected && <button className="ui-btn ui-btn-subtle" onClick={() => openEditor(selected)}>Изменить список</button>}
       </div>
-      <Feedback error={error || (!editor ? actions.error : "")} loading={!lists} />
+      <Feedback retry={error ? retry : undefined} error={error || (!editor ? actions.error : "")} loading={!lists} />
       {lists?.length === 0 && <p className={muted}>Общих списков покупок пока нет.</p>}
       {selected && <ShoppingItems key={selected.id} familyId={familyId} listId={selected.id}
         revision={revision} memberName={memberName} />}

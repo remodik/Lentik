@@ -45,16 +45,16 @@ def _client_ip(request: Request) -> str:
 
 
 async def _generate_suggestions(base: str, db: AsyncSession, count: int = 3) -> list[str]:
-    suggestions = []
-    attempts = 0
-    while len(suggestions) < count and attempts < 20:
-        attempts += 1
-        suffix = "".join(random.choices(string.digits + string.ascii_lowercase, k=3))
-        candidate = f"{base}_{suffix}"
-        taken = await db.scalar(select(User.id).where(User.username == candidate))
-        if not taken:
-            suggestions.append(candidate)
-    return suggestions
+    if count <= 0:
+        return []
+    # Как при входе и регистрации, сравниваем логины с учётом регистра.
+    # Сохраняем лимит в 64 символа вместе с подчёркиванием и суффиксом.
+    candidates = dict.fromkeys(
+        f"{base[:60]}_{''.join(random.choices(string.digits + string.ascii_lowercase, k=3))}"
+        for _ in range(max(20, count * 4))
+    )
+    taken = set(await db.scalars(select(User.username).where(User.username.in_(list(candidates)))))
+    return [name for name in candidates if name not in taken][:count]
 
 
 def _set_jwt_cookie(response: Response, user: User) -> str:
@@ -355,15 +355,20 @@ async def join_by_invite(
     await invite_ip_limiter.enforce(f"ip:{_client_ip(request)}")
     invite = await lock_active_invite(db, body.token)
 
-    base = body.display_name.strip().lower().replace(" ", "_")
-    username = base
-    while await db.scalar(select(User.id).where(User.username == username)):
-        suffix = "".join(random.choices(string.digits + string.ascii_lowercase, k=3))
-        username = f"{base}_{suffix}"
+    display_name = body.display_name.strip()
+    if not display_name:
+        raise HTTPException(status_code=422, detail="Введите ваше имя")
+    # При переводе в нижний регистр длина строки Unicode может увеличиться.
+    username = display_name.lower().replace(" ", "_")[:64]
+    if await db.scalar(select(User.id).where(User.username == username)):
+        suggestions = await _generate_suggestions(username, db, count=1)
+        if not suggestions:
+            raise HTTPException(status_code=409, detail="Не удалось подобрать логин. Измените имя.")
+        username = suggestions[0]
 
     user = User(
         username=username,
-        display_name=body.display_name.strip(),
+        display_name=display_name,
         password_hash=await hash_pin(body.pin),
         birthday=body.birthday,
     )

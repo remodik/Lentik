@@ -2,15 +2,17 @@
 
 import React, { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { House } from "lucide-react";
+import Link from "next/link";
 import {
   buildFamilyInviteLink,
   createFamily,
   createInvite,
   getMyFamilies,
   getMe,
+  isAccountBannedError,
   joinFamilyByToken,
   joinByInvite,
+  sessionCheckMessage,
 } from "@/lib/api";
 import SubscriptionModal from "@/components/SubscriptionModal";
 import { FREE_FAMILY_LIMIT, isFamilyLimitError } from "@/lib/families";
@@ -19,32 +21,14 @@ import PinInput from "@/components/PinInput";
 import { isValidPin, PIN_ERROR } from "@/lib/pin";
 import { usePinLogin } from "@/app/login/usePinLogin";
 import { useAuthError } from "@/app/login/useAuthError";
-import { PartyPopper, ArrowLeft, Link2, HousePlus, ArrowRight } from "lucide-react";
+import { House, PartyPopper, ArrowLeft, Link2, HousePlus, ArrowRight } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmDialog";
-
-function Blobs() {
-  return (
-    <div
-      className="absolute inset-0 overflow-hidden pointer-events-none"
-      aria-hidden
-    >
-      <div
-        className="absolute -top-32 -right-32 w-96 h-96 rounded-full opacity-50 blur-3xl"
-        style={{ background: "radial-gradient(circle, rgb(var(--warm-200) / 0.85) 0%, transparent 70%)" }}
-      />
-      <div
-        className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full opacity-55 blur-3xl"
-        style={{ background: "radial-gradient(circle, rgb(var(--warm-100) / 0.85) 0%, transparent 70%)" }}
-      />
-    </div>
-  );
-}
 
 function BackButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="glass-button px-4 py-2 rounded-xl text-base mb-6 font-body flex items-center gap-2"
+      className="ui-btn ui-btn-subtle mb-5"
       data-testid="onboarding-back-btn"
     >
       <ArrowLeft className="w-4 h-4" strokeWidth={2.5} />
@@ -64,6 +48,8 @@ function OnboardingContent() {
   const directJoin = Boolean(inviteToken) || params.get("step") === "join";
   const [step, setStep] = useState<Step>(directJoin ? "join" : "choice");
   const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [signedInAs, setSignedInAs] = useState("");
   const [existing, setExisting] = useState(false);
   const [username, setUsername] = useState("");
@@ -73,6 +59,8 @@ function OnboardingContent() {
   const [birthday, setBirthday] = useState("");
   const [pin, setPin] = useState("");
   const { challenge, code, setCode, reset, validationError, authenticate } = usePinLogin();
+  const [createdFamilyId, setCreatedFamilyId] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [inviteLink, setInviteLink] = useState("");
   const { error, setError, errorId, fieldProps } = useAuthError();
   const [loading, setLoading] = useState(false);
@@ -84,14 +72,21 @@ function OnboardingContent() {
     getMe().then((me) => {
       if (cancelled) return;
       setSignedInAs(me.username);
+      setCheckingSession(false);
       void loadFamiliesCount();
-    }).catch(() => {
-      // Гостю доступны регистрация или вход до вступления в семью.
-    }).finally(() => {
-      if (!cancelled) setCheckingSession(false);
+    }).catch(error => {
+      if (cancelled) return;
+      if (isAccountBannedError(error)) {
+        router.replace("/login?reason=banned");
+        return;
+      }
+      if (error?.status !== 401) {
+        setSessionError(sessionCheckMessage(error));
+      }
+      setCheckingSession(false);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt, router]);
 
   async function loadFamiliesCount() {
     try {
@@ -100,9 +95,22 @@ function OnboardingContent() {
     } catch {}
   }
 
-  // ── Create family ────────────────────────────────────────────────
+  async function prepareInvite(familyId: string) {
+    setError("");
+    setLoading(true);
+    try {
+      const invite = await createInvite(familyId);
+      setInviteLink(buildFamilyInviteLink(invite.token));
+    } catch {
+      setError("Не удалось получить ссылку. Попробуйте ещё раз или пригласите близких позже в разделе «Участники».");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleCreateFamily(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || createdFamilyId) return;
     if (!familyName.trim()) return setError("Введите название семьи", "familyName");
     if (familyCount >= FREE_FAMILY_LIMIT) {
       setShowSubscriptionModal(true);
@@ -113,22 +121,21 @@ function OnboardingContent() {
     setLoading(true);
     try {
       const family = await createFamily(familyName.trim());
-      localStorage.setItem("familyId", family.id);
+      setCreatedFamilyId(family.id);
+      try { localStorage.setItem("familyId", family.id); } catch {}
+
       setFamilyCount((prev) => prev + 1);
-      const invite = await createInvite(family.id);
-      setInviteLink(buildFamilyInviteLink(invite.token));
+      await prepareInvite(family.id);
     } catch (err: unknown) {
+      setLoading(false);
       if (isFamilyLimitError(err)) {
         setShowSubscriptionModal(true);
         return;
       }
       setError(err instanceof Error ? err.message : "Ошибка");
-    } finally {
-      setLoading(false);
     }
   }
 
-  // ── Join by invite (with name + PIN) ─────────────────────────────
   async function handleJoinByInvite(e: React.FormEvent) {
     e.preventDefault();
     if (!token.trim()) return setError("Вставьте ссылку или код приглашения", "token");
@@ -147,7 +154,7 @@ function OnboardingContent() {
 
     try {
       let t = token.trim();
-      // Extract token from URL if full link was pasted
+      // Из полной ссылки нужен только код приглашения.
       try {
         const url = new URL(t);
         t = url.searchParams.get("token") ?? t;
@@ -161,11 +168,11 @@ function OnboardingContent() {
           setSignedInAs(login);
         }
         const result = await joinFamilyByToken(t);
-        localStorage.setItem("familyId", result.family_id);
+        try { localStorage.setItem("familyId", result.family_id); } catch {}
       } else {
         const result = await joinByInvite(t, displayName.trim(), pin, birthday);
-        localStorage.setItem("familyId", result.family_id);
-        localStorage.setItem("userId", result.user_id);
+        try { localStorage.setItem("familyId", result.family_id); } catch {}
+        try { localStorage.setItem("userId", result.user_id); } catch {}
         const account = await getMe().catch(() => null);
         await notify({
           title: "Вы в семье",
@@ -183,62 +190,70 @@ function OnboardingContent() {
     }
   }
 
-  // ── Family created success screen ────────────────────────────────
-  if (inviteLink) {
+  if (sessionError) {
     return (
-      <>
-        <div className="glass-page-card glossy p-5 sm:p-8 text-center">
-          <div className="w-16 h-16 rounded-[22px] mx-auto mb-4 flex items-center justify-center glossy"
-            style={{
-              background: "var(--bg-surface)",
-              border: "1px solid var(--border-glass-strong)",
-              boxShadow: "0 8px 24px var(--scrim-1), inset 0 1px 0 var(--highlight-6)",
-            }}
-          >
-            <PartyPopper className="w-8 h-8 text-warm-500" strokeWidth={1.9} />
-          </div>
-          <h2 className="font-display text-2xl text-ink-900 mb-2">Семья создана!</h2>
-          <p className="text-ink-600 text-base mb-6 font-body">
-            Отправьте эту ссылку членам семьи
-          </p>
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(inviteLink);
-              void notify({ title: "Ссылка скопирована" });
-            }}
-            className="w-full text-left p-4 rounded-2xl text-sm font-body text-ink-700 break-all transition-all active:scale-[0.99]"
-            style={{
-              background: "var(--bg-surface-subtle)",
-              border: "1px solid var(--border-glass)",
-              backdropFilter: "blur(12px)",
-            }}
-            data-testid="copy-invite-link-btn"
-          >
-            {inviteLink}
-          </button>
-          <p className="text-sm text-ink-600 mt-2 mb-6 font-body">Нажмите, чтобы скопировать</p>
-          <button
-            onClick={() => router.push("/app")}
-            className="btn-primary w-full py-4 rounded-2xl text-base inline-flex items-center justify-center gap-2"
-            data-testid="go-to-app-btn"
-          >
-            Открыть приложение
-            <ArrowRight className="w-4 h-4" strokeWidth={2.2} />
-          </button>
-        </div>
-        <SubscriptionModal open={showSubscriptionModal} onClose={() => setShowSubscriptionModal(false)} />
-      </>
+      <div className="glass-page-card p-5 sm:p-8">
+        <h1 className="font-display text-2xl">Не удалось проверить вход</h1>
+        <p role="alert" className="mt-2">{sessionError}</p>
+        <button type="button" className="ui-btn ui-btn-primary mt-5" onClick={() => {
+          setCheckingSession(true);
+          setSessionError("");
+          setAttempt(n => n + 1);
+        }}>Повторить</button>
+      </div>
     );
   }
 
-  // ── Choice step ──────────────────────────────────────────────────
+  if (createdFamilyId) {
+    return (
+      <div className="glass-page-card p-5 sm:p-8 text-center">
+        <PartyPopper className="w-8 h-8 mx-auto mb-4 text-ink-600" aria-hidden />
+        <h1 className="font-display text-2xl mb-2">Семья создана</h1>
+        {loading ? <p role="status">Готовим приглашение…</p> : inviteLink ? (
+          <>
+            <p className="text-ink-600 mb-4">Отправьте ссылку одному человеку. Она действует три дня.</p>
+            <input readOnly value={inviteLink} onFocus={e => e.currentTarget.select()}
+              aria-label="Ссылка для приглашения" className="glass-input" />
+            <button type="button" className="ui-btn ui-btn-subtle mt-3 w-full"
+              data-testid="copy-invite-link-btn"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteLink);
+                } catch {
+                  setCopyFailed(true);
+                  return;
+                }
+                setCopyFailed(false);
+                void notify({ title: "Ссылка скопирована" });
+              }}>
+              Скопировать ссылку
+            </button>
+            {copyFailed && <p className="mt-3" role="alert">Выделите ссылку в поле выше и скопируйте вручную.</p>}
+          </>
+        ) : (
+          <>
+            <p role="alert">{error}</p>
+            <button type="button" className="ui-btn ui-btn-subtle mt-3 w-full"
+              onClick={() => void prepareInvite(createdFamilyId)}>
+              Повторить
+            </button>
+          </>
+        )}
+        <button type="button" onClick={() => router.push("/app")}
+          className="ui-btn ui-btn-primary mt-6 w-full" data-testid="go-to-app-btn">
+          Открыть Lentik <ArrowRight size={18} aria-hidden />
+        </button>
+      </div>
+    );
+  }
+
   if (step === "choice") {
     return (
       <>
-        <div className="glass-page-card glossy p-5 sm:p-8">
-          <h2 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">
+        <div className="glass-page-card p-5 sm:p-8">
+          <h1 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">
             Добро пожаловать!
-          </h2>
+          </h1>
           <p className="text-ink-600 text-base mb-8 font-body">
             Создайте семью или войдите по приглашению
           </p>
@@ -246,26 +261,22 @@ function OnboardingContent() {
           <div className="space-y-4">
             <button
               onClick={() => setStep("join")}
-              className="w-full py-5 px-5 text-left rounded-2xl transition-all active:scale-[0.98]"
-              style={{
-                background: "rgb(var(--ink-900))",
-                boxShadow: "0 6px 20px var(--scrim-4), inset 0 1px 0 var(--highlight-1)",
-              }}
+              className="auth-choice ui-btn ui-btn-primary w-full"
               data-testid="choice-join-btn"
             >
-              <div className="font-medium text-cream-50 font-body inline-flex items-center gap-2 text-base">
+              <div className="font-medium font-body inline-flex items-center gap-2 text-base">
                 <Link2 className="w-5 h-5" strokeWidth={2.1} />
                 Войти по приглашению
               </div>
-              <div className="text-sm text-cream-200/70 mt-1 font-body">
+              <div className="text-sm  mt-1 font-body">
                 Есть ссылка от члена семьи
               </div>
             </button>
 
             <button
-              onClick={() => setStep("create")}
-              className="w-full py-5 px-5 text-left rounded-2xl transition-all active:scale-[0.98] glass-button"
-              style={{ borderRadius: "1rem" }}
+              disabled={checkingSession}
+              onClick={() => signedInAs ? setStep("create") : router.push("/register")}
+              className="auth-choice ui-btn ui-btn-subtle w-full"
               data-testid="choice-create-btn"
             >
               <div className="font-medium text-ink-800 font-body inline-flex items-center gap-2 text-base">
@@ -273,7 +284,7 @@ function OnboardingContent() {
                 Создать семью
               </div>
               <div className="text-sm text-ink-600 mt-1 font-body">
-                Стать администратором
+                {signedInAs ? "Вы будете управлять семьёй" : "Сначала создайте аккаунт"}
               </div>
             </button>
           </div>
@@ -283,13 +294,12 @@ function OnboardingContent() {
     );
   }
 
-  // ── Create family step ───────────────────────────────────────────
   if (step === "create") {
     return (
       <>
-        <div className="glass-page-card glossy p-5 sm:p-8">
-          <BackButton onClick={() => { setError(""); setStep("choice"); }} />
-          <h2 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">Создать семью</h2>
+        <div className="glass-page-card p-5 sm:p-8">
+          <BackButton onClick={() => { if (!loading) { setError(""); setStep("choice"); } }} />
+          <h1 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">Создать семью</h1>
           <p className="text-ink-600 text-base mb-6 font-body">Как называется ваша семья?</p>
 
           <form onInput={() => error && setError("")} onSubmit={handleCreateFamily} className="space-y-5">
@@ -297,9 +307,9 @@ function OnboardingContent() {
               type="text"
               aria-label="Название семьи"
               {...fieldProps("familyName")}
-              value={familyName}
+              readOnly={loading} value={familyName}
               onChange={(e) => setFamilyName(e.target.value)}
-              placeholder="Например: Семья Ивановых"
+              placeholder="Например, Семья Ивановых"
               className="glass-input"
               autoFocus
               maxLength={32}
@@ -311,7 +321,7 @@ function OnboardingContent() {
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary w-full py-4 rounded-2xl text-base"
+              className="ui-btn ui-btn-primary w-full"
               data-testid="create-family-submit-btn"
             >
               {loading ? "Создаём…" : "Создать семью"}
@@ -323,10 +333,9 @@ function OnboardingContent() {
     );
   }
 
-  // ── Join by invite step ──────────────────────────────────────────
   return (
     <>
-      <div className="glass-page-card glossy p-5 sm:p-8">
+      <div className="glass-page-card p-5 sm:p-8">
         <BackButton onClick={() => {
           if (loading) return;
           setError("");
@@ -335,9 +344,9 @@ function OnboardingContent() {
           else setStep("choice");
         }} />
 
-        <h2 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">
+        <h1 className="font-display text-2xl text-ink-900 mb-2 mobile-elderly-title">
           Войти в семью
-        </h2>
+        </h1>
         <p className="text-ink-600 text-base mb-7 font-body">
           Вставьте код или ссылку, которую вам прислали.
         </p>
@@ -412,9 +421,9 @@ function OnboardingContent() {
                     <input
                       type="text"
                       {...fieldProps("displayName")}
-                      value={displayName}
+                      maxLength={64} readOnly={loading} value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Например: Бабушка Люда"
+                      placeholder="Например, Бабушка Люда"
                       className="glass-input"
                       autoComplete="name"
                       data-testid="display-name-input"
@@ -432,14 +441,14 @@ function OnboardingContent() {
                     <input
                       type="date"
                       {...fieldProps("birthday")}
-                      value={birthday}
+                      readOnly={loading} value={birthday}
                       onChange={(e) => setBirthday(e.target.value)}
                       max={new Date().toISOString().slice(0, 10)}
                       min="1900-01-01"
                       className="glass-input"
                     />
                     <p className="text-sm text-ink-600 mt-1.5 font-body">
-                      Семья поздравит вас в этот день. Изменить потом нельзя
+                      После регистрации изменить дату нельзя
                     </p>
                   </div>
                 </>
@@ -463,7 +472,7 @@ function OnboardingContent() {
           >
             {loading ? (
               <span className="flex items-center justify-center gap-2">
-                <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                <span className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Входим…
               </span>
             ) : (
@@ -479,27 +488,12 @@ function OnboardingContent() {
 
 export default function OnboardingPage() {
   return (
-    <main className="min-h-screen flex items-center justify-center p-4 overflow-hidden">
-      <Blobs />
-
-      <div className="relative w-full max-w-sm animate-fade-up z-10">
-        <div className="text-center mb-8">
-          <div
-            className="inline-flex items-center justify-center w-16 h-16 rounded-[22px] mb-5 glossy"
-            style={{
-              background: "rgb(var(--ink-900))",
-              boxShadow: "0 12px 36px var(--scrim-4), inset 0 1px 0 var(--highlight-1)",
-            }}
-          >
-            <House className="w-7 h-7 text-cream-50" strokeWidth={2.1} />
-          </div>
-          <h1 className="font-display text-5xl text-ink-900 tracking-tight leading-none mb-2">
-            Lentik
-          </h1>
-          <p className="text-ink-600 text-base font-body">семейный альбом</p>
+    <main className="auth-page">
+      <div>
+        <div className="text-center">
+          <Link href="/" className="brand" aria-label="Lentik, на главную"><House aria-hidden />Lentik</Link>
         </div>
-
-        <Suspense>
+        <Suspense fallback={<p role="status">Загружаем…</p>}>
           <OnboardingContent />
         </Suspense>
       </div>

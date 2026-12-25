@@ -12,23 +12,19 @@ interface Props {
 
 export default function ChatListItem({ chat, canReadHistory, onPress }: Props) {
   const pinned = canReadHistory && chat.pinned_message;
+  const name = chat.name + (chat.is_18plus ? " · 18+" : "");
+  const preview = chat.is_18plus || chat.encryption_protocol ? null :
+    pinned ? "Закреплено · " + pinned.preview_text : chat.description;
 
   return (
-    <TouchableOpacity accessibilityRole="button" style={styles.container} onPress={onPress} activeOpacity={0.75}>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={preview ? name + ". " + preview : name}
+      style={styles.container} onPress={onPress} activeOpacity={0.75}>
       <View style={styles.icon}>
         <Ionicons name="chatbubble-ellipses" size={28} color={colors.primary} />
       </View>
       <View style={styles.content}>
-        <Text style={styles.name} numberOfLines={2}>
-          {chat.name}{chat.is_18plus ? " · 18+" : ""}
-        </Text>
-        {chat.is_18plus || chat.encryption_protocol ? null : pinned ? (
-          <Text style={styles.preview} numberOfLines={2}>
-            Закреплено · {pinned.preview_text}
-          </Text>
-        ) : (
-          chat.description ? <Text style={styles.preview} numberOfLines={2}>{chat.description}</Text> : null
-        )}
+        <Text style={styles.name} numberOfLines={2}>{name}</Text>
+        {!!preview && <Text style={styles.preview} numberOfLines={2}>{preview}</Text>}
       </View>
       <Ionicons name="chevron-forward" size={22} color={colors.textMuted} />
     </TouchableOpacity>

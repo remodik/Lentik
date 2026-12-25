@@ -114,7 +114,7 @@ export default function ChatVoiceRecorder({ familyId, chatId, chatName, onDelive
   }
 
   return (
-    <Modal title="Голосовое сообщение" size="sm" onClose={() => !sending && onClose()}
+    <Modal title="Голосовое сообщение" size="sm" busy={sending} onClose={onClose}
       closeOnBackdrop={false}
       footer={
         <>

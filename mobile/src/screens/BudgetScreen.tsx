@@ -9,13 +9,12 @@ import {
   TextInput,
   RefreshControl,
   Alert,
-  ScrollView,
   Switch,
 } from "react-native";
+import { isAxiosError } from "axios";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
-import { ActionButton, ScreenHeader } from "../components/FamilyScreenControls";
-import AccessibleModal from "../components/AccessibleModal";
+import { ActionButton, EditModal, ScreenHeader } from "../components/FamilyScreenControls";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -30,7 +29,7 @@ import { getFamily } from "../api/families";
 import { apiErrorMessage } from "../api/errors";
 import { useFamily } from "../context/FamilyContext";
 import { useAuth } from "../context/AuthContext";
-import { themedStyles, colors, fontSize, spacing, radius, buttonH, touchMin } from "../theme";
+import { themedStyles, colors, fontSize, spacing, radius, buttonH, touchMin, readAppearance, watchAppearance } from "../theme";
 import type {
   BudgetCategories,
   BudgetMemberBalance,
@@ -87,6 +86,14 @@ const labelFor = (cat: string): string => CATEGORY_LABELS[cat] || cat;
 const iconFor = (cat: string, type: BudgetType): IconName =>
   CATEGORY_ICONS[cat] || (type === "income" ? "trending-up-outline" : "pricetag-outline");
 
+// Как в BudgetTransactionCreate, не больше 12 цифр до запятой и двух после.
+// Даже максимум в копейках (10^14 − 1) помещается в безопасное целое Number.
+function parseMoney(value: string) {
+  const clean = value.trim();
+  if (!/^(?:\d{1,12}|\d{1,3}(?:[ \u00a0\u202f]\d{3}){1,3})(?:[.,]\d{1,2})?$/.test(clean)) return NaN;
+  return Number(clean.replace(/\s/g, "").replace(",", "."));
+}
+
 const formatAmount = (val: Money): string => {
   const n = typeof val === "string" ? parseFloat(val) : Number(val);
   if (!Number.isFinite(n)) return "0,00";
@@ -138,9 +145,14 @@ const splitEqually = (amount: number, userIds: string[]): ShareInput[] => {
 export default function BudgetScreen({ navigation }: NativeStackScreenProps<RootStackParamList, "Budget">) {
   const { currentFamily } = useFamily();
   const { user } = useAuth();
-  const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [{ year, month }, setPeriod] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
+  const [notice, setNotice] = useState("");
+  const period = year + "-" + String(month).padStart(2, "0");
+  const today = todayIso();
+  const defaultDate = today.startsWith(period) ? today : period + "-01";
   const [filter, setFilter] = useState<FilterKey>("all");
   const [items, setItems] = useState<BudgetTransaction[]>([]);
   const [summary, setSummary] = useState<BudgetSummary | null>(null);
@@ -158,72 +170,86 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
   const [formCategory, setFormCategory] = useState("groceries");
   const [formAmount, setFormAmount] = useState("");
   const [formDescription, setFormDescription] = useState("");
-  const [formDate, setFormDate] = useState(todayIso());
+  const [formDate, setFormDate] = useState(defaultDate);
   const [formShared, setFormShared] = useState(false);
   const [formPaidBy, setFormPaidBy] = useState<string | null>(null);
   const [formParticipants, setFormParticipants] = useState<Record<string, boolean>>({});
   const [formCustomShares, setFormCustomShares] = useState<Record<string, string>>({});
   const [formEqual, setFormEqual] = useState(true);
   const [saving, setSaving] = useState(false);
+  const submitting = React.useRef(false);
+  const revision = React.useRef(0);
+  const monthView = React.useRef(0);
+
+  // API возвращает все операции выбранного месяца. Фильтры не требуют новых запросов.
+  const visible = useMemo(() => filter === "all" ? items : items.filter(item => item.type === filter), [items, filter]);
 
   const loadAll = useCallback(async () => {
     if (!currentFamily) return;
+    const request = ++revision.current;
     try {
-      const filterType: BudgetType | undefined = filter === "all" ? undefined : filter;
       const [txRes, sumRes, catRes, famRes, balRes] = await Promise.all([
-        listTransactions(currentFamily.family_id, { year, month, type: filterType }),
+        listTransactions(currentFamily.family_id, { year, month }),
         getMonthSummary(currentFamily.family_id, year, month),
         getCategories(currentFamily.family_id),
         getFamily(currentFamily.family_id),
         getBalances(currentFamily.family_id),
       ]);
+      if (revision.current !== request) return;
       setFailed(false);
       setItems(txRes.data);
       setSummary(sumRes.data);
       setCategories(catRes.data);
       setMembers(famRes.data.members || []);
       setBalances(balRes.data || []);
-    } catch {
+    } catch (error) {
+      if (revision.current !== request) return;
+      if (isAxiosError(error) && [401, 403, 404].includes(error.response?.status ?? 0)) {
+        setNotice("");
+        setSummary(null);
+        setItems([]);
+        setBalances([]);
+        setMembers([]);
+        setShowBalances(false);
+        setShowAdd(false);
+      }
       setFailed(true);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (revision.current === request) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [currentFamily, year, month, filter]);
+  }, [currentFamily, year, month]);
 
   useEffect(() => {
+    setSummary(null);
     setLoading(true);
+    void loadAll();
+    return () => {
+      revision.current++;
+      monthView.current++;
+    };
+  }, [loadAll]);
+
+  const onRefresh = useCallback(() => {
+    setNotice("");
+    setRefreshing(true);
     void loadAll();
   }, [loadAll]);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    void loadAll();
-  };
+  const changeMonth = useCallback((step: number) => {
+    const date = new Date(year, month - 1 + step, 1);
+    setNotice("");
+    setPeriod({ year: date.getFullYear(), month: date.getMonth() + 1 });
+  }, [year, month]);
 
-  const goPrev = () => {
-    if (month === 1) {
-      setYear(year - 1);
-      setMonth(12);
-    } else {
-      setMonth(month - 1);
-    }
-  };
-  const goNext = () => {
-    if (month === 12) {
-      setYear(year + 1);
-      setMonth(1);
-    } else {
-      setMonth(month + 1);
-    }
-  };
-
-  const openAdd = (type: BudgetType) => {
+  const openAdd = useCallback((type: BudgetType) => {
     setFormType(type);
     setFormCategory(type === "income" ? "salary" : "groceries");
     setFormAmount("");
     setFormDescription("");
-    setFormDate(todayIso());
+    setFormDate(defaultDate);
     setFormShared(false);
     setFormPaidBy(user?.id || null);
     const allOn: Record<string, boolean> = {};
@@ -234,7 +260,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
     setFormCustomShares({});
     setFormEqual(true);
     setShowAdd(true);
-  };
+  }, [defaultDate, members, user?.id]);
 
   const buildSplitsPayload = (amountNum: number): ShareInput[] | null => {
     if (!formShared) return null;
@@ -248,14 +274,15 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
     }
     return selectedIds.map((uid) => ({
       user_id: uid,
-      share: (parseFloat((formCustomShares[uid] || "0").replace(",", ".")) || 0).toFixed(2),
+      share: parseMoney(formCustomShares[uid] ?? "").toFixed(2),
     }));
   };
 
   const handleSave = async () => {
-    const amount = parseFloat(formAmount.replace(",", "."));
+    if (submitting.current) return;
+    const amount = parseMoney(formAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      Alert.alert("Ошибка", "Укажите корректную сумму");
+      Alert.alert("Проверьте сумму", "Введите рубли и копейки, например 250,50.");
       return;
     }
     if (!formCategory) {
@@ -271,11 +298,15 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
         Alert.alert("Ошибка", "Выберите хотя бы одного участника");
         return;
       }
-      const sum = splits.reduce((acc, s) => acc + parseFloat(s.share), 0);
-      if (Math.abs(sum - amount) > 0.01) {
+      if (splits.some(split => !(Number(split.share) > 0))) {
+        Alert.alert("Проверьте доли", "Каждому участнику должна приходиться хотя бы одна копейка.");
+        return;
+      }
+      const cents = splits.reduce((acc, split) => acc + Math.round(Number(split.share) * 100), 0);
+      if (cents !== Math.round(amount * 100)) {
         Alert.alert(
           "Ошибка",
-          `Сумма долей (${formatAmount(sum)}) должна равняться ${formatAmount(amount)}`,
+          `Сумма долей (${formatAmount(cents / 100)}) должна равняться ${formatAmount(amount)}`,
         );
         return;
       }
@@ -285,6 +316,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
       }
     }
 
+    submitting.current = true;
     setSaving(true);
     try {
       const payload: BudgetTransactionCreateInput = {
@@ -298,12 +330,25 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
         payload.paid_by = formPaidBy;
         payload.splits = splits;
       }
+      const view = monthView.current;
       await createTransaction(currentFamily.family_id, payload);
+      if (view !== monthView.current) return;
+      // Показываем результат только после ответа API, даже если список затем не обновится.
+      setNotice((formType === "income" ? "Доход" : "Расход") +
+        " сохранён · " + formatAmount(amount) + " ₽ · " + formatDate(formDate));
+      if (filter !== "all" && filter !== formType) setFilter("all");
       setShowAdd(false);
-      await loadAll();
+      if (!formDate.startsWith(period)) {
+        const [year, month] = formDate.split("-").map(Number);
+        setPeriod({ year, month });
+      } else {
+        setRefreshing(true);
+        await loadAll();
+      }
     } catch (err) {
       Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось сохранить"));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
@@ -319,8 +364,12 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
           style: "destructive",
           onPress: async () => {
             try {
+              const view = monthView.current;
               await deleteTransaction(tx.id);
-              await loadAll();
+              if (view === monthView.current) {
+                setNotice("");
+                await loadAll();
+              }
             } catch (err) {
               Alert.alert("Ошибка", apiErrorMessage(err, "Не удалось удалить"));
             }
@@ -339,17 +388,25 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
     [balances],
   );
 
-  const renderHeader = () => (
+  // Сводка реагирует на смену темы и месяца, но не на ввод в редакторе.
+  const appearance = React.useSyncExternalStore(watchAppearance, readAppearance);
+  const header = useMemo(() => (
     <View>
+      {failed && (
+        <View style={styles.empty}>
+          <Text accessibilityRole="alert" style={styles.emptyText}>Не удалось обновить бюджет. Показаны предыдущие данные.</Text>
+          <ActionButton label="Повторить" onPress={onRefresh} disabled={refreshing} secondary />
+        </View>
+      )}
       <View style={styles.monthNav}>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Предыдущий месяц" onPress={goPrev} style={styles.monthBtn} activeOpacity={0.7}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Предыдущий месяц" onPress={() => changeMonth(-1)} style={styles.monthBtn} activeOpacity={0.7}>
           <Ionicons name="chevron-back" size={28} color={colors.primary} />
         </TouchableOpacity>
-        <View style={{ alignItems: "center" }}>
+        <View style={{ flex: 1, alignItems: "center" }}>
           <Text style={styles.monthName}>{MONTH_NAMES[month - 1]}</Text>
           <Text style={styles.monthYear}>{year}</Text>
         </View>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Следующий месяц" onPress={goNext} style={styles.monthBtn} activeOpacity={0.7}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Следующий месяц" onPress={() => changeMonth(1)} style={styles.monthBtn} activeOpacity={0.7}>
           <Ionicons name="chevron-forward" size={28} color={colors.primary} />
         </TouchableOpacity>
       </View>
@@ -359,13 +416,13 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
           <View style={styles.summaryRow}>
             <View style={styles.summaryCell}>
               <Text style={styles.summaryLabel}>Доходы</Text>
-              <Text style={[styles.summaryValue, { color: colors.success }]}>
+              <Text style={[styles.summaryValue, { color: Number(summary.total_income) ? colors.success : colors.text }]}>
                 {formatSummary(Number(summary.total_income))}
               </Text>
             </View>
             <View style={styles.summaryCell}>
               <Text style={styles.summaryLabel}>Расходы</Text>
-              <Text style={[styles.summaryValue, { color: colors.error }]}>
+              <Text style={[styles.summaryValue, { color: Number(summary.total_expense) ? colors.error : colors.text }]}>
                 {formatSummary(-Number(summary.total_expense))}
               </Text>
             </View>
@@ -375,7 +432,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
             <Text
               style={[
                 styles.balanceValue,
-                { color: Number(summary.balance) >= 0 ? colors.success : colors.error },
+                { color: !Number(summary.balance) ? colors.text : Number(summary.balance) > 0 ? colors.success : colors.error },
               ]}
             >
               {formatSummary(Number(summary.balance))}
@@ -386,6 +443,8 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
 
       {hasNonZeroBalances && (
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Кто кому должен"
           style={styles.balancesBtn}
           onPress={() => setShowBalances(true)}
           activeOpacity={0.85}
@@ -399,6 +458,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
       <View style={styles.actionsRow}>
         <TouchableOpacity
           accessibilityRole="button"
+          accessibilityLabel="Добавить доход"
           style={[styles.actionBtn, { backgroundColor: colors.success }]}
           onPress={() => openAdd("income")}
           activeOpacity={0.85}
@@ -408,6 +468,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
         </TouchableOpacity>
         <TouchableOpacity
           accessibilityRole="button"
+          accessibilityLabel="Добавить расход"
           style={[styles.actionBtn, { backgroundColor: colors.error }]}
           onPress={() => openAdd("expense")}
           activeOpacity={0.85}
@@ -430,7 +491,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
             accessibilityRole="button"
             accessibilityState={{ selected: filter === f.key }}
             style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
-            onPress={() => setFilter(f.key)}
+            onPress={() => { setNotice(""); setFilter(f.key); }}
             activeOpacity={0.8}
           >
             <Text style={[styles.filterText, filter === f.key && styles.filterTextActive]}>
@@ -440,7 +501,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
         ))}
       </View>
     </View>
-  );
+  ), [appearance, failed, refreshing, onRefresh, changeMonth, month, year, summary, hasNonZeroBalances, openAdd, filter]);
 
   const renderTxItem = ({ item }: { item: BudgetTransaction }) => {
     const isIncome = item.type === "income";
@@ -448,6 +509,11 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
     return (
       <TouchableOpacity
         style={styles.txRow}
+        accessibilityHint="Удерживайте, чтобы удалить операцию"
+        accessibilityActions={[{ name: "delete", label: "Удалить операцию" }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "delete") handleDelete(item);
+        }}
         onLongPress={() => handleDelete(item)}
         activeOpacity={0.85}
       >
@@ -497,7 +563,7 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
 
   // Авто-распределение поровну для подсказки в UI кастомных долей
   const equalShareHint = useMemo<ShareInput[] | null>(() => {
-    const amount = parseFloat(formAmount.replace(",", "."));
+    const amount = parseMoney(formAmount);
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const selected = members.filter((m) => formParticipants[m.user_id]);
     if (selected.length === 0) return null;
@@ -507,31 +573,32 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
   const customSharesSum = useMemo(() => {
     const selected = members.filter((m) => formParticipants[m.user_id]);
     return selected.reduce((acc, m) => {
-      const v = parseFloat((formCustomShares[m.user_id] || "0").replace(",", "."));
+      const v = parseMoney(formCustomShares[m.user_id] ?? "");
       return acc + (Number.isFinite(v) ? v : 0);
     }, 0);
   }, [members, formParticipants, formCustomShares]);
 
-  const formAmountNum = parseFloat(formAmount.replace(",", ".")) || 0;
+  const formAmountNum = parseMoney(formAmount) || 0;
 
   return (
     <SafeAreaView style={styles.safe}>
       <ScreenHeader title="Бюджет семьи" onClose={navigation.goBack} />
+      {!!notice && <Text style={styles.notice} accessibilityLiveRegion="polite">{notice}</Text>}
 
       {loading ? (
         <View style={{ flex: 1, justifyContent: "center" }}>
           <ActivityIndicator size="large" color={colors.primary} />
         </View>
-      ) : failed ? (
+      ) : failed && !summary ? (
         <View style={styles.empty}>
           <Text accessibilityRole="alert" style={styles.emptyTitle}>Не удалось загрузить бюджет</Text>
           <ActionButton label="Повторить" onPress={onRefresh} disabled={refreshing} />
         </View>
       ) : (
         <FlatList
-          data={items}
+          data={visible}
           keyExtractor={(i) => i.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={header}
           contentContainerStyle={{ paddingBottom: spacing.xl }}
           refreshControl={
             <RefreshControl
@@ -542,312 +609,284 @@ export default function BudgetScreen({ navigation }: NativeStackScreenProps<Root
           }
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Ionicons name="wallet-outline" size={64} color={colors.primaryLight} />
-              <Text style={styles.emptyTitle}>Нет операций</Text>
-              <Text style={styles.emptyText}>
-                Добавьте первый доход или расход за этот месяц
+              <Ionicons name="wallet-outline" size={36} color={colors.textMuted} />
+              <Text style={styles.emptyTitle}>
+                {filter === "all" ? "За месяц нет операций" : filter === "income" ? "За месяц нет доходов" : "За месяц нет расходов"}
               </Text>
+              {filter === "all" && <Text style={styles.emptyText}>Добавьте первый доход или расход.</Text>}
             </View>
           }
           renderItem={renderTxItem}
         />
       )}
 
-      <AccessibleModal visible={showAdd} onRequestClose={() => setShowAdd(false)} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalTitle}>
-                {formType === "income" ? "Новый доход" : "Новый расход"}
-              </Text>
-
-              <View style={styles.typeRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.typeChip,
-                    formType === "income" && {
-                      backgroundColor: colors.success,
-                      borderColor: colors.success,
-                    },
-                  ]}
-                  onPress={() => {
-                    setFormType("income");
-                    setFormCategory("salary");
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.typeText, formType === "income" && { color: colors.onPrimary }]}>
-                    Доход
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.typeChip,
-                    formType === "expense" && {
-                      backgroundColor: colors.error,
-                      borderColor: colors.error,
-                    },
-                  ]}
-                  onPress={() => {
-                    setFormType("expense");
-                    setFormCategory("groceries");
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.typeText, formType === "expense" && { color: colors.onPrimary }]}>
-                    Расход
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.fieldLabel}>Сумма, ₽</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Сумма в рублях"
-                value={formAmount}
-                onChangeText={setFormAmount}
-                placeholder="0,00"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="decimal-pad"
-              />
-
-              <Text style={styles.fieldLabel}>Категория</Text>
-              <View style={styles.catGrid}>
-                {formCategories.map((cat) => (
-                  <TouchableOpacity
-                    key={cat}
-                    style={[styles.catChip, formCategory === cat && styles.catChipActive]}
-                    onPress={() => setFormCategory(cat)}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons
-                      name={iconFor(cat, formType)}
-                      size={20}
-                      color={formCategory === cat ? colors.onPrimary : colors.primary}
-                    />
-                    <Text style={[styles.catText, formCategory === cat && { color: colors.onPrimary }]}>
-                      {labelFor(cat)}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={styles.fieldLabel}>Комментарий (необязательно)</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Комментарий"
-                value={formDescription}
-                onChangeText={setFormDescription}
-                placeholder="Например: молоко и хлеб"
-                placeholderTextColor={colors.textMuted}
-                maxLength={300}
-              />
-
-              <Text style={styles.fieldLabel}>Дата</Text>
-              <View style={styles.dateRow}>
-                <TouchableOpacity
-                  style={styles.dateBtn}
-                  accessibilityRole="button" accessibilityLabel="Предыдущий день" onPress={() => setFormDate(shiftDate(formDate, -1))}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="chevron-back" size={24} color={colors.primary} />
-                </TouchableOpacity>
-                <Text style={styles.dateText}>{formatDate(formDate)}</Text>
-                <TouchableOpacity
-                  style={styles.dateBtn}
-                  accessibilityRole="button" accessibilityLabel="Следующий день" onPress={() => setFormDate(shiftDate(formDate, 1))}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="chevron-forward" size={24} color={colors.primary} />
-                </TouchableOpacity>
-              </View>
-              <TouchableOpacity onPress={() => setFormDate(todayIso())}>
-                <Text style={styles.todayLink}>Сегодня</Text>
-              </TouchableOpacity>
-
-              {members.length >= 2 && (
-                <View style={styles.sharedSection}>
-                  <View style={styles.sharedToggle}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.sharedTitle}>Разделить между участниками</Text>
-                      <Text style={styles.sharedHint}>Учтётся в балансах семьи</Text>
-                    </View>
-                    <Switch
-                      accessibilityLabel="Разделить между участниками"
-                      value={formShared}
-                      onValueChange={setFormShared}
-                      trackColor={{ false: colors.border, true: colors.primaryLight }}
-                      thumbColor={formShared ? colors.primary : colors.textMuted}
-                    />
-                  </View>
-
-                  {formShared && (
-                    <View style={{ marginTop: spacing.md }}>
-                      <Text style={styles.fieldLabel}>Кто заплатил</Text>
-                      <View style={styles.payerRow}>
-                        {members.map((m) => (
-                          <TouchableOpacity
-                            key={m.user_id}
-                            style={[
-                              styles.payerChip,
-                              formPaidBy === m.user_id && styles.payerChipActive,
-                            ]}
-                            onPress={() => setFormPaidBy(m.user_id)}
-                            activeOpacity={0.8}
-                          >
-                            <Text
-                              style={[
-                                styles.payerText,
-                                formPaidBy === m.user_id && { color: colors.onPrimary },
-                              ]}
-                            >
-                              {m.display_name}
-                            </Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-
-                      <Text style={styles.fieldLabel}>Участники</Text>
-                      {members.map((m) => {
-                        const on = !!formParticipants[m.user_id];
-                        const hint = equalShareHint?.find((s) => s.user_id === m.user_id);
-                        return (
-                          <View key={m.user_id} style={styles.participantRow}>
-                            <Switch
-                              accessibilityLabel={`Участвует в расходе, ${m.display_name}`}
-                              value={on}
-                              onValueChange={(v) =>
-                                setFormParticipants((p) => ({ ...p, [m.user_id]: v }))
-                              }
-                              trackColor={{ false: colors.border, true: colors.primaryLight }}
-                              thumbColor={on ? colors.primary : colors.textMuted}
-                            />
-                            <Text
-                              style={[styles.participantName, !on && { color: colors.textMuted }]}
-                            >
-                              {m.display_name}
-                            </Text>
-                            {on && !formEqual ? (
-                              <TextInput
-                                style={styles.shareInput}
-                                accessibilityLabel={`Доля в рублях, ${m.display_name}`}
-                                value={formCustomShares[m.user_id] || ""}
-                                onChangeText={(v) =>
-                                  setFormCustomShares((p) => ({ ...p, [m.user_id]: v }))
-                                }
-                                placeholder={hint ? hint.share : "0,00"}
-                                placeholderTextColor={colors.textMuted}
-                                keyboardType="decimal-pad"
-                              />
-                            ) : on && hint ? (
-                              <Text style={styles.equalShare}>{formatAmount(hint.share)} ₽</Text>
-                            ) : null}
-                          </View>
-                        );
-                      })}
-
-                      <View style={styles.equalSplitRow}>
-                        <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>
-                          Поровну
-                        </Text>
-                        <Switch
-                          accessibilityLabel="Разделить поровну"
-                          value={formEqual}
-                          onValueChange={setFormEqual}
-                          trackColor={{ false: colors.border, true: colors.primaryLight }}
-                          thumbColor={formEqual ? colors.primary : colors.textMuted}
-                        />
-                      </View>
-
-                      {!formEqual && formAmountNum > 0 && (
-                        <Text
-                          style={[
-                            styles.sharesSumHint,
-                            {
-                              color:
-                                Math.abs(customSharesSum - formAmountNum) < 0.005
-                                  ? colors.success
-                                  : colors.error,
-                            },
-                          ]}
-                        >
-                          Сумма долей: {formatAmount(customSharesSum)} ₽ {" / "}
-                          {formatAmount(formAmountNum)} ₽
-                        </Text>
-                      )}
-                    </View>
-                  )}
-                </View>
-              )}
-
-              <View style={{ height: spacing.lg }} />
-
+      {showAdd && (
+        <EditModal title={formType === "income" ? "Новый доход" : "Новый расход"}
+          onClose={() => setShowAdd(false)} busy={saving}
+          dirty={!!formAmount || !!formDescription || formShared || formDate !== defaultDate}>
+          <View pointerEvents={saving ? "none" : "auto"}>
+            <View style={styles.typeRow}>
               <TouchableOpacity
-                style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-                onPress={handleSave}
-                disabled={saving}
+                accessibilityRole="radio" accessibilityState={{ checked: formType === "income" }}
+                style={[
+                  styles.typeChip,
+                  formType === "income" && {
+                    backgroundColor: colors.success,
+                    borderColor: colors.success,
+                  },
+                ]}
+                onPress={() => {
+                  setFormType("income");
+                  setFormCategory("salary");
+                }}
                 activeOpacity={0.85}
               >
-                {saving ? (
-                  <ActivityIndicator color={colors.onPrimary} />
-                ) : (
-                  <Text style={styles.saveText}>Сохранить</Text>
-                )}
+                <Text style={[styles.typeText, formType === "income" && { color: colors.onPrimary }]}>
+                  Доход
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setShowAdd(false)}
+                accessibilityRole="radio" accessibilityState={{ checked: formType === "expense" }}
+                style={[
+                  styles.typeChip,
+                  formType === "expense" && {
+                    backgroundColor: colors.error,
+                    borderColor: colors.error,
+                  },
+                ]}
+                onPress={() => {
+                  setFormType("expense");
+                  setFormCategory("groceries");
+                }}
                 activeOpacity={0.85}
               >
-                <Text style={styles.cancelText}>Отмена</Text>
+                <Text style={[styles.typeText, formType === "expense" && { color: colors.onPrimary }]}>
+                  Расход
+                </Text>
               </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </View>
-      </AccessibleModal>
+            </View>
 
-      <AccessibleModal visible={showBalances} onRequestClose={() => setShowBalances(false)} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Балансы участников</Text>
-            <Text style={styles.balancesHint}>
-              Учитываются только общие траты с разделением.{"\n"}
-              «+» — участнику должны вернуть, «−» — должен другим.
-            </Text>
-            {balances.map((b) => {
-              const v = Number(b.balance);
-              const sign = v >= 0 ? "+" : "−";
-              const color =
-                Math.abs(v) < 0.005
-                  ? colors.textSecondary
-                  : v >= 0
-                    ? colors.success
-                    : colors.error;
-              return (
-                <View key={b.user_id} style={styles.balanceItemRow}>
-                  <View style={styles.balanceAvatar}>
-                    <Text style={styles.balanceAvatarText}>
-                      {b.display_name.charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <Text style={styles.balanceName}>{b.display_name}</Text>
-                  <Text style={[styles.balanceAmount, { color }]}>
-                    {sign}
-                    {formatAmount(Math.abs(v))} ₽
-                  </Text>
-                </View>
-              );
-            })}
-            <TouchableOpacity
-              style={[styles.cancelBtn, { marginTop: spacing.lg }]}
-              onPress={() => setShowBalances(false)}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.cancelText}>Закрыть</Text>
+            <Text style={styles.fieldLabel}>Сумма, ₽</Text>
+            <TextInput
+              style={styles.input}
+              accessibilityLabel="Сумма в рублях"
+              editable={!saving}
+              value={formAmount}
+              onChangeText={setFormAmount}
+              placeholder="0,00"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="decimal-pad"
+            />
+
+            <Text style={styles.fieldLabel}>Дата</Text>
+            <View style={styles.dateRow}>
+              <TouchableOpacity
+                style={styles.dateBtn}
+                accessibilityRole="button" accessibilityLabel="Предыдущий день" onPress={() => setFormDate(shiftDate(formDate, -1))}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-back" size={24} color={colors.primary} />
+              </TouchableOpacity>
+              <Text style={styles.dateText}>{formatDate(formDate)}</Text>
+              <TouchableOpacity
+                style={styles.dateBtn}
+                accessibilityRole="button" accessibilityLabel="Следующий день" onPress={() => setFormDate(shiftDate(formDate, 1))}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="chevron-forward" size={24} color={colors.primary} />
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity accessibilityRole="button" style={styles.dateBtn} onPress={() => setFormDate(todayIso())}>
+              <Text style={styles.todayLink}>Сегодня</Text>
             </TouchableOpacity>
+
+            <Text style={styles.fieldLabel}>Категория</Text>
+            <View style={styles.catGrid}>
+              {formCategories.map((cat) => (
+                <TouchableOpacity
+                  key={cat}
+                  accessibilityLabel={labelFor(cat)}
+                  accessibilityRole="radio" accessibilityState={{ checked: formCategory === cat }}
+                  style={[styles.catChip, formCategory === cat && styles.catChipActive]}
+                  onPress={() => setFormCategory(cat)}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons
+                    name={iconFor(cat, formType)}
+                    size={20}
+                    color={formCategory === cat ? colors.onPrimary : colors.primary}
+                  />
+                  <Text style={[styles.catText, formCategory === cat && { color: colors.onPrimary }]}>
+                    {labelFor(cat)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.fieldLabel}>Комментарий (необязательно)</Text>
+            <TextInput
+              style={styles.input}
+              accessibilityLabel="Комментарий"
+              editable={!saving}
+              value={formDescription}
+              onChangeText={setFormDescription}
+              placeholder="Например: молоко и хлеб"
+              placeholderTextColor={colors.textMuted}
+              maxLength={300}
+            />
+
+            {members.length >= 2 && (
+              <View style={styles.sharedSection}>
+                <View style={styles.sharedToggle}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sharedTitle}>Разделить между участниками</Text>
+                    <Text style={styles.sharedHint}>Учтётся в балансах семьи</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Разделить между участниками"
+                    value={formShared}
+                    onValueChange={setFormShared}
+                    trackColor={{ false: colors.border, true: colors.primaryLight }}
+                    thumbColor={formShared ? colors.primary : colors.textMuted}
+                  />
+                </View>
+
+                {formShared && (
+                  <View style={{ marginTop: spacing.md }}>
+                    <Text style={styles.fieldLabel}>Кто заплатил</Text>
+                    <View style={styles.payerRow}>
+                      {members.map((m) => (
+                        <TouchableOpacity
+                          key={m.user_id}
+                          accessibilityRole="radio" accessibilityState={{ checked: formPaidBy === m.user_id }}
+                          style={[
+                            styles.payerChip,
+                            formPaidBy === m.user_id && styles.payerChipActive,
+                          ]}
+                          onPress={() => setFormPaidBy(m.user_id)}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.payerText,
+                              formPaidBy === m.user_id && { color: colors.onPrimary },
+                            ]}
+                          >
+                            {m.display_name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+
+                    <Text style={styles.fieldLabel}>Участники</Text>
+                    {members.map((m) => {
+                      const on = !!formParticipants[m.user_id];
+                      const hint = equalShareHint?.find((s) => s.user_id === m.user_id);
+                      return (
+                        <View key={m.user_id} style={styles.participantRow}>
+                          <Switch
+                            accessibilityLabel={`Участвует в расходе, ${m.display_name}`}
+                            value={on}
+                            onValueChange={(v) =>
+                              setFormParticipants((p) => ({ ...p, [m.user_id]: v }))
+                            }
+                            trackColor={{ false: colors.border, true: colors.primaryLight }}
+                            thumbColor={on ? colors.primary : colors.textMuted}
+                          />
+                          <Text
+                            style={[styles.participantName, !on && { color: colors.textMuted }]}
+                          >
+                            {m.display_name}
+                          </Text>
+                          {on && !formEqual ? (
+                            <TextInput
+                              style={styles.shareInput}
+                              accessibilityLabel={`Доля в рублях, ${m.display_name}`}
+                              editable={!saving}
+                              value={formCustomShares[m.user_id] || ""}
+                              onChangeText={(v) =>
+                                setFormCustomShares((p) => ({ ...p, [m.user_id]: v }))
+                              }
+                              placeholder={hint ? hint.share : "0,00"}
+                              placeholderTextColor={colors.textMuted}
+                              keyboardType="decimal-pad"
+                            />
+                          ) : on && hint ? (
+                            <Text style={styles.equalShare}>{formatAmount(hint.share)} ₽</Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+
+                    <View style={styles.equalSplitRow}>
+                      <Text style={[styles.fieldLabel, { marginTop: 0, marginBottom: 0 }]}>
+                        Поровну
+                      </Text>
+                      <Switch
+                        accessibilityLabel="Разделить поровну"
+                        value={formEqual}
+                        onValueChange={setFormEqual}
+                        trackColor={{ false: colors.border, true: colors.primaryLight }}
+                        thumbColor={formEqual ? colors.primary : colors.textMuted}
+                      />
+                    </View>
+
+                    {!formEqual && formAmountNum > 0 && (
+                      <Text
+                        style={[
+                          styles.sharesSumHint,
+                          {
+                            color:
+                              Math.abs(customSharesSum - formAmountNum) < 0.005
+                                ? colors.success
+                                : colors.error,
+                          },
+                        ]}
+                      >
+                        Сумма долей: {formatAmount(customSharesSum)} ₽ {" / "}
+                        {formatAmount(formAmountNum)} ₽
+                      </Text>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
           </View>
-        </View>
-      </AccessibleModal>
+          <ActionButton label={saving ? "Сохраняем…" : "Сохранить"} disabled={saving} onPress={handleSave} />
+        </EditModal>
+      )}
+
+      {showBalances && (
+        <EditModal title="Балансы участников" onClose={() => setShowBalances(false)}>
+          <Text style={styles.balancesHint}>
+            Учитываются только общие траты с разделением.{"\n"}
+            «+» — участнику должны вернуть, «−» — должен другим.
+          </Text>
+          {balances.map((b) => {
+            const v = Number(b.balance);
+            const color =
+              Math.abs(v) < 0.005
+                ? colors.textSecondary
+                : v >= 0
+                  ? colors.success
+                  : colors.error;
+            return (
+              <View key={b.user_id} style={styles.balanceItemRow}>
+                <View style={styles.balanceAvatar}>
+                  <Text style={styles.balanceAvatarText}>
+                    {b.display_name.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={styles.balanceName}>{b.display_name}</Text>
+                <Text style={[styles.balanceAmount, { color }]}>
+                  {formatSummary(v)}
+                </Text>
+              </View>
+            );
+          })}
+          <ActionButton secondary label="Закрыть" onPress={() => setShowBalances(false)} />
+        </EditModal>
+      )}
     </SafeAreaView>
   );
 }
@@ -862,8 +901,9 @@ const styles = themedStyles(() => StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
   },
+  notice: { textAlign: "center", color: colors.success, fontSize: fontSize.sm, padding: spacing.sm },
   monthBtn: { minWidth: touchMin, minHeight: touchMin, alignItems: "center", justifyContent: "center" },
-  monthName: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
+  monthName: { textAlign: "center", flexShrink: 1, fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   monthYear: { fontSize: fontSize.sm, color: colors.textSecondary, marginTop: 2 },
 
   summaryCard: {
@@ -871,11 +911,8 @@ const styles = themedStyles(() => StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   summaryRow: { gap: spacing.sm },
   summaryCell: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.xs },
@@ -925,11 +962,6 @@ const styles = themedStyles(() => StyleSheet.create({
     gap: spacing.xs,
     minHeight: buttonH,
     borderRadius: radius.md,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 3,
   },
   actionText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onPrimary },
 
@@ -964,11 +996,8 @@ const styles = themedStyles(() => StyleSheet.create({
     padding: spacing.md,
     borderRadius: radius.md,
     gap: spacing.md,
-    elevation: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.06,
-    shadowRadius: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   txIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   txInfo: { flexGrow: 1, flexBasis: 140 },
@@ -987,8 +1016,8 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   sharedBadgeText: { fontSize: fontSize.xs, color: colors.primary, fontWeight: "600" },
 
-  empty: { alignItems: "center", padding: spacing.xl, marginTop: spacing.xl },
-  emptyTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text, marginTop: spacing.md },
+  empty: { alignItems: "center", padding: spacing.md, gap: spacing.sm },
+  emptyTitle: { textAlign: "center", fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
   emptyText: {
     fontSize: fontSize.base,
     color: colors.textSecondary,
@@ -996,21 +1025,10 @@ const styles = themedStyles(() => StyleSheet.create({
     textAlign: "center",
   },
 
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
-  modalBox: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: spacing.xl,
-    paddingBottom: 40,
-    maxHeight: "92%",
-  },
-  modalTitle: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text, marginBottom: spacing.lg },
-
   typeRow: { flexDirection: "row", gap: spacing.sm, marginBottom: spacing.lg },
   typeChip: {
     flex: 1,
-    height: 50,
+    minHeight: touchMin,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -1018,7 +1036,7 @@ const styles = themedStyles(() => StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surfaceWarm,
   },
-  typeText: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
+  typeText: { textAlign: "center", flexShrink: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.text },
 
   fieldLabel: {
     fontSize: fontSize.sm,
@@ -1035,7 +1053,7 @@ const styles = themedStyles(() => StyleSheet.create({
     fontSize: fontSize.base,
     color: colors.text,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.inputBorder,
   },
 
   catGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
@@ -1044,14 +1062,14 @@ const styles = themedStyles(() => StyleSheet.create({
     alignItems: "center",
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
-    height: 44,
+    minHeight: 48,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.border,
   },
   catChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  catText: { fontSize: fontSize.sm, fontWeight: "600", color: colors.text },
+  catText: { textAlign: "center", flexShrink: 1, fontSize: fontSize.sm, fontWeight: "600", color: colors.text },
 
   dateRow: {
     flexDirection: "row",
@@ -1060,12 +1078,12 @@ const styles = themedStyles(() => StyleSheet.create({
     backgroundColor: colors.inputBg,
     borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.inputBorder,
     minHeight: buttonH,
     paddingHorizontal: spacing.sm,
   },
   dateBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  dateText: { fontSize: fontSize.base, fontWeight: "700", color: colors.text },
+  dateText: { textAlign: "center", flexShrink: 1, fontSize: fontSize.base, fontWeight: "700", color: colors.text },
   todayLink: {
     fontSize: fontSize.sm,
     color: colors.primary,
@@ -1087,7 +1105,7 @@ const styles = themedStyles(() => StyleSheet.create({
   payerRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   payerChip: {
     paddingHorizontal: spacing.md,
-    height: 44,
+    minHeight: 48,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -1099,22 +1117,23 @@ const styles = themedStyles(() => StyleSheet.create({
   payerText: { fontSize: fontSize.sm, fontWeight: "600", color: colors.text },
 
   participantRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
     paddingVertical: spacing.xs,
   },
-  participantName: { flex: 1, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
+  participantName: { flexGrow: 1, flexBasis: 110, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
   shareInput: {
     width: 110,
-    height: 44,
+    minHeight: 48,
     backgroundColor: colors.inputBg,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.sm,
     fontSize: fontSize.base,
     color: colors.text,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.inputBorder,
     textAlign: "right",
   },
   equalShare: {
@@ -1132,26 +1151,6 @@ const styles = themedStyles(() => StyleSheet.create({
   },
   sharesSumHint: { fontSize: fontSize.sm, fontWeight: "600", marginTop: spacing.xs, textAlign: "right" },
 
-  saveBtn: {
-    minHeight: buttonH,
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: spacing.sm,
-  },
-  saveText: { fontSize: fontSize.base, fontWeight: "700", color: colors.onPrimary },
-  cancelBtn: {
-    minHeight: buttonH,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    marginTop: spacing.sm,
-  },
-  cancelText: { fontSize: fontSize.base, fontWeight: "600", color: colors.textSecondary },
-
   balancesHint: {
     fontSize: fontSize.sm,
     color: colors.textSecondary,
@@ -1159,6 +1158,7 @@ const styles = themedStyles(() => StyleSheet.create({
     lineHeight: 22,
   },
   balanceItemRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
@@ -1175,6 +1175,6 @@ const styles = themedStyles(() => StyleSheet.create({
     justifyContent: "center",
   },
   balanceAvatarText: { fontSize: fontSize.base, fontWeight: "700", color: colors.primary },
-  balanceName: { flex: 1, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
+  balanceName: { flexGrow: 1, flexBasis: 110, fontSize: fontSize.base, fontWeight: "600", color: colors.text },
   balanceAmount: { fontSize: fontSize.lg, fontWeight: "800" },
 }));

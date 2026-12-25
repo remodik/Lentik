@@ -2,7 +2,6 @@
 
 import React, {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -16,16 +15,14 @@ import {
   FileSpreadsheet,
   FileText,
   FileType2,
-  Music,
+  BookOpen,
   Search,
   SearchX,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
-import { getGallery, type GalleryItem } from "@/lib/api";
-import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
-import { useConfirm } from "@/components/ConfirmDialog";
+import type { GalleryItem } from "@/lib/api";
+import { useGalleryItems } from "@/components/useGalleryItems";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 import Select from "@/components/Select";
 import { useContextMenu } from "@/lib/useContextMenu";
@@ -121,7 +118,7 @@ function CategoryIcon({
     case "audio":
       return <FileAudio className={className} strokeWidth={sw} />;
     case "ebook":
-      return <Music className={className} strokeWidth={sw} />;
+      return <BookOpen className={className} strokeWidth={sw} />;
     default:
       return <FileGenericIcon className={className} strokeWidth={sw} />;
   }
@@ -156,7 +153,6 @@ export default function FilesView({
   familyId: string;
   meId: string;
 }) {
-  const { confirm } = useConfirm();
   const { perms } = usePermissions();
   const { openContextMenu } = useContextMenu();
   const canManageOthers =
@@ -164,22 +160,16 @@ export default function FilesView({
     (perms.is_owner ||
       perms.is_administrator ||
       hasBit(perms.base, PERM.MANAGE_GALLERY));
-  const [items, setItems] = useState<GalleryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const {
+    items, selected, setSelected, more, footer, busy, loadError, deleting,
+    uploading, uploadProgress, uploadFiles, deleteItems,
+  } = useGalleryItems(familyId, item => item.file_name || "Файл");
   const [sort, setSort] = useState<SortMode>("newest");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+
   const [isDragging, setIsDragging] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    getGallery(familyId)
-      .then(setItems)
-      .finally(() => setLoading(false));
-  }, [familyId]);
 
   const filtered = useMemo(() => {
     return items
@@ -202,35 +192,6 @@ export default function FilesView({
         return 0;
       });
   }, [items, search, sort]);
-
-  const uploadFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const arr = Array.from(fileList);
-      if (!arr.length) return;
-
-      setUploading(true);
-      setUploadProgress(0);
-
-      const results: GalleryItem[] = [];
-      for (let i = 0; i < arr.length; i++) {
-        const form = new FormData();
-        form.append("file", arr[i]);
-        try {
-          const res = await apiFetch(`/families/${familyId}/gallery`, {
-            method: "POST",
-            body: form,
-          });
-          if (res.ok) {
-            results.push(normalizeApiPayload<GalleryItem>(await res.json()));
-          }
-        } catch {}
-        setUploadProgress(Math.round(((i + 1) / arr.length) * 100));
-      }
-      setItems((p) => [...results, ...p]);
-      setUploading(false);
-    },
-    [familyId],
-  );
 
   const onDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -255,11 +216,6 @@ export default function FilesView({
     });
   }
 
-  async function deleteItem(id: string) {
-    await apiFetch(`/families/${familyId}/gallery/${id}`, { method: "DELETE" });
-    setItems((p) => p.filter((i) => i.id !== id));
-  }
-
   function openItemMenu(item: GalleryItem, e: React.MouseEvent) {
     const canDel = item.uploaded_by === meId || canManageOthers;
     const entries: ContextMenuEntry[] = [
@@ -282,24 +238,10 @@ export default function FilesView({
         label: "Удалить",
         icon: Trash2,
         danger: true,
-        onClick: async () => {
-          const ok = await confirm({ title: "Удалить файл?", confirmLabel: "Удалить", tone: "danger" });
-          if (ok) await deleteItem(item.id);
-        },
+        onClick: () => void deleteItems([item.id]),
       });
     }
     openContextMenu(e, entries);
-  }
-
-  async function deleteSelected() {
-    if (!selected.size) return;
-    const ids = Array.from(selected);
-    await apiFetch(`/families/${familyId}/gallery/bulk-delete`, {
-      method: "POST",
-      body: JSON.stringify({ ids }),
-    });
-    setItems((p) => p.filter((i) => !ids.includes(i.id)));
-    setSelected(new Set());
   }
 
   return (
@@ -316,7 +258,7 @@ export default function FilesView({
               📄
             </div>
             <p className="text-ink-700 font-semibold font-display text-lg">
-              Отпусти для загрузки
+              Отпустите для загрузки
             </p>
             <p className="text-ink-400 text-sm font-body mt-1">
               Документы, архивы, аудио и&nbsp;книги
@@ -329,21 +271,14 @@ export default function FilesView({
         <div className="head-row">
           <div className="min-w-0">
             <h2 className="head-title">Файлы</h2>
-            <p className="head-sub">
-              {filtered.length}{" "}
-              {filtered.length === 1
-                ? "файл"
-                : filtered.length >= 2 && filtered.length <= 4
-                  ? "файла"
-                  : "файлов"}
-            </p>
+            <p className="head-sub">Файлов в списке: {filtered.length}</p>
           </div>
 
           <div className="head-actions">
             <button
               onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              className="btn-primary"
+              disabled={busy || loadError}
+              className="ui-btn ui-btn-primary"
               type="button"
             >
               <Upload className="w-4 h-4" strokeWidth={2.1} />
@@ -372,12 +307,14 @@ export default function FilesView({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Поиск по имени..."
+              placeholder="Поиск по названию…"
+              aria-label="Поиск по названию файла"
               className="search-input"
             />
           </div>
 
           <Select<SortMode>
+            ariaLabel="Сортировка файлов"
             value={sort}
             onChange={setSort}
             options={[
@@ -388,32 +325,22 @@ export default function FilesView({
             ]}
           />
 
-          {selected.size > 0 && (
-            <div className="bulk">
-              <span className="bulk-text">Выбрано: {selected.size}</span>
-              <button onClick={deleteSelected} className="btn-danger" type="button">
-                <Trash2 className="w-4 h-4" strokeWidth={2.1} /> Удалить
-              </button>
-              <button
-                onClick={() => setSelected(new Set())}
-                className="btn-ghost"
-                type="button"
-              >
-                Отмена
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
+      {selected.size > 0 && (
+        <div className="bulk">
+          <span className="bulk-text">Выбрано: {selected.size}</span>
+          <button onClick={() => void deleteItems(Array.from(selected))} disabled={busy} className="ui-btn ui-btn-danger" type="button">
+            <Trash2 className="w-4 h-4" /> {deleting ? "Удаляем…" : "Удалить"}
+          </button>
+          <button onClick={() => setSelected(new Set())} disabled={deleting} className="ui-btn ui-btn-subtle" type="button">
+            Отмена
+          </button>
+        </div>
+      )}
       <div className="gallery-body">
-        {loading && (
-          <div className="flex justify-center pt-20">
-            <div className="w-8 h-8 border-2 border-cream-300 border-t-warm-400 rounded-full animate-spin" />
-          </div>
-        )}
-
-        {!loading && filtered.length === 0 && (
+        {!busy && !loadError && !more && filtered.length === 0 && (
           <div className="empty">
             <div className="empty-badge" aria-hidden>
               {search ? (
@@ -435,7 +362,7 @@ export default function FilesView({
             {!search && (
               <button
                 onClick={() => fileRef.current?.click()}
-                className="btn-primary"
+                className="ui-btn ui-btn-primary"
                 type="button"
               >
                 Загрузить файл
@@ -444,7 +371,7 @@ export default function FilesView({
           </div>
         )}
 
-        {!loading && filtered.length > 0 && (
+        {filtered.length > 0 && (
           <ul className="files-list" role="list">
             {filtered.map((item) => {
               const category = getCategory(item.file_name);
@@ -460,7 +387,9 @@ export default function FilesView({
                   <button
                     type="button"
                     className={`files-row-check ${isSelected ? "on" : ""}`}
-                    aria-label={isSelected ? "Снять выделение" : "Выбрать"}
+                    aria-label={`Выбрать ${item.file_name || "файл"}`}
+                    aria-pressed={isSelected}
+                    disabled={deleting}
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleSelect(item.id);
@@ -501,7 +430,7 @@ export default function FilesView({
                       type="button"
                       className="files-row-action"
                       onClick={() => triggerDownload(item.url, item.file_name ?? "file")}
-                      aria-label="Скачать"
+                      aria-label={`Скачать ${item.file_name || "файл"}`}
                       title="Скачать"
                     >
                       <Download className="w-5 h-5" strokeWidth={2.1} />
@@ -512,15 +441,9 @@ export default function FilesView({
                       <button
                         type="button"
                         className="files-row-action danger"
-                        onClick={async () => {
-                          const ok = await confirm({
-                            title: "Удалить файл?",
-                            confirmLabel: "Удалить",
-                            tone: "danger",
-                          });
-                          if (ok) await deleteItem(item.id);
-                        }}
-                        aria-label="Удалить"
+                        onClick={() => void deleteItems([item.id])}
+                        disabled={busy}
+                        aria-label={`Удалить ${item.file_name || "файл"}`}
                         title="Удалить"
                       >
                         <Trash2 className="w-5 h-5" strokeWidth={2.1} />
@@ -532,6 +455,10 @@ export default function FilesView({
             })}
           </ul>
         )}
+        {more && !loadError && filtered.length === 0 && (
+          <p className="pt-4 text-center text-sm">Среди загруженных файлов совпадений нет.</p>
+        )}
+        {footer}
       </div>
     </div>
   );

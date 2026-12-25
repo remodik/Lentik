@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from urllib.parse import urlparse, urlunparse
+from uuid import uuid4
 
 import asyncpg
 import httpx
@@ -114,23 +115,26 @@ async def db(engine) -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture(autouse=True)
-def _reset_inmemory_limiters():
-    """In-memory rate-лимитеры — модульные синглтоны, переживающие тесты.
-    Чистим их перед каждым тестом, чтобы регистрации/входы не загрязняли друг друга."""
+def _isolate_limiters(monkeypatch):
+    """Каждый тест имеет собственное окно лимитов в памяти и Redis."""
     from app.core import rate_limit as rl
 
+    # Не очищаем Redis целиком. Внутри теста все запросы используют одни ключи
+    # с обычными сроками и порогами, в том числе при проверке ответа 429.
+    namespace = uuid4().hex
     for lim in (
         rl.pin_failure_limiter,
         rl.pin_failure_ip_limiter,
         rl.check_username_limiter,
         rl.register_ip_limiter,
         rl.invite_ip_limiter,
+        rl.e2ee_mailbox_limiter,
         rl.chat_send_limiter,
         rl.gallery_upload_limiter,
         rl.expense_create_limiter,
     ):
         lim._events.clear()
-    yield
+        monkeypatch.setattr(lim, "name", f"test:{namespace}:{lim.name}")
 
 
 @pytest_asyncio.fixture(loop_scope="session")

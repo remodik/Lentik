@@ -156,7 +156,7 @@ const styles = themedStyles(() => StyleSheet.create({
   emojis: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", paddingVertical: spacing.xs },
   emoji: { width: "20%", minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   input: {
-    flex: 1, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: 20,
+    flex: 1, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 20,
     paddingHorizontal: 13, paddingTop: Platform.OS === "ios" ? 9 : 7, paddingBottom: 7, marginVertical: 4,
     fontSize: fontSize.sm, color: colors.text, minHeight: 40, maxHeight: 114, textAlignVertical: "center",
   },

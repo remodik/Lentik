@@ -13,9 +13,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { authForm as form, useStepBack } from "../components/AuthForm";
 import { useAuth } from "../context/AuthContext";
 import { apiErrorMessage } from "../api/errors";
-import { themedStyles, colors, fontSize, spacing, radius, buttonH } from "../theme";
+import { themedStyles, colors, fontSize, spacing } from "../theme";
 import { isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
 
@@ -29,12 +30,14 @@ export default function LoginScreen({ navigation }: Props) {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
+  const pinInput = useRef<TextInput>(null);
   const submitDisabled = loading || (challengeToken !== null && !code.trim());
 
-  const backToPin = () => {
+  const backToPin = React.useCallback(() => {
     setCode("");
     setChallengeToken(null);
-  };
+  }, []);
+  useStepBack(!!challengeToken, loading, backToPin);
 
   const handleSubmit = async () => {
     if (submitting.current) return;
@@ -64,14 +67,20 @@ export default function LoginScreen({ navigation }: Props) {
         if (challenge) setChallengeToken(challenge.challenge_token);
       }
     } catch (err) {
+      const status = isAxiosError(err) && err.config?.url !== "/me" ? err.response?.status : undefined;
       if (challengeToken) {
         setCode("");
-        if (isAxiosError(err) && err.response?.status === 410) backToPin();
+        if (status === 410) backToPin();
       } else {
         setPin("");
       }
-      const fallback = challengeToken ? "Не удалось подтвердить вход" : "Неверный логин или PIN-код";
-      Alert.alert("Ошибка входа", apiErrorMessage(err, fallback));
+      let message = apiErrorMessage(err, "Не удалось войти. Попробуйте ещё раз.");
+      if (status === 401) {
+        message = challengeToken ? "Неверный или использованный код. Введите новый код." : "Проверьте логин и PIN-код.";
+      } else if (challengeToken && status === 410) {
+        message = "Срок подтверждения истёк. Войдите заново.";
+      }
+      Alert.alert("Ошибка входа", message);
     } finally {
       submitting.current = false;
       setLoading(false);
@@ -79,32 +88,33 @@ export default function LoginScreen({ navigation }: Props) {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={form.safe}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={form.scroll}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.header}>
-            <View style={styles.logoCircle}>
-              <Text style={styles.logoIcon}>L</Text>
+            <View style={styles.logoCircle} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <Text style={styles.logoIcon} allowFontScaling={false}>L</Text>
             </View>
-            <Text style={styles.logoText}>Lentik</Text>
+            <Text style={styles.logoText} accessibilityRole="header">Lentik</Text>
             <Text style={styles.subtitle}>Семейный мессенджер</Text>
           </View>
 
           {challengeToken ? (
             <>
-              <Text style={styles.label}>Подтверждение входа</Text>
-              <Text style={styles.codeHint}>
+              <Text style={form.label}>Подтверждение входа</Text>
+              <Text style={form.hint}>
                 Введите шестизначный код из приложения или резервный код.
               </Text>
               <TextInput
-                style={styles.input}
+                style={form.input}
                 accessibilityLabel="Код подтверждения"
                 value={code}
                 onChangeText={setCode}
@@ -123,9 +133,9 @@ export default function LoginScreen({ navigation }: Props) {
             </>
           ) : (
             <>
-              <Text style={styles.label}>Логин</Text>
+              <Text style={form.label}>Логин</Text>
               <TextInput
-                style={styles.input}
+                style={form.input}
                 accessibilityLabel="Логин"
                 editable={!loading}
                 value={username}
@@ -135,19 +145,25 @@ export default function LoginScreen({ navigation }: Props) {
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
-                returnKeyType="done"
+                autoComplete="username"
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => pinInput.current?.focus()}
               />
 
-              <Text style={styles.label}>PIN-код (4–8 цифр)</Text>
+              <Text style={form.label}>PIN-код (4–8 цифр)</Text>
               <TextInput
                 accessibilityLabel="PIN-код, от четырёх до восьми цифр"
-                style={styles.input}
+                style={form.input}
                 editable={!loading}
                 value={pin}
                 onChangeText={setPin}
                 secureTextEntry
                 keyboardType="number-pad"
+                ref={pinInput}
                 autoComplete="current-password"
+                returnKeyType="done"
+                onSubmitEditing={handleSubmit}
               />
 
             </>
@@ -155,23 +171,24 @@ export default function LoginScreen({ navigation }: Props) {
 
           <TouchableOpacity
             accessibilityRole="button"
-            style={[styles.btn, submitDisabled && styles.btnDisabled]}
+            style={[form.button, submitDisabled && form.disabled]}
             onPress={handleSubmit}
             disabled={submitDisabled}
+            accessibilityState={{ busy: loading, disabled: submitDisabled }}
             activeOpacity={0.8}
           >
-            <Text style={styles.btnText}>
+            <Text style={form.buttonText}>
               {loading ? "Входим…" : challengeToken ? "Подтвердить" : "Войти"}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             accessibilityRole="button"
-            style={styles.registerLink}
+            style={form.link}
             disabled={loading}
             onPress={challengeToken ? backToPin : () => navigation.navigate("Register")}
           >
-            <Text style={styles.registerText}>
+            <Text style={form.linkText}>
               {challengeToken ? "Назад к PIN-коду" : "Нет аккаунта? Зарегистрироваться"}
             </Text>
           </TouchableOpacity>
@@ -182,58 +199,17 @@ export default function LoginScreen({ navigation }: Props) {
 }
 
 const styles = themedStyles(() => StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  scroll: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
-  header: { alignItems: "center", marginTop: spacing.xl, marginBottom: spacing.xl },
+  header: { alignItems: "center", marginTop: spacing.xl, marginBottom: spacing.md },
   logoCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     backgroundColor: colors.primary,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: spacing.sm,
   },
-  logoIcon: { fontSize: 44, fontWeight: "800", color: colors.onPrimary },
-  logoText: { fontSize: fontSize["3xl"], fontWeight: "800", color: colors.primary },
-  subtitle: { fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
-  label: {
-    fontSize: fontSize.base,
-    fontWeight: "600",
-    color: colors.text,
-    marginBottom: spacing.sm,
-    marginTop: spacing.md,
-  },
-  codeHint: {
-    fontSize: fontSize.base,
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
-  },
-  input: {
-    backgroundColor: colors.inputBg,
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    minHeight: buttonH,
-    fontSize: fontSize.base,
-    color: colors.text,
-  },
-  btn: {
-    backgroundColor: colors.primary,
-    minHeight: buttonH,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: spacing.sm,
-    elevation: 3,
-    shadowColor: colors.primaryDark,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  btnDisabled: { opacity: 0.6 },
-  btnText: { fontSize: fontSize.lg, fontWeight: "700", color: colors.onPrimary, letterSpacing: 0.5 },
-  registerLink: { marginTop: spacing.lg, alignItems: "center", paddingVertical: spacing.md },
-  registerText: { fontSize: fontSize.base, color: colors.primary, fontWeight: "500" },
+  logoIcon: { fontSize: 40, fontWeight: "700", color: colors.onPrimary },
+  logoText: { fontSize: fontSize["3xl"], fontWeight: "700", color: colors.primary },
+  subtitle: { textAlign: "center", fontSize: fontSize.base, color: colors.textSecondary, marginTop: spacing.xs },
 }));

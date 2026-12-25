@@ -39,7 +39,7 @@ export function ScreenHeader({ title, onClose, action }: {
   action?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const compact = width <= (action ? 360 : 320) * fontScale;
+  const compact = !!action && width <= 360 * fontScale;
   const heading = <Text accessibilityRole="header" style={styles.headerTitle}>{title}</Text>;
   return (
     <View style={styles.header}>
@@ -48,7 +48,7 @@ export function ScreenHeader({ title, onClose, action }: {
         {!compact && heading}
         {action}
       </View>
-      {compact && heading}
+      {compact && <View style={styles.compactHeading}>{heading}</View>}
     </View>
   );
 }
@@ -70,10 +70,10 @@ export function EditModal({ title, onClose, children, dirty, busy }: {
   };
   return (
     <AccessibleModal animationType="slide" onRequestClose={close}>
-      <SafeAreaView style={familyScreenStyles.safe}>
+      <SafeAreaView style={familyScreenStyles.safe} accessibilityViewIsModal onAccessibilityEscape={close}>
         <ScreenHeader title={title} onClose={close} />
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <ScrollView key={title} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <ScrollView key={title} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {children}
           </ScrollView>
         </KeyboardAvoidingView>
@@ -94,7 +94,7 @@ export function ActionButton({ label, accessibilityLabel, onPress, disabled, dan
   return (
     <TouchableOpacity
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled, expanded }}
       onPress={onPress}
       disabled={disabled}
@@ -121,7 +121,7 @@ export function Choice({ label, selected, onPress, disabled }: {
       accessibilityState={{ checked: selected, disabled }}
       onPress={onPress}
       disabled={disabled}
-      style={[styles.choice, selected && styles.selected]}
+      style={[styles.choice, selected && styles.selected, disabled && styles.disabled]}
     >
       <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={22} color={colors.primaryDark} />
       <Text style={styles.choiceText}>{label}</Text>
@@ -143,7 +143,7 @@ export const familyScreenStyles = themedStyles(() => StyleSheet.create({
   choices: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   error: { color: colors.error, fontSize: fontSize.base },
   input: {
-    backgroundColor: colors.inputBg, borderColor: colors.border, borderWidth: 1,
+    backgroundColor: colors.inputBg, borderColor: colors.inputBorder, borderWidth: 1,
     borderRadius: radius.md, minHeight: touchMin, padding: spacing.md,
     color: colors.text, fontSize: fontSize.base,
   },
@@ -159,8 +159,9 @@ const styles = themedStyles(() => StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   headerTitle: {
     flexGrow: 1, flexShrink: 1, color: colors.text, fontSize: fontSize.xl, fontWeight: "700",
-    textAlign: "center", paddingVertical: spacing.xs,
+    textAlign: "left", paddingVertical: spacing.xs,
   },
+  compactHeading: { paddingHorizontal: spacing.sm },
   iconButton: {
     minWidth: touchMin, minHeight: touchMin, alignItems: "center", justifyContent: "center",
     paddingVertical: spacing.xs, flexShrink: 1,

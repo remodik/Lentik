@@ -76,6 +76,20 @@ function Details({ item }: { item: GalleryItem }) {
   );
 }
 
+function Thumbnail({ uri, token, video }: { uri?: string | null; token: string; video: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (!video && uri && !failed) {
+    return <Image source={{ uri, headers: { Authorization: "Bearer " + token } }}
+      onError={() => setFailed(true)} style={styles.thumb} resizeMode="cover" />;
+  }
+  return (
+    <View style={[styles.thumb, styles.placeholder]}>
+      <Ionicons name={video ? "play-circle" : "image-outline"} size={42} color={colors.primary} />
+      <Text style={ui.label}>{video ? "Видео" : failed ? "Нет миниатюры" : "Нет фото"}</Text>
+    </View>
+  );
+}
+
 function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
   const state = useFamilyList(id, allItems, "Не удалось загрузить фотографии и файлы");
   const [files, setFiles] = useState(false);
@@ -193,12 +207,7 @@ function Gallery({ id, me, token }: { id: string; me: string; token: string }) {
         accessibilityRole={marked ? "checkbox" : "button"}
         accessibilityLabel={`${marked ? "Выбрать" : "Открыть"} · ${title} · ${item.caption || item.file_name || ""} · ${item.uploaded_by_name || ""}`}
         accessibilityState={{ checked, disabled }} disabled={disabled || deleting} onPress={press}>
-        {!files && (video || !uri ? (
-          <View style={[styles.thumb, styles.placeholder]}>
-            <Ionicons name={video ? "play-circle" : "image-outline"} size={46} color={colors.primary} />
-            <Text style={ui.label}>{video ? "Видео" : "Нет фото"}</Text>
-          </View>
-        ) : <Image source={{ uri, headers: { Authorization: "Bearer " + token } }} style={styles.thumb} resizeMode="cover" />)}
+        {!files && <Thumbnail key={uri || item.id} uri={uri} video={video} token={token} />}
         {columns === 1 ? (
           <View style={styles.info}>
             <Text style={ui.label}>{item.file_name || title}</Text>

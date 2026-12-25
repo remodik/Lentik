@@ -169,7 +169,7 @@ export default function CallProvider({ children, currentCall }: {
       { text: room ? "Войти" : "Позвонить", onPress: () => {
         if (liveSession.current === session) void session.enter(chatId, name, room?.call_id);
       } },
-    ]);
+    ], { cancelable: true });
   }
 
   const caller = members.find(member => member.user_id === incoming?.from_user_id);
@@ -199,7 +199,7 @@ export default function CallProvider({ children, currentCall }: {
         <AccessibleModal animationType="fade" onRequestClose={back}>
           <SafeAreaView style={ui.safe}>
             <ScrollView contentContainerStyle={styles.body}>
-              <Text style={styles.title} accessibilityRole="header">
+              <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">
                 {incoming ? "Входящий звонок" : joining ? "Подключаемся…" : "Голосовой звонок"}
               </Text>
               <Text style={styles.name}>{incoming?.chat_name ?? joining?.name ?? active?.chat_name}</Text>
@@ -221,7 +221,7 @@ export default function CallProvider({ children, currentCall }: {
               {active && (
                 <>
                   {reconnecting || !active.answered || active.participants.length === 1
-                    ? <Text style={styles.name}>{reconnecting ? "Восстанавливаем связь…" :
+                    ? <Text style={styles.name} accessibilityLiveRegion="polite">{reconnecting ? "Восстанавливаем связь…" :
                       active.answered ? "Вы одни в звонке" : "Ждём ответа…"}</Text>
                     : !state.audioConnected ? <Text style={styles.name}>Соединяем звук…</Text> : <CallTimer startedAt={active.started_at} />}
                   <View style={ui.row}>

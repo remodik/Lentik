@@ -10,10 +10,12 @@ import {
   getFamily,
   getChats,
   getMyFamilies,
+  isAccountBannedError,
   joinFamilyByToken,
   kickMember,
   logout,
   renameFamily,
+  sessionCheckMessage,
   type Chat,
   type Family,
   type Me,
@@ -97,7 +99,11 @@ export default function AppPage() {
   const [newFamilyName, setNewFamilyName] = useState("");
   const [creatingFamily, setCreatingFamily] = useState(false);
   const [createFamilyError, setCreateFamilyError] = useState("");
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<{
+    message: string;
+    retryFamilyId?: string;
+    choices?: MyFamily[];
+  } | null>(null);
   const [chatSettingsTarget, setChatSettingsTarget] = useState<Chat | null>(null);
   const [renameTarget, setRenameTarget] = useState<{ id: string; name: string } | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -115,7 +121,6 @@ export default function AppPage() {
   );
 
   const loadVersion = useRef(0);
-  const requestedFamily = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     void loadApp();
@@ -124,14 +129,19 @@ export default function AppPage() {
 
   async function loadApp(familyId?: string) {
     const version = ++loadVersion.current;
-    requestedFamily.current = familyId;
     setLoading(true);
-    setLoadError("");
+    setLoadError(null);
     try {
       const [meData, families] = await Promise.all([getMe(), getMyFamilies()]);
       if (version !== loadVersion.current) return;
       if (families.length === 0) {
+        setFamily(null);
+        try { localStorage.removeItem("familyId"); } catch {}
         router.replace("/onboarding");
+        return;
+      }
+      if (familyId && !families.some(f => f.family_id === familyId)) {
+        setLoadError({ message: "Семья, которую вы хотели открыть, больше недоступна.", choices: families });
         return;
       }
 
@@ -158,13 +168,19 @@ export default function AppPage() {
     } catch (err: unknown) {
       if (version !== loadVersion.current) return;
       const status = (err as { status?: number })?.status;
-      if (status === 401) {
+      const banned = isAccountBannedError(err);
+      if (status === 401 || banned) {
+        setMe(null);
         try { localStorage.removeItem("familyId"); } catch {}
-        router.push("/login");
+        router.replace(banned ? "/login?reason=banned" : "/login");
         return;
       }
       console.error("loadApp failed", err);
-      setLoadError(err instanceof Error ? err.message : "Ошибка загрузки данных");
+      setLoadError({
+        message: status === 403 ? sessionCheckMessage(err)
+          : err instanceof Error ? err.message : "Ошибка загрузки данных",
+        retryFamilyId: familyId,
+      });
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
@@ -456,17 +472,30 @@ export default function AppPage() {
       <div className="min-h-screen flex items-center justify-center p-4">
         <div className="glass-page-card glossy p-8 w-full max-w-md text-center">
           <AlertTriangle className="w-10 h-10 text-[color:var(--danger-fg)] mx-auto mb-3" strokeWidth={1.9} />
-          <h1 role="alert" className="font-display text-2xl text-ink-900">Не удалось открыть приложение</h1>
-          <p className="text-sm text-ink-500 mt-2 font-body">{loadError}</p>
+          <h1 role="alert" className="font-display text-2xl text-ink-900">
+            {loadError.choices ? "Выберите семью" : "Не удалось открыть приложение"}
+          </h1>
+          <p className="text-sm text-ink-500 mt-2 font-body">{loadError.message}</p>
           <div className="mt-5 flex flex-wrap gap-2 justify-center">
-            <button
-              type="button"
-              className="ui-btn ui-btn-primary inline-flex items-center gap-2"
-              onClick={() => void loadApp(requestedFamily.current)}
-            >
-              <RefreshCw className="w-4 h-4" strokeWidth={2.1} />
-              Повторить
-            </button>
+            {loadError.choices ? loadError.choices.map(item => (
+              <button
+                key={item.family_id}
+                type="button"
+                className="ui-btn ui-btn-primary w-full"
+                onClick={() => void switchFamily(item.family_id)}
+              >
+                {item.family_name}
+              </button>
+            )) : (
+              <button
+                type="button"
+                className="ui-btn ui-btn-primary"
+                onClick={() => void loadApp(loadError.retryFamilyId)}
+              >
+                <RefreshCw className="w-4 h-4" strokeWidth={2.1} />
+                Повторить
+              </button>
+            )}
             <button type="button" className="ui-btn ui-btn-subtle" onClick={handleOpenLogin}>
               Ко входу
             </button>

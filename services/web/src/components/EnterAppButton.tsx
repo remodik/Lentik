@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { getMe, type ApiError } from "@/lib/api";
+import { getMe, isAccountBannedError, sessionCheckMessage, type ApiError } from "@/lib/api";
 
 /**
  * CTA «Войти» для лендинга. Cookie httpOnly из JS не прочитать, поэтому
@@ -27,19 +27,18 @@ export default function EnterAppButton({
       await getMe();
       router.push("/app");
     } catch (error) {
-      const status = (error as ApiError).status;
-      if (status === 403) {
+      if (isAccountBannedError(error)) {
         router.push("/login?reason=banned");
         return;
       }
-      if (status === 401) {
+      if ((error as ApiError)?.status === 401) {
         router.push("/login");
         return;
       }
       setLoading(false);
       void notify({
         title: "Не удалось открыть Lentik",
-        description: "Проверьте подключение и повторите попытку.",
+        description: sessionCheckMessage(error),
       });
     }
   }

@@ -434,6 +434,17 @@ export function parseBanDetail(detail: unknown): BanDetail | null {
   return null;
 }
 
+export function isAccountBannedError(error: unknown): boolean {
+  const response = error as ApiError | undefined;
+  return response?.status === 403 && parseBanDetail(response.detail) !== null;
+}
+
+export function sessionCheckMessage(error: unknown): string {
+  return (error as ApiError)?.status === 403
+    ? "Не удалось подтвердить доступ. Повторите попытку позже."
+    : "Проверьте подключение и повторите попытку.";
+}
+
 /** Человекочитаемое сообщение о бане для UI. */
 export function formatBanMessage(ban: BanDetail): string {
   const reason = ban.reason?.trim() || "Причина не указана";

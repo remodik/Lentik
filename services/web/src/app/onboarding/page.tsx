@@ -9,8 +9,10 @@ import {
   createInvite,
   getMyFamilies,
   getMe,
+  isAccountBannedError,
   joinFamilyByToken,
   joinByInvite,
+  sessionCheckMessage,
 } from "@/lib/api";
 import SubscriptionModal from "@/components/SubscriptionModal";
 import { FREE_FAMILY_LIMIT, isFamilyLimitError } from "@/lib/families";
@@ -46,7 +48,7 @@ function OnboardingContent() {
   const directJoin = Boolean(inviteToken) || params.get("step") === "join";
   const [step, setStep] = useState<Step>(directJoin ? "join" : "choice");
   const [checkingSession, setCheckingSession] = useState(true);
-  const [sessionError, setSessionError] = useState(false);
+  const [sessionError, setSessionError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [signedInAs, setSignedInAs] = useState("");
   const [existing, setExisting] = useState(false);
@@ -70,14 +72,21 @@ function OnboardingContent() {
     getMe().then((me) => {
       if (cancelled) return;
       setSignedInAs(me.username);
+      setCheckingSession(false);
       void loadFamiliesCount();
     }).catch(error => {
-      if (!cancelled && error?.status !== 401) setSessionError(true);
-    }).finally(() => {
-      if (!cancelled) setCheckingSession(false);
+      if (cancelled) return;
+      if (isAccountBannedError(error)) {
+        router.replace("/login?reason=banned");
+        return;
+      }
+      if (error?.status !== 401) {
+        setSessionError(sessionCheckMessage(error));
+      }
+      setCheckingSession(false);
     });
     return () => { cancelled = true; };
-  }, [attempt]);
+  }, [attempt, router]);
 
   async function loadFamiliesCount() {
     try {
@@ -185,10 +194,10 @@ function OnboardingContent() {
     return (
       <div className="glass-page-card p-5 sm:p-8">
         <h1 className="font-display text-2xl">Не удалось проверить вход</h1>
-        <p role="alert" className="mt-2">Проверьте подключение и повторите попытку.</p>
+        <p role="alert" className="mt-2">{sessionError}</p>
         <button type="button" className="ui-btn ui-btn-primary mt-5" onClick={() => {
           setCheckingSession(true);
-          setSessionError(false);
+          setSessionError("");
           setAttempt(n => n + 1);
         }}>Повторить</button>
       </div>

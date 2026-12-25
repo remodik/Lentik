@@ -277,21 +277,25 @@ test("Стрелка вправо открывает роли, возврат с
   assert.equal(roles()[1].props["aria-checked"], false);
 });
 
+const sessionApi = load("lib/api.ts", { "@/lib/api-base": {} });
+
 async function authForm(t, page, api, requests, query = "token=family-invite") {
+  const navigate = path => requests.push(path);
+  const router = { push: navigate, replace: navigate };
   const { default: Form } = load(page, {
     "next/link": "a",
     "next/navigation": {
       useSearchParams: () => new URLSearchParams(query),
-      useRouter: () => ({ push: path => requests.push(path) }),
+      useRouter: () => router,
     },
     "@/components/PinInput": "pin-field",
     "@/components/SecondFactorInput": load("components/SecondFactorInput.tsx"),
     "@/components/SubscriptionModal": "subscription",
-    "@/components/ConfirmDialog": { useConfirm: () => ({}) },
+    "@/components/ConfirmDialog": { useConfirm: () => ({ notify: message => requests.push(message) }) },
     "@/app/login/useAuthError": load("app/login/useAuthError.ts"),
     "@/lib/pin": pin,
     "@/lib/families": { FREE_FAMILY_LIMIT: 2 },
-    "@/lib/api": api,
+    "@/lib/api": { ...sessionApi, ...api },
     "@/app/login/usePinLogin": load("app/login/usePinLogin.ts", { "@/lib/api": api, "@/lib/pin": pin }),
   });
   let tree;
@@ -301,6 +305,86 @@ async function authForm(t, page, api, requests, query = "token=family-invite") {
   const change = (id, value) => act(() => tree.root.find(node => node.type === "input" && node.props.id === id).props.onChange({ target: { value } }));
   return { tree, submit, change };
 }
+
+for (const [label, component] of [
+  ["Вход с главной", "components/EnterAppButton.tsx"],
+  ["Вход по приглашению", "app/onboarding/page.tsx"],
+]) {
+  test(label + " отличает отказ в доступе от блокировки аккаунта", async t => {
+    let detail = "Нет доступа";
+    const navigation = [];
+    const { tree } = await authForm(t, component, {
+      getMe: async () => { throw Object.assign(Error(), { status: 403, detail }); },
+    }, navigation);
+    const click = () => act(async () => tree.root.findByType("button").props.onClick());
+    if (component.startsWith("components/")) {
+      await click();
+      assert.match(navigation.shift().description, /подтвердить доступ/);
+      assert.equal(tree.root.findByType("button").props.disabled, false);
+    } else {
+      assert.match(tree.root.findByProps({ role: "alert" }).children.join(""), /подтвердить доступ/);
+      assert.equal(tree.root.findAllByType("form").length, 0);
+    }
+    assert.deepEqual(navigation, []);
+    detail = { code: "account_banned", reason: null, expires_at: null };
+    await click();
+    assert.deepEqual(navigation, ["/login?reason=banned"]);
+  });
+}
+
+test("При потере доступа к семье повтор предлагает доступные семьи до загрузки переписки", async t => {
+  const calls = [];
+  let families = [
+    { family_id: "a", family_name: "Дома" },
+    { family_id: "b", family_name: "На даче" },
+  ];
+  const { default: App } = load("app/app/page.tsx", {
+    "next/navigation": { useRouter: () => ({}) },
+    "next/dynamic": () => "section",
+    "@/lib/api": {
+      ...sessionApi,
+      getMe: async () => ({ id: "me" }),
+      getMyFamilies: async () => families,
+      getFamily: async id => { calls.push(id); return { id, members: [] }; },
+      getChats: async id => {
+        calls.push("chats-" + id);
+        if (id === "b") throw Object.assign(Error("Нет доступа"), { status: 403 });
+        return [];
+      },
+    },
+    "@/lib/api-base": {},
+    "@/lib/families": {},
+    "@/lib/push": { initPushNotifications() {} },
+    "@/lib/useSection": { useSection: () => ["chat", () => {}] },
+    "@/lib/useContextMenu": { useContextMenu: () => ({}) },
+    "@/lib/useCtrlResize": { useCtrlResize: () => ({ width: 288 }) },
+    "@/lib/usePermissions": { PermissionsProvider: "permissions" },
+    "@/lib/useUserMode": { UserModeProvider: "user-mode" },
+    "@/components/ConfirmDialog": { useConfirm: () => ({}) },
+    "@/components/CopyIdButton": { ExpertIdRow: "copy-id" },
+    "@/components/FamilyContextMenuRoot": "context-menu",
+    "@/components/FamilySettingsModal": "family-settings",
+    "@/components/SubscriptionModal": "subscription",
+    "@/components/ChatSettingsModal": "chat-settings",
+    "@/components/ChatView": "chat",
+    "@/components/Modal": "modal",
+    "@/components/AppLayout": "app-layout",
+  });
+  let tree;
+  await act(async () => { tree = create(React.createElement(App)); });
+  t.after(() => act(() => tree.unmount()));
+  const layout = () => tree.root.findByType("app-layout").props;
+  const click = label => act(async () => tree.root.findAllByType("button")
+    .find(button => button.children.includes(label)).props.onClick());
+  await act(async () => layout().onFamilySwitch("b"));
+  families = families.slice(0, 1);
+  await click("Повторить");
+  assert.deepEqual(calls, ["a", "chats-a", "b", "chats-b"]);
+  assert.equal(tree.root.findAllByType("app-layout").length, 0);
+  await click("Дома");
+  assert.equal(layout().family.id, "a");
+  assert.deepEqual(calls.slice(4), ["a", "chats-a"]);
+});
 
 async function inviteForm(t, api, requests) {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

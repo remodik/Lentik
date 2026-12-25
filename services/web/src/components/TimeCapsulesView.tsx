@@ -131,6 +131,7 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
           void load();
         }}
         onDeleted={() => {
+          setCapsules(previous => previous.filter(item => item.id !== selected.id));
           setSelected(null);
           void load();
         }}
@@ -149,6 +150,7 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
           <button
             type="button"
             className="ui-btn ui-btn-primary inline-flex items-center gap-1.5"
+            disabled={loading}
             onClick={() => setShowCreate(true)}
           >
             <Plus className="w-4 h-4" strokeWidth={2.2} />
@@ -156,17 +158,17 @@ function FamilyCapsules({ familyId, meId }: CapsuleViewProps) {
           </button>
         </div>
 
-        {loading ? (
-          <p className="text-sm text-ink-400 font-body">Загрузка…</p>
-        ) : failed ? (
+        {loading && <p role="status" className="text-sm text-ink-400 font-body">{capsules.length ? "Обновляем…" : "Загрузка…"}</p>}
+        {!loading && failed && (
           <div className="flex flex-wrap items-center gap-3">
             <p role="alert" className="text-[color:var(--danger-fg-bold)]">Не удалось загрузить капсулы.</p>
             <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
           </div>
-        ) : capsules.length === 0 ? (
+        )}
+        {!loading && !failed && capsules.length === 0 ? (
           <div className="text-center py-16 text-ink-400 font-body">
             <Hourglass className="w-10 h-10 mx-auto mb-3 text-ink-300" strokeWidth={1.8} />
-            <p>Пока нет капсул. Создайте послание в будущее —<br />семья наполнит его, и оно откроется в назначенный день.</p>
+            <p>Создайте первую капсулу. Близкие смогут добавить послания и прочитать их в назначенный день.</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -267,7 +269,7 @@ function CreateCapsuleModal({
 
   return (
     <Modal
-      onClose={() => !loading && onClose()}
+      busy={loading} onClose={onClose}
       eyebrow="Капсула времени"
       title="Новая капсула"
       footer={

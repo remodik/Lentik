@@ -1,9 +1,9 @@
-/* Keyframes and animation utility classes. */
+/* Движение поверхностей и отклик элементов управления. */
 
 @keyframes fadeUp {
     from {
         opacity: 0;
-        transform: translateY(18px) scale(0.985);
+        transform: translateY(var(--space-3));
     }
     to {
         opacity: 1;
@@ -21,7 +21,7 @@
 @keyframes slideDown {
     from {
         opacity: 0;
-        transform: translateY(-10px) scale(0.965);
+        transform: translateY(calc(-1 * var(--space-2)));
     }
     to {
         opacity: 1;
@@ -31,17 +31,7 @@
 @keyframes slideLeft {
     from {
         opacity: 0;
-        transform: translateX(18px) scale(0.975);
-    }
-    to {
-        opacity: 1;
-        transform: translateX(0) scale(1);
-    }
-}
-@keyframes slideRight {
-    from {
-        opacity: 0;
-        transform: translateX(-18px) scale(0.975);
+        transform: translateX(var(--space-6));
     }
     to {
         opacity: 1;
@@ -49,23 +39,13 @@
     }
 }
 @keyframes popIn {
-    0% {
-        transform: scale(0.88) translateY(8px);
-        opacity: 0;
-    }
-    55% {
-        transform: scale(1.03) translateY(-1px);
-        opacity: 1;
-    }
-    100% {
-        transform: scale(1) translateY(0);
-        opacity: 1;
-    }
+    from { opacity: 0; transform: translateY(var(--space-2)) scale(0.99); }
+    to { opacity: 1; transform: none; }
 }
 @keyframes toastIn {
     from {
         opacity: 0;
-        transform: translateX(28px) scale(0.93);
+        transform: translateX(var(--space-6));
     }
     to {
         opacity: 1;
@@ -77,7 +57,7 @@
         transform: scale(1);
     }
     40% {
-        transform: scale(1.45);
+        transform: scale(1.12);
     }
     100% {
         transform: scale(1);
@@ -113,153 +93,57 @@
     }
 }
 .animate-fade-up {
-    animation: fadeUp 0.5s var(--ease-out-expo) forwards;
+    animation: fadeUp var(--dur-enter) var(--ease-out-expo);
 }
 .animate-fade-in {
-    animation: fadeIn 0.3s ease forwards;
+    animation: fadeIn var(--dur-short) var(--ease-smooth);
 }
-.animate-slide-down {
-    animation: slideDown 0.22s var(--ease-out-expo) forwards;
-}
-.animate-slide-left {
-    animation: slideLeft 0.28s var(--ease-out-expo) forwards;
-}
-.animate-slide-right {
-    animation: slideRight 0.28s var(--ease-out-expo) forwards;
-}
-.animate-pop {
-    animation: popIn 0.34s var(--ease-spring) forwards;
-}
-.animate-toast {
-    animation: toastIn 0.38s var(--ease-out-expo) forwards;
-}
-.stagger-1 {
-    animation-delay: 60ms;
-}
-.stagger-2 {
-    animation-delay: 120ms;
-}
-.stagger-3 {
-    animation-delay: 180ms;
-}
-.stagger-4 {
-    animation-delay: 240ms;
-}
-.stagger-5 {
-    animation-delay: 300ms;
-}
-@keyframes activeSlide {
-    from {
-        transform: scaleY(0.4);
-        opacity: 0;
-    }
-    to {
-        transform: scaleY(1);
-        opacity: 1;
-    }
-}
-@keyframes msgHighlight {
-    0% {
-        background: var(--accent-soft);
-    }
-    100% {
-        background: transparent;
-    }
-}
-@keyframes pop-in {           from {             opacity: 0;             transform: translateY(6px) scale(0.98);             filter: var(--blur-extra-001);           }           to {             opacity: 1;             transform: translateY(0) scale(1);             filter: var(--blur-extra-002);           }         }
-@keyframes notif-pop {           from {             opacity: 0;             transform: translateY(-6px) scale(0.985);           }           to {             opacity: 1;             transform: translateY(0) scale(1);           }         }
-@keyframes notif-item-in {           from {             opacity: 0;             transform: translateY(6px);           }           to {             opacity: 1;             transform: translateY(0);           }         }
+@keyframes pop-in {           from {             opacity: 0;             transform: translateY(6px) scale(0.98);           }           to {             opacity: 1;             transform: translateY(0) scale(1);           }         }
 @keyframes profile-pop {           from {             opacity: 0;             transform: translateY(8px) scale(0.985);           }           to {             opacity: 1;             transform: translateY(0) scale(1);           }         }
 @keyframes profile-pop-out {           from {             opacity: 1;             transform: translateY(0) scale(1);           }           to {             opacity: 0;             transform: translateY(6px) scale(0.97);           }         }
 
-/* Универсальные анимации для overlay/диалогов/popover. */
-@keyframes lentikOverlayFade {
-    from { opacity: 0; }
-    to   { opacity: 1; }
+/* При прерывании CSS продолжает переход из текущего положения.
+   Без @starting-style сразу видна конечная позиция, выход работает как обычно. */
+.lentik-overlay-anim,
+.lentik-dialog-anim,
+.lentik-popover,
+.context-menu-enter,
+.context-menu-closing {
+    transition: opacity var(--dur-short) var(--ease-smooth),
+                transform var(--dur-normal) var(--ease-out-expo);
 }
-@keyframes lentikDialogPop {
-    from {
-        opacity: 0;
-        transform: translateY(8px) scale(0.96);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
+.lentik-popover,
+.context-menu-enter {
+    transition-duration: var(--dur-short);
 }
-@keyframes lentikPopoverIn {
-    from {
-        opacity: 0;
-        transform: translateY(-4px) scale(0.97);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-.lentik-overlay-anim {
-    animation: lentikOverlayFade 160ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-.lentik-dialog-anim {
-    animation: lentikDialogPop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    will-change: transform, opacity;
-}
-.lentik-popover {
-    animation: lentikPopoverIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    will-change: transform, opacity;
-}
-
-/* Закрытие — реверс анимаций открытия. */
-@keyframes lentikOverlayFadeOut {
-    from { opacity: 1; }
-    to   { opacity: 0; }
-}
-@keyframes lentikDialogPopOut {
-    from {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-    to {
-        opacity: 0;
-        transform: translateY(6px) scale(0.97);
-    }
-}
-@keyframes lentikPopoverOut {
-    from {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-    to {
-        opacity: 0;
-        transform: translateY(-3px) scale(0.97);
-    }
-}
-.lentik-overlay-anim.is-closing {
-    animation: lentikOverlayFadeOut 160ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+.lentik-overlay-anim.is-closing,
+.lentik-dialog-anim.is-closing,
+.lentik-popover.is-closing,
+.context-menu-closing {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: var(--dur-short);
 }
 .lentik-dialog-anim.is-closing {
-    animation: lentikDialogPopOut 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    transform: translateY(var(--space-2)) scale(0.99);
 }
-.lentik-popover.is-closing {
-    animation: lentikPopoverOut 140ms cubic-bezier(0.4, 0, 1, 1) both;
-    will-change: transform, opacity;
-}
-
-/* Slide animations with exit support */
-@keyframes slideLeftOut {
-    from { opacity: 1; transform: translateX(0) scale(1); }
-    to   { opacity: 0; transform: translateX(18px) scale(0.975); }
-}
-.animate-slide-left.is-closing {
-    animation: slideLeftOut 160ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-/* Context menu enter/exit (used by ContextMenu) */
-.context-menu-enter {
-    animation: lentikPopoverIn 120ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
+.lentik-popover.is-closing,
 .context-menu-closing {
-    animation: lentikPopoverOut 120ms cubic-bezier(0.4, 0, 1, 1) both;
+    transform: translateY(calc(-1 * var(--space-2)));
+    transition-duration: var(--dur-fast);
+}
+
+@starting-style {
+    .lentik-overlay-anim { opacity: 0; }
+    .lentik-dialog-anim {
+        opacity: 0;
+        transform: translateY(var(--space-3)) scale(0.99);
+    }
+    .lentik-popover,
+    .context-menu-enter {
+        opacity: 0;
+        transform: translateY(calc(-1 * var(--space-2)));
+    }
 }
 
 @keyframes capsuleUnlock {

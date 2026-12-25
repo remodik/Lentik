@@ -4,6 +4,38 @@ import { apiFetch, normalizeApiPayload } from "@/lib/api-base";
 // например, структурированный бан {code, reason, expires_at}).
 export type ApiError = Error & { status?: number; detail?: unknown };
 
+// Стандартные ошибки Pydantic локализуем по типу и полю. Произвольные
+// сообщения валидаторов могут включать технические данные или сам ввод.
+const validatorMessages = new Map([
+  ["PIN должен быть от 4 до 8 цифр", "PIN должен содержать от 4 до 8 цифр"],
+  ["Дата рождения не может быть в будущем", "Дата рождения не может быть в будущем"],
+  ["Укажите корректную дату рождения", "Проверьте дату рождения"],
+  ["Splits sum must equal amount", "Сумма долей должна совпадать с суммой расхода"],
+  ["Title must not be empty", "Введите название"],
+  ["Currency must not be empty", "Укажите валюту"],
+  ["Duplicate user in splits", "Укажите каждого участника только один раз"],
+]);
+
+function validationMessage(error: unknown): string | undefined {
+  if (!error || typeof error !== "object") return;
+  const { type, loc, msg } = error as { type?: string; loc?: unknown; msg?: unknown };
+  if (typeof msg === "string") {
+    const known = validatorMessages.get(msg.replace(/^Value error, /, "").trim().replace(/\.+$/, ""));
+    if (known) return known;
+  }
+  const field = Array.isArray(loc) ? loc.at(-1) : undefined;
+  switch (field) {
+    case "username": return type === "string_too_long" ? "Сократите логин до 64 символов" : "Проверьте логин";
+    case "display_name": return "Укажите имя длиной до 64 символов";
+    case "birthday": return "Проверьте дату рождения";
+    case "pin":
+    case "current_pin": return "PIN должен содержать от 4 до 8 цифр";
+    case "code": return "Проверьте код подтверждения";
+    case "reminder_minutes": return "Укажите время напоминания от 1 минуты до 30 дней";
+  }
+  if (type === "missing") return "Заполните обязательные поля";
+}
+
 async function request<T>(
   path: string,
   { normalizeUrls = true, ...options }: RequestInit & { normalizeUrls?: boolean } = {},
@@ -19,9 +51,15 @@ async function request<T>(
     apiError.status = res.status;
     apiError.detail = err.detail;
 
+    if (res.status >= 500) {
+      apiError.message = "Lentik временно недоступен. Повторите попытку чуть позже.";
+      throw apiError;
+    }
     if (Array.isArray(err.detail)) {
-      const msg = err.detail.map((e: { msg?: string }) => e.msg ?? "Ошибка").join(", ");
-      apiError.message = msg;
+      const messages = new Set(err.detail.map(validationMessage).filter(Boolean));
+      apiError.message = messages.size
+        ? Array.from(messages).join(". ") + "."
+        : "Проверьте заполненные поля и повторите попытку.";
       throw apiError;
     }
     if (err.detail && typeof err.detail === "object") {
@@ -1044,8 +1082,8 @@ export type GalleryItem = {
   created_at: string;
 };
 
-export function getGallery(familyId: string) {
-  return request<GalleryItem[]>(`/families/${familyId}/gallery`);
+export function getGallery(familyId: string, limit = 50, offset = 0, signal?: AbortSignal) {
+  return request<GalleryItem[]>(`/families/${familyId}/gallery?limit=${limit}&offset=${offset}`, { signal });
 }
 
 export type CalendarEvent = {
@@ -1071,9 +1109,32 @@ export type CalendarEventCreate = {
   reminder_minutes?: number | null;
 };
 
-export function getCalendarEvents(familyId: string, year?: number, month?: number) {
+export function getCalendarEvents(familyId: string, year?: number, month?: number, signal?: AbortSignal) {
   const params = year && month ? `?year=${year}&month=${month}` : "";
-  return request<CalendarEvent[]>(`/families/${familyId}/calendar${params}`);
+  return request<CalendarEvent[]>(`/families/${familyId}/calendar${params}`, { signal });
+}
+
+/** API фильтрует по месяцам UTC. В интерфейсе месяц локальный, нумерация с нуля. */
+export async function getLocalCalendarEvents(
+  familyId: string, year: number, month: number, signal?: AbortSignal,
+) {
+  const start = new Date(year, month, 1);
+  const end = new Date(year, month + 1, 1);
+  const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  const requests = [];
+  while (cursor < end) {
+    requests.push(getCalendarEvents(familyId, cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, signal));
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  }
+  const pages = await Promise.all(requests);
+  const events = new Map<string, CalendarEvent>();
+  for (const page of pages) {
+    for (const event of page) {
+      const time = Date.parse(event.starts_at);
+      if (time >= start.getTime() && time < end.getTime()) events.set(event.id, event);
+    }
+  }
+  return Array.from(events.values());
 }
 
 export function createCalendarEvent(familyId: string, data: CalendarEventCreate) {

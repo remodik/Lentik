@@ -40,8 +40,8 @@ module.exports = {
         },
       },
       fontFamily: {
-        display: ["'Playfair Display'", "Georgia", "serif"],
-        body:    ["'DM Sans'", "sans-serif"],
+        display: ["var(--font-display)"],
+        body:    ["var(--font-body)"],
       },
       padding: spaces,
       margin: spaces,

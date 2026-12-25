@@ -1,26 +1,47 @@
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import { AccessibilityInfo, Modal, type ModalProps } from "react-native";
 
-// Пока системная настройка неизвестна, не показываем движение.
-export function useReducedMotion() {
-  const [reduceMotion, setReduceMotion] = useState(true);
+// Навигация и диалоги читают одно значение. Иначе при каждом открытии
+// нового диалога начальное true отменяло даже разрешённый переход.
+let reduced = true;
+const listeners = new Set<() => void>();
+let stop: (() => void) | undefined;
 
-  useEffect(() => {
+function publish(enabled: boolean) {
+  if (enabled === reduced) return;
+  reduced = enabled;
+  listeners.forEach(listener => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (!stop) {
     let pending = true;
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", enabled => {
       pending = false;
-      setReduceMotion(enabled);
+      publish(enabled);
     });
-    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
-      if (pending) setReduceMotion(enabled);
+    void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
+      if (pending) publish(enabled);
     }).catch(() => {});
-    return () => {
+    stop = () => {
       pending = false;
       subscription.remove();
+      reduced = true;
     };
-  }, []);
+  }
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) {
+      stop?.();
+      stop = undefined;
+    }
+  };
+}
 
-  return reduceMotion;
+const read = () => reduced;
+export function useReducedMotion() {
+  return useSyncExternalStore(subscribe, read);
 }
 
 export default function AccessibleModal({ animationType, ...props }: ModalProps) {

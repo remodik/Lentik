@@ -1,33 +1,5 @@
-/* Calendar and day panel component styles. */
-
-.cal-day {
-    transition:
-        background var(--dur-fast) var(--ease-smooth),
-        box-shadow var(--dur-normal) var(--ease-smooth),
-        transform var(--dur-fast) var(--ease-smooth);
-    border-radius: 0.75rem;
-}
-.cal-day:hover {
-    background: var(--border-glass);
-    box-shadow:
-        0 2px 8px var(--scrim-1),
-        inset 0 1px 0 var(--bg-surface-strong);
-    transform: scale(1.01);
-}
-.cal-day.today-ring .day-num {
-    background: var(--accent);
-    color: var(--text-on-dark);
-    border-radius: 50%;
-    box-shadow: 0 2px 8px var(--accent-border);
-}
-.cal-day.has-events:hover {
-    box-shadow:
-        0 2px 12px var(--accent-soft),
-        0 6px 24px var(--accent-soft-light),
-        inset 0 1px 0 var(--bg-surface-strong);
-}
 .cal-event-panel {
-    animation: slideLeft 0.28s var(--ease-out-expo);
+    animation: slideLeft var(--dur-normal) var(--ease-out-expo);
 }
 .cal-day-panel-head {
     border-bottom: 1px solid var(--surface-cream-soft);
@@ -47,12 +19,14 @@
     color: var(--text-faint);
 }
 .cal-birthday-card {
-    background: var(--birthday-bg-soft);
+    overflow-wrap: anywhere;
+    background: color-mix(in srgb, var(--event-birthday) 12%, var(--bg-page));
     border: 1px solid var(--birthday-border);
     backdrop-filter: var(--blur-extra-004);
     box-shadow: inset 0 1px 0 var(--bg-surface-strong);
 }
 .cal-event-card {
+    overflow-wrap: anywhere;
     background: var(--bg-surface);
     border: 1px solid var(--bg-surface);
     backdrop-filter: var(--blur-extra-005);
@@ -81,10 +55,10 @@
     background: var(--surface-haze-faint);
 }
 .cal-day-selected {
-    background: var(--surface-warm-soft);
+    background: var(--accent-soft);
 }
 .cal-day-birthday-chip {
-    background: var(--birthday-bg);
+    background: color-mix(in srgb, var(--event-birthday) 12%, var(--bg-page));
     border: 1px solid var(--birthday-border-strong);
     backdrop-filter: var(--blur-extra-003);
 }
@@ -95,15 +69,16 @@
     border-top: 1px solid var(--surface-cream-soft);
 }
 .calendar-layout {
-    background: var(--highlight-3);
+    background: var(--bg-page);
 }
 .calendar-grid {
     border-color: var(--border-warm-dim);
-    background: var(--highlight-4);
+    background: var(--bg-surface);
 }
 .cal-day {
     min-height: 110px;
-    padding: 0.6rem;
+    padding: var(--space-4);
+    transition: background-color var(--dur-fast) var(--ease-smooth);
     border-radius: 0;
     border-color: var(--border-warm-dim);
 }
@@ -119,7 +94,7 @@
     background: var(--bg-surface);
 }
 .cal-day-selected {
-    background: var(--surface-warm-soft);
+    background: var(--accent-soft);
 }
 .cal-day-num-today {
     background: var(--accent);
@@ -130,8 +105,18 @@
     background: var(--scrim-3);
     color: var(--text-primary);
 }
+[data-event-color="blue"] { --event-color: var(--event-blue); }
+[data-event-color="green"] { --event-color: var(--event-green); }
+[data-event-color="red"] { --event-color: var(--event-red); }
+[data-event-color="yellow"] { --event-color: var(--event-yellow); }
+[data-event-color="purple"] { --event-color: var(--event-purple); }
+[data-event-color="orange"] { --event-color: var(--event-orange); }
+.cal-color {
+    background: var(--event-color, var(--accent));
+}
 .cal-day-event-chip {
-    border-color: var(--bg-surface-strong);
+    background: color-mix(in srgb, var(--event-color) 12%, var(--bg-page));
+    border-color: color-mix(in srgb, var(--event-color) 40%, transparent);
 }
 .calendar-side-panel {
     border-left: 1px solid var(--surface-cream-soft);
@@ -146,8 +131,23 @@
 
 @media (max-width: 1023px) {
     .cal-day {
-        min-height: 64px;
-        padding: 0.2rem;
+        min-height: 60px;
+        padding: var(--space-2);
+    }
+
+    .cal-day-heading {
+        justify-content: center;
+        flex-direction: column;
+        gap: var(--space-1);
+        margin: 0;
+    }
+
+    .cal-count {
+        background: var(--accent-soft);
+        color: var(--text-primary);
+        border-radius: var(--radius-full);
+        padding-inline: var(--space-3);
+        font-size: .8125rem;
     }
 
     .cal-event-panel {
@@ -158,4 +158,14 @@
     .calendar-side-panel {
         border-left: 0;
     }
+}
+
+@media (max-width: 32rem) {
+    .calendar-layout header { justify-content: center; }
+    .calendar-nav { width: 100%; justify-content: space-between; }
+}
+
+@media (max-height: 30rem) {
+    .calendar-layout { overflow-y: auto; }
+    .calendar-layout > div:first-child { min-height: 22rem; }
 }

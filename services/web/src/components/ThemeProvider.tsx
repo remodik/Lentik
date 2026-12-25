@@ -54,7 +54,7 @@ function applyTheme(id: ThemeId) {
     document.documentElement.style.colorScheme = "light";
   } else {
     document.documentElement.setAttribute("data-theme", id);
-    document.documentElement.style.colorScheme = id === "dark" ? "dark" : "light";
+    document.documentElement.style.colorScheme = id === "dark" || id === "cyberpunk" || id === "retro" ? "dark" : "light";
   }
 }
 

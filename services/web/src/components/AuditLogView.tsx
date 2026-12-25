@@ -509,9 +509,9 @@ export default function AuditLogView({ familyId }: Props) {
     return map;
   }, [filtered]);
 
-  if (loading) {
+  if (loading && !items.length) {
     return (
-      <div className="flex items-center gap-2 text-ink-400 text-sm py-6">
+      <div role="status" className="flex items-center gap-2 text-ink-400 text-sm py-6">
         <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} />
         Загрузка журнала…
       </div>
@@ -528,9 +528,10 @@ export default function AuditLogView({ familyId }: Props) {
           type="button"
           onClick={() => void load()}
           className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5 shrink-0"
-          disabled={loading}
+          disabled={loading || loadingMore}
+          aria-label="Обновить журнал"
         >
-          <RefreshCw className="w-3.5 h-3.5" strokeWidth={2.2} />
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} strokeWidth={2.2} />
           <span className="hidden sm:inline">Обновить</span>
         </button>
       </div>
@@ -542,7 +543,8 @@ export default function AuditLogView({ familyId }: Props) {
               key={c.id}
               type="button"
               onClick={() => setCategory(c.id)}
-              className={`px-2.5 py-1 rounded-full text-[12px] font-body transition border ${
+              aria-pressed={category === c.id}
+              className={`px-2.5 py-1 min-h-9 rounded-full text-sm font-body transition border ${
                 category === c.id
                   ? "bg-ink-900 text-[color:var(--text-on-dark)] border-ink-900"
                   : "bg-[color:var(--bg-surface-subtle)] text-ink-600 border-[color:var(--border-glass)] hover:border-[color:var(--border-glass-strong)]"
@@ -562,6 +564,7 @@ export default function AuditLogView({ familyId }: Props) {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            aria-label="Поиск по автору"
             placeholder="Поиск по автору…"
             className="w-full rounded-lg border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-subtle)] pl-8 pr-7 py-1.5 text-[13px] text-ink-800 outline-none focus:border-[color:var(--border-glass-strong)] font-body"
           />
@@ -569,7 +572,7 @@ export default function AuditLogView({ familyId }: Props) {
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center text-ink-400 hover:text-ink-700"
+              className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 grid place-items-center text-ink-400 hover:text-ink-700"
               aria-label="Очистить"
             >
               <X className="w-3.5 h-3.5" strokeWidth={2.3} />
@@ -579,21 +582,21 @@ export default function AuditLogView({ familyId }: Props) {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-[color:var(--danger-border-faint)] bg-[var(--danger-bg-soft)] px-4 py-3 text-sm text-[color:var(--danger-fg-bold)] mb-3">
+        <div role="alert" className="rounded-xl border border-[color:var(--danger-border-faint)] bg-[var(--danger-bg-soft)] px-4 py-3 text-sm text-[color:var(--danger-fg-bold)] mb-3">
           {error}
         </div>
       )}
 
-      {items.length === 0 ? (
+      {error && !items.length ? null : items.length === 0 ? (
         <div className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-subtle)] p-7 text-center text-sm text-ink-500">
           Журнал пока пуст. Здесь будут появляться действия модераторов и владельца.
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-[color:var(--border-glass)] bg-[color:var(--bg-surface-subtle)] p-7 text-center text-sm text-ink-500">
-          Ничего не найдено по выбранному фильтру.
-        </div>
+
       ) : (
         <div className="flex-1 overflow-y-auto sidebar-scroll pr-1 -mr-1">
+          {!filtered.length && <p className="py-4 text-center text-sm text-ink-500">
+            {hasMore ? "В загруженной части журнала совпадений нет." : "По выбранному фильтру ничего не найдено."}
+          </p>}
           {grouped.map((group) => (
             <section key={group.date} className="mb-5">
               <div className="py-2">
@@ -663,7 +666,7 @@ export default function AuditLogView({ familyId }: Props) {
               <button
                 type="button"
                 className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
-                disabled={loadingMore}
+                disabled={loading || loadingMore}
                 onClick={() =>
                   void load(items[items.length - 1]?.created_at)
                 }

@@ -16,6 +16,7 @@ import {
   Phone,
   PhoneOff,
   SlidersHorizontal,
+  Volume2,
   X,
 } from "lucide-react";
 import type { FamilyMember } from "@/lib/api";
@@ -144,6 +145,7 @@ export function CallProvider({
   const [error, setError] = useState("");
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [device, setDevice] = useState("");
+  const [requestingMic, setRequestingMic] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [speakers, setSpeakers] = useState<string[]>([]);
@@ -168,6 +170,7 @@ export function CallProvider({
     pending.current = undefined;
     setActive(undefined);
     setBusy(false);
+    setRequestingMic(false);
     setMini(false);
     setSelecting(false);
     setSwitching(false);
@@ -185,6 +188,7 @@ export function CallProvider({
     }
     setIncoming(undefined);
     setBusy(true);
+    setRequestingMic(true);
     setError("");
     pending.current = id;
     let audio: CallMedia | undefined;
@@ -205,6 +209,7 @@ export function CallProvider({
       media.current = audio;
       const input = await audio.microphone();
       if (media.current !== audio) return;
+      setRequestingMic(false);
       setDevice(input ?? "");
       if (
         !send(
@@ -378,7 +383,7 @@ export function CallProvider({
     <>
       <button
         className="ui-btn ui-btn-subtle"
-        aria-label="Микрофон"
+        aria-label={mini ? "Микрофон" : undefined}
         title={muted ? "Включить микрофон" : "Выключить микрофон"}
         aria-pressed={!muted}
         disabled={offline}
@@ -389,7 +394,7 @@ export function CallProvider({
         }}
       >
         {muted ? <MicOff size={18} /> : <Mic size={18} />}
-        {!mini && (muted ? "Включить микрофон" : "Микрофон")}
+        {!mini && (muted ? "Микрофон выключен" : "Микрофон включён")}
       </button>
       <button
         className="ui-btn ui-btn-danger"
@@ -401,6 +406,23 @@ export function CallProvider({
         {!mini && leaveLabel}
       </button>
     </>
+  );
+  const errorMessage = error && (
+    <div
+      role="alert"
+      className={`flex gap-2 items-center p-3 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] text-[color:var(--danger-fg-bold)] ${
+        active && !mini ? "" : "fixed z-[100] top-[var(--space-8)] right-[var(--space-8)] max-w-[90vw] shadow-[var(--shadow-glass-float)]"
+      }`}
+    >
+      {error}
+      <button
+        className="ui-btn ui-btn-icon"
+        aria-label="Закрыть сообщение об ошибке"
+        onClick={() => setError("")}
+      >
+        <X size={16} />
+      </button>
+    </div>
   );
   const caller = incoming && member(incoming.from_user_id);
   return (
@@ -449,6 +471,20 @@ export function CallProvider({
           </div>
         </Modal>
       )}
+      {busy && !active && (
+        <Modal
+          size="sm"
+          title="Подключаем звонок"
+          busy={!requestingMic}
+          onClose={() => {
+            if (deadline.current === undefined && !current.current) reset();
+          }}
+        >
+          <p role="status">{requestingMic
+            ? "Если браузер запросит доступ к микрофону, разрешите его для звонка."
+            : "Ждём подтверждения от сервера…"}</p>
+        </Modal>
+      )}
       {active && !mini && (
         <Modal
           title={`# ${active.chat_name}`}
@@ -456,7 +492,8 @@ export function CallProvider({
           onClose={() => setMini(true)}
         >
           <div className="flex flex-col gap-4 text-center overflow-y-auto">
-            {offline ? "Восстанавливаем связь…" : <Timer call={active} />}
+            {errorMessage}
+            {offline ? <p role="status">Восстанавливаем связь…</p> : <Timer call={active} />}
             {!offline && alone && (
               <p role="status">Вы остались в звонке одни. Другие участники могут вернуться.</p>
             )}
@@ -471,19 +508,21 @@ export function CallProvider({
                     className="w-24 flex flex-col gap-2 items-center"
                   >
                     <div
-                      className={`w-16 h-16 flex items-center justify-center rounded-[var(--radius-full)] border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
+                      className={`relative w-16 h-16 flex items-center justify-center rounded-[var(--radius-full)] border-2 bg-[var(--accent-soft)] overflow-hidden text-xl ${talking ? "border-[color:var(--success-solid)] ring-4 ring-[var(--success-border)]" : "border-[color:var(--border-glass)]"}`}
                     >
-                      {m?.avatar_url ? (
+                      <span aria-hidden>{name[0]}</span>
+                      {m?.avatar_url && (
                         <img
+                          key={m.avatar_url}
                           src={m.avatar_url}
                           alt=""
-                          className="w-full h-full object-cover"
+                          className="absolute inset-0 w-full h-full object-cover"
+                          onError={e => { e.currentTarget.hidden = true; }}
                         />
-                      ) : (
-                        name[0]
                       )}
                     </div>
                     <span className="flex items-center gap-1 max-w-full text-sm">
+                      {talking && <Volume2 className="shrink-0" size={15} aria-label="Говорит" />}
                       {p.muted && (
                         <MicOff
                           aria-label="Микрофон выключен"
@@ -523,7 +562,7 @@ export function CallProvider({
                 }
               >
                 <SlidersHorizontal size={16} />
-                Выбор устройства
+                {switching ? "Переключаем микрофон…" : "Выбор устройства"}
               </button>
               <button
                 className="ui-btn ui-btn-subtle"
@@ -536,21 +575,7 @@ export function CallProvider({
           </div>
         </Modal>
       )}
-      {error && (
-        <div
-          role="alert"
-          className="fixed z-[100] top-[var(--space-8)] right-[var(--space-8)] max-w-[90vw] flex gap-2 items-center p-3 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] shadow-[var(--shadow-glass-float)] text-[color:var(--danger-fg-bold)]"
-        >
-          {error}
-          <button
-            className="ui-btn ui-btn-icon"
-            aria-label="Закрыть"
-            onClick={() => setError("")}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {(!active || mini) && errorMessage}
     </Calls.Provider>
   );
 }

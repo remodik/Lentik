@@ -28,8 +28,8 @@ function harness() {
     "Plans", "Budget", "Reminders", "Profile", "Calendar", "Notes", "PushReminder", "Wishlists", "TimeCapsules", "Achievements", "FamilySettings", "Account", "Tree", "Bots", "Admin", "Channels", "Notifications"];
   const { default: Root } = load("navigation/RootNavigator.tsx", {
     react: React,
-    "react-native": { Text: "Text", Pressable: "Pressable", View: "View", ActivityIndicator: "ActivityIndicator", useWindowDimensions: () => ({width: 320, fontScale: 1.5}) },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({bottom: 24, left: 0, right: 0}) },
+    "react-native": { Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", View: "View", ActivityIndicator: "ActivityIndicator", useWindowDimensions: () => ({width: 320, fontScale: 1.5}) },
+    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({bottom: 24, left: 0, right: 0}) },
     "@react-navigation/native-stack": { createNativeStackNavigator: navigator },
     "@react-navigation/bottom-tabs": { createBottomTabNavigator: navigator },
     "@expo/vector-icons": { Ionicons: "Icon" },
@@ -37,6 +37,7 @@ function harness() {
     "../hooks/useFamilyEvent": { FamilySocketProvider: React.Fragment },
     "../components/CallProvider": ({ children }) => children,
     "../context/Notifications": { NotificationsProvider: React.Fragment },
+    "../components/FamilyScreenControls": { ActionButton: "ActionButton", familyScreenStyles: {} },
     "../components/AccessibleModal": { useReducedMotion: () => false },
     "../context/AuthContext": { useAuth: () => auth },
     "../context/FamilyContext": { useFamily: () => family },
@@ -78,6 +79,10 @@ test("не очищает сохранённую семью до заверше�
   const app = harness();
   assert.equal(app.family.clearCalls, 0);
   app.auth.loading = false;
+  app.auth.restoreFailed = true;
+  app.render();
+  assert.equal(app.family.clearCalls, 0);
+  app.auth.restoreFailed = false;
   app.render();
   assert.equal(app.family.clearCalls, 1);
   app.close();

@@ -15,6 +15,7 @@
       "bundleIdentifier": "com.lentik.app"
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#FFF8F0"
       },

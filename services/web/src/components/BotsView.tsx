@@ -12,7 +12,6 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   createBot,
@@ -26,20 +25,32 @@ import {
   type Chat,
   type Preset,
 } from "@/lib/api";
+import Modal from "@/components/Modal";
 import { API_BASE } from "@/lib/api-base";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { hasBit, PERM, usePermissions } from "@/lib/usePermissions";
 
 function CopyButton({ value, label = "Скопировать" }: { value: string; label?: string }) {
+  const { notify } = useConfirm();
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timeout);
+  }, [copied, value]);
   return (
     <button
       type="button"
       className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
-      onClick={() => {
-        void navigator.clipboard?.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
+      aria-live="polite"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+        } catch {
+          setCopied(false);
+          void notify({ title: "Не удалось скопировать", description: "Выделите токен и скопируйте вручную." });
+        }
       }}
     >
       {copied ? <Check className="w-3.5 h-3.5" strokeWidth={2.4} /> : <Copy className="w-3.5 h-3.5" strokeWidth={2.2} />}
@@ -61,6 +72,7 @@ export default function BotsView({ familyId }: { familyId: string }) {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [chats, setChats] = useState<Chat[]>([]);
   const [presetKey, setPresetKey] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -85,19 +97,21 @@ export default function BotsView({ familyId }: { familyId: string }) {
       setLoading(false);
       return;
     }
+    setLoadError("");
     setLoading(true);
     try {
       const [next, presetList, chatList] = await Promise.all([
         getBots(familyId),
-        getPresets(familyId).catch(() => [] as Preset[]),
-        getChats(familyId).catch(() => [] as Chat[]),
+        getPresets(familyId).catch(() => null),
+        getChats(familyId).catch(() => null),
       ]);
       setBots(next);
-      setPresets(presetList);
-      setChats(chatList);
+      if (!presetList || !chatList) setLoadError("Не удалось загрузить готовых ботов или список чатов.");
+      setPresets(presetList ?? []);
+      setChats(chatList ?? []);
       setSelectedId((prev) => (prev && next.some((b) => b.id === prev) ? prev : next[0]?.id ?? null));
-    } catch (e) {
-      console.error("getBots failed", e);
+    } catch {
+      setLoadError("Не удалось обновить список ботов.");
     } finally {
       setLoading(false);
     }
@@ -212,9 +226,9 @@ export default function BotsView({ familyId }: { familyId: string }) {
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col md:flex-row">
+    <div className="h-full min-h-0 flex flex-col md:flex-row overflow-auto [overflow-wrap:anywhere]">
       <aside
-        className="relative w-full md:shrink-0 md:w-72 border-b md:border-b-0 md:border-r p-3 md:p-4"
+        className="relative w-full shrink-0 max-h-[45%] md:max-h-full overflow-auto md:w-[min(42%,18rem)] border-b md:border-b-0 md:border-r p-3 md:p-4"
         style={{ borderColor: "var(--border-warm-dim)", background: "var(--bg-surface-subtle)" }}
       >
         <div className="flex items-center justify-between gap-2">
@@ -225,6 +239,7 @@ export default function BotsView({ familyId }: { familyId: string }) {
           <button
             type="button"
             className="ui-btn ui-btn-subtle !px-2.5 !py-1.5 inline-flex items-center gap-1.5 shrink-0"
+            aria-label="Создать бота" disabled={loading}
             onClick={() => setCreateOpen(true)}
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
@@ -232,6 +247,12 @@ export default function BotsView({ familyId }: { familyId: string }) {
           </button>
         </div>
 
+        {loadError && (
+          <div className="my-2 space-y-2 text-sm">
+            <p role="alert">{loadError}</p>
+            <button type="button" className="ui-btn ui-btn-subtle" onClick={() => void load()}>Повторить</button>
+          </div>
+        )}
         {presets.length > 0 && (
           <div className="mt-3 md:mt-4">
             <p className="text-[11px] uppercase tracking-[0.12em] text-ink-400 font-body flex items-center gap-1.5 mb-1.5">
@@ -242,8 +263,9 @@ export default function BotsView({ familyId }: { familyId: string }) {
                 <button
                   key={p.key}
                   type="button"
+                  disabled={loading || !!loadError}
                   onClick={() => setPresetKey(p.key)}
-                  className="w-full text-left rounded-xl border px-3 py-2.5 transition flex items-center gap-2.5 hover:translate-y-[-1px]"
+                  className="w-full text-left rounded-xl border px-3 py-2.5 transition flex items-center gap-2.5 hover:bg-[var(--bg-surface-strong)]"
                   style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
                 >
                   <span className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-base bg-[var(--bg-surface-subtle)]">
@@ -254,10 +276,8 @@ export default function BotsView({ familyId }: { familyId: string }) {
                     <span className="block text-xs text-ink-400 font-body truncate">{p.description}</span>
                   </span>
                   <span
-                    className="shrink-0 w-2 h-2 rounded-full"
-                    style={{ background: p.enabled ? "var(--success-fg-bold, #22c55e)" : "var(--border-glass-strong, #d4d4d4)" }}
-                    title={p.enabled ? "Включён" : "Выключен"}
-                  />
+                    className="shrink-0 text-xs text-[color:var(--text-secondary)]"
+                  >{p.enabled ? "Вкл." : "Выкл."}</span>
                 </button>
               ))}
             </div>
@@ -268,18 +288,8 @@ export default function BotsView({ familyId }: { familyId: string }) {
         )}
 
         <div className="mt-3 md:mt-4 space-y-1.5 max-h-[220px] md:max-h-none overflow-y-auto sidebar-scroll pr-1">
-          {loading ? (
-            <div className="text-sm text-ink-400 font-body px-1">Загрузка…</div>
-          ) : bots.length === 0 ? (
-            <div
-              className="rounded-2xl border p-4 text-sm text-ink-400 font-body"
-              style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}
-            >
-              <p>Ботов пока нет</p>
-              <button type="button" className="ui-btn ui-btn-subtle mt-3" onClick={() => setCreateOpen(true)}>
-                Создать бота
-              </button>
-            </div>
+          {loading && bots.length === 0 ? (
+            <div role="status" className="text-sm text-ink-400 font-body px-1">Загрузка…</div>
           ) : (
             bots.map((bot) => {
               const active = bot.id === selectedId;
@@ -289,20 +299,20 @@ export default function BotsView({ familyId }: { familyId: string }) {
                   type="button"
                   onClick={() => setSelectedId(bot.id)}
                   className={`w-full text-left rounded-xl border px-3 py-2.5 transition flex items-center gap-2.5 ${
-                    active ? "shadow-sm" : "hover:translate-y-[-1px]"
+                    active ? "shadow-sm" : "hover:bg-[var(--bg-surface-strong)]"
                   }`}
                   style={{
                     borderColor: active ? "var(--accent-border)" : "var(--border-glass)",
                     background: active ? "var(--accent-soft)" : "var(--bg-surface)",
                   }}
                 >
-                  <span className="w-8 h-8 shrink-0 rounded-lg grid place-items-center bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white">
+                  <span className="w-8 h-8 shrink-0 rounded-lg grid place-items-center bg-[var(--accent-soft)] text-[color:var(--text-secondary)]">
                     <BotIcon className="w-4 h-4" strokeWidth={2.1} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="text-sm font-semibold text-ink-800 truncate">{bot.display_name}</span>
-                      <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-[color:var(--accent-border)] bg-[var(--accent-soft)] text-[color:var(--warm-700)]">
+                      <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-[color:var(--accent-border)] bg-[var(--accent-soft)] text-[color:var(--text-primary)]">
                         Бот
                       </span>
                     </span>
@@ -315,14 +325,14 @@ export default function BotsView({ familyId }: { familyId: string }) {
         </div>
       </aside>
 
-      <section className="flex-1 min-h-0 min-w-0 overflow-y-auto sidebar-scroll">
-        {!selected ? (
+      <section className="flex-1 min-h-48 md:min-h-0 min-w-0 overflow-y-auto sidebar-scroll">
+        {!selected && (loading || loadError) ? null : !selected ? (
           <div className="h-full grid place-items-center px-6 text-center">
             <div>
               <BotIcon className="w-9 h-9 text-ink-300 mx-auto mb-3" strokeWidth={1.7} />
               <p className="text-base font-semibold text-ink-800">Создайте первого бота</p>
               <p className="text-sm text-ink-400 font-body mt-1">Получите токен и подключите свою автоматизацию.</p>
-              <button type="button" className="btn-primary mt-4 inline-flex items-center gap-2 px-4 py-2 text-sm rounded-xl" onClick={() => setCreateOpen(true)}>
+              <button type="button" className="ui-btn ui-btn-primary mt-4 inline-flex items-center gap-2 px-4 py-2 text-sm rounded-xl" onClick={() => setCreateOpen(true)}>
                 <Plus className="w-4 h-4" strokeWidth={2.2} /> Создать бота
               </button>
             </div>
@@ -330,13 +340,13 @@ export default function BotsView({ familyId }: { familyId: string }) {
         ) : (
           <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-5">
             <header className="flex items-start gap-3">
-              <span className="w-12 h-12 shrink-0 rounded-2xl grid place-items-center bg-gradient-to-br from-warm-300 via-warm-400 to-warm-500 text-white">
+              <span className="w-12 h-12 shrink-0 rounded-2xl grid place-items-center bg-[var(--accent-soft)] text-[color:var(--text-secondary)]">
                 <BotIcon className="w-6 h-6" strokeWidth={2} />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <h2 className="font-display text-xl text-ink-900 truncate">{selected.display_name}</h2>
-                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-[color:var(--accent-border)] bg-[var(--accent-soft)] text-[color:var(--warm-700)]">
+                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-[color:var(--accent-border)] bg-[var(--accent-soft)] text-[color:var(--text-primary)]">
                     Бот
                   </span>
                 </div>
@@ -359,20 +369,20 @@ export default function BotsView({ familyId }: { familyId: string }) {
                   className="rounded-xl border p-3"
                   style={{ borderColor: "var(--accent-border)", background: "var(--accent-soft)" }}
                 >
-                  <p className="text-[12px] text-[color:var(--warm-700)] font-body mb-2">
+                  <p className="text-[12px] text-[color:var(--text-primary)] font-body mb-2">
                     Новый токен — сохраните его сейчас, повторно мы его не покажем.
                   </p>
                   <code className="block text-[12.5px] font-mono text-ink-900 break-all bg-[var(--bg-surface)] border border-[color:var(--border-glass)] rounded-lg px-3 py-2">
                     {freshToken.token}
                   </code>
-                  <div className="flex items-center gap-2 mt-2">
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
                     <CopyButton value={freshToken.token} />
                     <button
                       type="button"
                       className="ui-btn ui-btn-subtle inline-flex items-center gap-1.5"
                       onClick={() => setFreshToken(null)}
                     >
-                      <Check className="w-3.5 h-3.5" strokeWidth={2.3} /> Я сохранил
+                      <Check className="w-3.5 h-3.5" strokeWidth={2.3} /> Токен сохранён
                     </button>
                   </div>
                 </div>
@@ -433,94 +443,68 @@ export default function BotsView({ familyId }: { familyId: string }) {
       )}
 
       {createOpen && (
-        <div
-          className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-          onClick={() => !creating && setCreateOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Создать бота"
-        >
-          <div
-            className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-5">
-              <h3 className="font-display text-xl text-ink-900">Новый бот</h3>
-              <button
-                type="button"
-                onClick={() => setCreateOpen(false)}
-                className="w-8 h-8 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-                disabled={creating}
-                aria-label="Закрыть"
-              >
-                <X className="w-4 h-4" strokeWidth={2.3} />
-              </button>
+        <Modal title="Создать бота" busy={creating} onClose={() => setCreateOpen(false)}>
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="bot-name" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                Имя
+              </label>
+              <input id="bot-name"
+                data-autofocus
+                className="input-field"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Например: Семейный помощник"
+                maxLength={64}
+              />
             </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                  Имя
-                </label>
-                <input
-                  autoFocus
-                  className="input-field"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Например: Семейный помощник"
-                  maxLength={64}
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                  Юзернейм
-                </label>
-                <input
-                  className="input-field"
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value.replace(/\s+/g, ""))}
-                  placeholder="helper"
-                  maxLength={64}
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-                  Описание <span className="text-ink-300 normal-case font-normal">(необязательно)</span>
-                </label>
-                <textarea
-                  className="input-field resize-none"
-                  rows={2}
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="Что делает бот"
-                  maxLength={500}
-                />
-              </div>
-
-              {createError && <p className="text-red-500 text-sm font-body">{createError}</p>}
+            <div>
+              <label htmlFor="bot-username" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                Имя пользователя
+              </label>
+              <input id="bot-username"
+                className="input-field"
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value.replace(/\s+/g, ""))}
+                placeholder="helper"
+                maxLength={64}
+              />
             </div>
-
-            <div className="flex gap-3 pt-5">
-              <button
-                type="button"
-                className="flex-1 btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
-                onClick={() => void handleCreate()}
-                disabled={creating || !newName.trim() || newUsername.trim().length < 2}
-              >
-                {creating ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
-                {creating ? "Создание…" : "Создать"}
-              </button>
-              <button
-                type="button"
-                className="flex-1 ui-btn ui-btn-subtle py-2.5"
-                onClick={() => setCreateOpen(false)}
-                disabled={creating}
-              >
-                Отмена
-              </button>
+            <div>
+              <label htmlFor="bot-description" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+                Описание <span className="text-ink-300 normal-case font-normal">(необязательно)</span>
+              </label>
+              <textarea id="bot-description"
+                className="input-field resize-none"
+                rows={2}
+                value={newDesc}
+                onChange={(e) => setNewDesc(e.target.value)}
+                placeholder="Что делает бот"
+                maxLength={500}
+              />
             </div>
+            {createError && <p role="alert" className="text-[color:var(--danger-fg-bold)] text-sm font-body">{createError}</p>}
           </div>
-        </div>
+          <div className="flex flex-wrap gap-3 pt-5">
+            <button
+              type="button"
+              className="flex-1 ui-btn ui-btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              onClick={() => void handleCreate()}
+              disabled={creating || !newName.trim() || newUsername.trim().length < 2}
+            >
+              {creating ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
+              {creating ? "Создание…" : "Создать"}
+            </button>
+            <button
+              type="button"
+              className="flex-1 ui-btn ui-btn-subtle py-2.5"
+              onClick={() => setCreateOpen(false)}
+              disabled={creating}
+            >
+              Отмена
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   );
@@ -545,6 +529,10 @@ function PresetConfigModal({
   const [enabled, setEnabled] = useState(preset.enabled);
   const [targetChatId, setTargetChatId] = useState<string | null>(preset.target_chat_id);
   const [hour, setHour] = useState(preset.hour);
+  const offset = Math.abs(preset.tz_offset_minutes);
+  const zone = preset.tz_offset_minutes === 180
+    ? "по Москве"
+    : `UTC${preset.tz_offset_minutes < 0 ? "−" : "+"}${Math.floor(offset / 60)}:${String(offset % 60).padStart(2, "0")}`;
   const [saving, setSaving] = useState(false);
 
   async function handleSave() {
@@ -565,110 +553,76 @@ function PresetConfigModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[80] bg-black/35 backdrop-blur-sm p-4 flex items-center justify-center"
-      onClick={() => !saving && onClose()}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Настройка: ${preset.title}`}
-    >
-      <div
-        className="w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto sidebar-scroll rounded-3xl border border-[color:var(--border-glass-strong)] bg-[color:var(--bg-elevated)] backdrop-blur-2xl p-6 shadow-[0_30px_90px_var(--scrim-4)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between mb-5 gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-11 h-11 shrink-0 rounded-2xl grid place-items-center text-xl bg-[var(--bg-surface-subtle)]">
-              {preset.emoji}
-            </span>
-            <div className="min-w-0">
-              <h3 className="font-display text-xl text-ink-900 truncate">{preset.title}</h3>
-              <p className="text-[13px] text-ink-400 font-body">{preset.description}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-ink-400 hover:text-ink-700 hover:bg-white/60 transition"
-            disabled={saving}
-            aria-label="Закрыть"
-          >
-            <X className="w-4 h-4" strokeWidth={2.3} />
-          </button>
-        </div>
-
-        <div className="space-y-4">
-          {/* Вкл/выкл */}
-          <label className="flex items-center justify-between gap-3 rounded-2xl border p-3.5 cursor-pointer"
-            style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}>
-            <span>
-              <span className="block text-sm font-semibold text-ink-800 font-body">Включить бота</span>
-              <span className="block text-xs text-ink-400 font-body mt-0.5">Будет работать автоматически</span>
-            </span>
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              className="w-5 h-5 accent-[color:var(--accent)]"
-            />
+    <Modal title={preset.title} busy={saving} onClose={onClose}>
+      <p className="mb-4 text-sm text-[color:var(--text-secondary)]">{preset.description}</p>
+      <div className="space-y-4">
+        {/* Вкл/выкл */}
+        <label className="flex items-center justify-between gap-3 rounded-2xl border p-3.5 cursor-pointer"
+          style={{ borderColor: "var(--border-glass)", background: "var(--bg-surface)" }}>
+          <span>
+            <span className="block text-sm font-semibold text-ink-800 font-body">Включить бота</span>
+            <span className="block text-xs text-ink-400 font-body mt-0.5">Будет работать автоматически</span>
+          </span>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="w-5 h-5 accent-[color:var(--accent)]"
+          />
+        </label>
+        {/* Целевой чат */}
+        <div>
+          <label htmlFor="bot-chat" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Чат для сообщений
           </label>
-
-          {/* Целевой чат */}
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Куда постить
-            </label>
-            <select
-              className="input-field"
-              value={targetChatId ?? ""}
-              onChange={(e) => setTargetChatId(e.target.value || null)}
-            >
-              <option value="">— выберите чат —</option>
-              {chats.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Час отправки */}
-          <div>
-            <label className="text-[11px] font-semibold text-ink-400 uppercase tracking-widest font-body mb-1.5 block">
-              Во сколько (час, МСК)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={23}
-              className="input-field"
-              value={hour}
-              onChange={(e) => setHour(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
-            />
-            <p className="text-[11px] text-ink-400 font-body mt-1.5">
-              Отправляется раз в день. На бесплатном хостинге возможна задержка, если сервис «спал».
-            </p>
-          </div>
+          <select id="bot-chat"
+            className="input-field"
+            value={targetChatId ?? ""}
+            onChange={(e) => setTargetChatId(e.target.value || null)}
+          >
+            <option value="">— выберите чат —</option>
+            {chats.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
         </div>
-
-        <div className="flex gap-3 pt-5">
-          <button
-            type="button"
-            className="flex-1 btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
-            onClick={() => void handleSave()}
-            disabled={saving}
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
-            {saving ? "Сохранение…" : "Сохранить"}
-          </button>
-          <button
-            type="button"
-            className="flex-1 ui-btn ui-btn-subtle py-2.5"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Отмена
-          </button>
+        {/* Час отправки */}
+        <div>
+          <label htmlFor="bot-hour" className="text-sm font-semibold text-ink-700 mb-1.5 block">
+            Час отправки {zone} (0–23)
+          </label>
+          <input id="bot-hour"
+            type="number"
+            min={0}
+            max={23}
+            className="input-field"
+            value={hour}
+            onChange={(e) => setHour(Math.max(0, Math.min(23, Number(e.target.value) || 0)))}
+          />
+          <p className="text-[11px] text-ink-400 font-body mt-1.5">
+            Бот отправляет сообщения раз в день. Время отправки может немного отличаться.
+          </p>
         </div>
       </div>
-    </div>
+      <div className="flex flex-wrap gap-3 pt-5">
+        <button
+          type="button"
+          className="flex-1 ui-btn ui-btn-primary py-2.5 text-sm rounded-xl inline-flex items-center justify-center gap-2 disabled:opacity-50"
+          onClick={() => void handleSave()}
+          disabled={saving}
+        >
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.2} /> : null}
+          {saving ? "Сохранение…" : "Сохранить"}
+        </button>
+        <button
+          type="button"
+          className="flex-1 ui-btn ui-btn-subtle py-2.5"
+          onClick={onClose}
+          disabled={saving}
+        >
+          Отмена
+        </button>
+      </div>
+    </Modal>
   );
 }

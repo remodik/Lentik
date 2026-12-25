@@ -45,11 +45,15 @@ export default function LoginPage() {
         setPin("");
         return;
       }
-      const families = await getMyFamilies();
+      // После успешного входа сбой загрузки семей не должен требовать PIN повторно.
+      const families = await getMyFamilies().catch(() => null);
+      if (!families) {
+        router.push("/app");
+        return;
+      }
       if (families.length === 0) {
         router.push("/onboarding");
       } else {
-        localStorage.setItem("familyId", families[0].family_id);
         router.push("/app");
       }
     } catch (err: unknown) {
@@ -66,35 +70,15 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-4 overflow-hidden">
-      <Blobs />
-
-      <div className="relative w-full max-w-sm animate-fade-up z-10">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-block group">
-            <div
-              className="inline-flex items-center justify-center w-14 h-14 rounded-[20px] mb-4 glossy"
-              style={{
-                background: "rgb(var(--ink-900))",
-                boxShadow:
-                  "0 12px 36px var(--scrim-4), inset 0 1px 0 var(--highlight-1)",
-              }}
-            >
-              <House className="w-5 h-5 text-cream-50" strokeWidth={2.1} />
-            </div>
-            <h1 className="font-display text-4xl text-ink-900 tracking-tight leading-none group-hover:text-ink-700 transition-colors">
-              Lentik
-            </h1>
-          </Link>
-          <p className="text-ink-600 mt-2 text-sm font-body">
-            семейный мессенджер
-          </p>
+    <main className="auth-page">
+      <div>
+        <div className="text-center">
+          <Link href="/" className="brand" aria-label="Lentik, на главную"><House aria-hidden />Lentik</Link>
         </div>
-
-        <div className="glass-page-card glossy p-5 sm:p-8">
-          <h2 className="font-display text-[1.625rem] text-ink-900 mb-1 leading-tight">
-            {challenge ? "Подтверди вход" : "Добро пожаловать"}
-          </h2>
+        <div className="glass-page-card p-5 sm:p-8">
+          <h1 className="font-display text-[1.625rem] text-ink-900 mb-1 leading-tight">
+            {challenge ? "Подтвердите вход" : "Вход в Lentik"}
+          </h1>
           <p className="text-ink-600 text-sm mb-7 font-body">
             {challenge ? "Введите код из приложения или резервный код" : "Введите логин и PIN-код"}
           </p>
@@ -111,14 +95,14 @@ export default function LoginPage() {
             ) : (
               <>
                 <div>
-                  <label htmlFor="username" className="field-label">Имя пользователя</label>
+                  <label htmlFor="username" className="field-label">Логин</label>
                   <input
                     type="text"
                     {...fieldProps("username")}
                     value={username}
                     readOnly={loading}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Введите логин"
+                    autoCapitalize="none" spellCheck={false}
                     className="glass-input mt-1.5"
                     autoFocus
                     autoComplete="username"
@@ -143,7 +127,7 @@ export default function LoginPage() {
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">
-                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   Входим…
                 </span>
               ) : (
@@ -166,7 +150,7 @@ export default function LoginPage() {
           </form>
         </div>
 
-        <p className="text-center mt-5 text-sm text-ink-600 font-body">
+        <p className="text-center mt-5 text-base text-ink-600 font-body">
           Нет аккаунта?{" "}
           <Link
             href="/register"
@@ -177,46 +161,6 @@ export default function LoginPage() {
         </p>
       </div>
 
-      <style jsx global>{`
-        .field-label {
-          display: block;
-          font-size: 1rem;
-          font-weight: 600;
-          color: var(--text-primary);
-          font-family: "DM Sans", sans-serif;
-        }
-      `}</style>
     </main>
-  );
-}
-
-function Blobs() {
-  return (
-    <div
-      className="absolute inset-0 overflow-hidden pointer-events-none"
-      aria-hidden
-    >
-      <div
-        className="absolute -top-48 -right-48 w-[560px] h-[560px] rounded-full opacity-55 blur-3xl"
-        style={{
-          background:
-            "radial-gradient(circle, rgb(var(--warm-200) / 0.85) 0%, rgb(var(--cream-300) / 0.45) 55%, transparent 100%)",
-        }}
-      />
-      <div
-        className="absolute -bottom-32 -left-32 w-[420px] h-[420px] rounded-full opacity-60 blur-3xl"
-        style={{
-          background:
-            "radial-gradient(circle, rgb(var(--warm-100) / 0.80) 0%, transparent 70%)",
-        }}
-      />
-      <div
-        className="absolute top-[32%] left-[58%] w-64 h-64 rounded-full opacity-35 blur-2xl"
-        style={{
-          background:
-            "radial-gradient(circle, rgb(var(--warm-400) / 0.55) 0%, transparent 70%)",
-        }}
-      />
-    </div>
   );
 }

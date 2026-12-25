@@ -1,16 +1,17 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { View, Text, Pressable, ActivityIndicator, useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { View, Text, Pressable, ScrollView, ActivityIndicator, useWindowDimensions } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
 
 import { usePushNavigation } from "./usePushNavigation";
 import { ChatDrafts } from "../context/chatDrafts";
+import { ActionButton, familyScreenStyles as ui } from "../components/FamilyScreenControls";
 import { useReducedMotion } from "../components/AccessibleModal";
 import { useAuth } from "../context/AuthContext";
 import { useFamily } from "../context/FamilyContext";
-import { colors, fontSize, radius } from "../theme";
+import { colors, fontSize, radius, spacing } from "../theme";
 import type {
   RootStackParamList,
   ChatStackParamList,
@@ -143,7 +144,7 @@ function MainTabs() {
 }
 
 export default function RootNavigator() {
-  const { user, loading } = useAuth();
+  const { user, loading, restoreFailed, retryRestore } = useAuth();
   const currentCall = React.useRef<string>();
   usePushNavigation(currentCall);
   const reduceMotion = useReducedMotion();
@@ -151,8 +152,22 @@ export default function RootNavigator() {
 
   // Сохранённая семья нужна при открытии пуша после холодного старта.
   useEffect(() => {
-    if (!loading && familyLoaded && !user && currentFamily) void clearFamily();
-  }, [loading, familyLoaded, user, currentFamily, clearFamily]);
+    if (!loading && !restoreFailed && familyLoaded && !user && currentFamily) void clearFamily();
+  }, [loading, restoreFailed, familyLoaded, user, currentFamily, clearFamily]);
+
+  if (restoreFailed) {
+    return (
+      <SafeAreaView style={ui.safe}>
+        <ScrollView contentContainerStyle={{
+          flexGrow: 1, justifyContent: "center", gap: spacing.md, padding: spacing.lg,
+        }}>
+          <Text accessibilityRole="alert" style={ui.title}>Не удалось проверить вход</Text>
+          <Text style={ui.text}>Проверьте подключение к интернету и попробуйте ещё раз.</Text>
+          <ActionButton label={loading ? "Проверяем…" : "Повторить"} disabled={loading} onPress={retryRestore} />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   if (loading || !familyLoaded) {
     return (
@@ -164,7 +179,7 @@ export default function RootNavigator() {
           backgroundColor: colors.background,
         }}
       >
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator accessibilityLabel="Проверяем вход" size="large" color={colors.primary} />
       </View>
     );
   }

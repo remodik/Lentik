@@ -6,8 +6,8 @@ import { ConfirmProvider } from "@/components/ConfirmDialog";
 import { Analytics } from "@vercel/analytics/next";
 
 export const metadata: Metadata = {
-    title: "Lentik — Семейный альбом",
-    description: "Закрытое семейное пространство: фото и видео только для своих",
+    title: "Lentik — семейный мессенджер",
+    description: "Чаты, звонки, альбом и общие планы для семьи",
     manifest: "/manifest.json",
     appleWebApp: {
         capable: true,

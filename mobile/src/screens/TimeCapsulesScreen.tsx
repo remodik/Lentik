@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Animated, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Alert, Animated, Easing, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
@@ -17,7 +17,7 @@ import { useReducedMotion } from "../components/AccessibleModal";
 import AttachmentView from "../components/AttachmentView";
 import FamilyResourceStatus from "../components/FamilyResourceStatus";
 import VoiceRecorder from "../components/VoiceRecorder";
-import { colors, spacing } from "../theme";
+import { colors, motion, spacing } from "../theme";
 
 type Capsule = {
   id: string; created_by: string | null; title: string; unlock_at: string; opened: boolean;
@@ -98,11 +98,12 @@ function NewCapsule({ path, close, reload }: { path: string; close: () => void; 
 
 function OpenedEntries({ capsule, animate }: { capsule: Detail; animate: boolean }) {
   const reduced = useReducedMotion();
-  const scale = useRef(new Animated.Value(1)).current;
+  const [scale] = useState(() => new Animated.Value(animate && !reduced ? 0.88 : 1));
   useEffect(() => {
     if (!animate || reduced) return;
-    scale.setValue(0.65);
-    const animation = Animated.spring(scale, { toValue: 1, useNativeDriver: true });
+    const animation = Animated.timing(scale, {
+      toValue: 1, duration: motion.reveal, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+    });
     animation.start();
     return () => { animation.stop(); scale.setValue(1); };
   }, [animate, reduced, scale]);

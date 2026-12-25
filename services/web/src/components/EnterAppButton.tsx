@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { getMe } from "@/lib/api";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { getMe, type ApiError } from "@/lib/api";
 
 /**
  * CTA «Войти» для лендинга. Cookie httpOnly из JS не прочитать, поэтому
@@ -16,6 +17,7 @@ export default function EnterAppButton({
   className?: string;
   children?: React.ReactNode;
 }) {
+  const { notify } = useConfirm();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
 
@@ -24,8 +26,21 @@ export default function EnterAppButton({
     try {
       await getMe();
       router.push("/app");
-    } catch {
-      router.push("/login");
+    } catch (error) {
+      const status = (error as ApiError).status;
+      if (status === 403) {
+        router.push("/login?reason=banned");
+        return;
+      }
+      if (status === 401) {
+        router.push("/login");
+        return;
+      }
+      setLoading(false);
+      void notify({
+        title: "Не удалось открыть Lentik",
+        description: "Проверьте подключение и повторите попытку.",
+      });
     }
   }
 
@@ -34,16 +49,13 @@ export default function EnterAppButton({
       type="button"
       onClick={handleClick}
       disabled={loading}
-      className={className}
+      aria-busy={loading}
+      className={`relative ${className ?? ""}`}
       data-testid="enter-app-btn"
     >
-      {loading ? (
-        <span className="inline-flex items-center justify-center gap-2">
-          <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-          Открываем…
-        </span>
-      ) : (
-        children ?? "Войти"
+      <span className={loading ? "opacity-0" : undefined}>{children ?? "Войти"}</span>
+      {loading && (
+        <span aria-hidden className="absolute w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
       )}
     </button>
   );

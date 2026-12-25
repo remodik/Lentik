@@ -74,7 +74,7 @@ const panelClass = [
   "w-64 max-w-[calc(100vw-var(--space-8))] max-h-[calc(100dvh-var(--space-8))]",
   "overflow-y-auto overscroll-contain sidebar-scroll rounded-[var(--radius-lg)]",
   "border border-[color:var(--border-glass-strong)] bg-[var(--bg-page)] bg-[image:linear-gradient(var(--bg-elevated),var(--bg-elevated))]",
-  "backdrop-blur-2xl p-[var(--space-4)] shadow-[var(--shadow-float)]",
+  "p-[var(--space-4)] shadow-[var(--shadow-float)]",
 ].join(" ");
 const rowClass = [
   "w-full flex items-center min-h-11 gap-[var(--space-5)] px-[var(--space-6)] py-[var(--space-4)]",
@@ -185,10 +185,18 @@ function MenuPanel({ x, y, entries, onClose }: MenuProps) {
     setClosing(true);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!closing) return;
-    const timer = setTimeout(onClose, 120);
-    return () => clearTimeout(timer);
+    const transitions = ref.current?.getAnimations() ?? [];
+    if (!transitions.length) {
+      onClose();
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (!cancelled) onClose();
+    });
+    return () => { cancelled = true; };
   }, [closing, onClose]);
 
   const cancelSubClose = useCallback(() => {
@@ -363,11 +371,12 @@ function MenuPanel({ x, y, entries, onClose }: MenuProps) {
   return createPortal(
     <div
       ref={ref}
+      inert={closing}
       className={`fixed z-[600] ${closing ? "context-menu-closing pointer-events-none" : "context-menu-enter"}`}
       style={{ left: placement.left, top: placement.top }}
       onKeyDown={onKeyDown}
     >
-      <div ref={mainRef} role="menu" tabIndex={-1} hidden={inside && !!submenu} className={panelClass}>
+      <div ref={mainRef} role="menu" aria-label="Действия" tabIndex={-1} hidden={inside && !!submenu} className={panelClass}>
         {entries.map((entry, i) => {
           if (entry.type !== "submenu") return renderLeaf(entry, `leaf-${i}`);
           const Icon = entry.icon;

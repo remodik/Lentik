@@ -536,6 +536,7 @@ function RoleDetail({
         />
         <input
           value={name}
+          aria-label="Название роли"
           disabled={isLocked || isSystem}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => {
@@ -582,7 +583,7 @@ function RoleDetail({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto sidebar-scroll pr-2 -mr-2 space-y-5">
+      <div tabIndex={0} role="region" aria-label="Права роли" className="flex-1 overflow-y-auto sidebar-scroll pr-2 -mr-2 space-y-5">
         {catalog?.groups.map((group) => (
           <section key={group.name}>
             <h5 className="text-[11px] uppercase tracking-[0.16em] text-ink-400 font-body mb-2">

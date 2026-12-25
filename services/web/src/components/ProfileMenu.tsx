@@ -1,5 +1,7 @@
 "use client";
 
+import AvatarImage from "@/components/AvatarImage";
+
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Crown, LogOut, Settings } from "lucide-react";
 import { type Me } from "@/lib/api";
@@ -28,6 +30,11 @@ export default function ProfileMenu({
     offlineLabel: "Не в сети",
   });
 
+  function closeMenu() {
+    setOpen(false);
+    ref.current?.querySelector<HTMLButtonElement>(".profile-trigger")?.focus();
+  }
+
   useEffect(() => {
     if (!open) return;
 
@@ -37,26 +44,31 @@ export default function ProfileMenu({
       }
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
+    ref.current?.querySelector<HTMLButtonElement>(".profile-row")?.focus();
 
     document.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 
   return (
     <>
-      <div className="profile-menu" ref={ref}>
+      <div className="profile-menu" ref={ref}
+        onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        }}
+        onKeyDown={event => {
+          if (open && event.key === "Escape") {
+            event.stopPropagation();
+            closeMenu();
+          }
+        }}>
         <button
           onClick={() => setOpen((v) => !v)}
           className={`profile-trigger ${open ? "is-open" : ""}`}
           aria-expanded={open}
-          aria-haspopup="menu"
+          aria-controls={open ? "profile-actions" : undefined}
           type="button"
         >
           <Avatar me={me} size={36} ring={open} />
@@ -76,12 +88,13 @@ export default function ProfileMenu({
           />
         </button>
 
-        {open && <div className="profile-backdrop" aria-hidden />}
+        {open && <div className="profile-backdrop" aria-hidden onClick={closeMenu} />}
 
         {open && (
           <div
             className="profile-popover glass-dropdown glossy"
-            role="menu"
+            role="group"
+            id="profile-actions"
             aria-label="Меню профиля"
           >
             <div className="profile-popover__head">
@@ -101,8 +114,7 @@ export default function ProfileMenu({
                 icon={<Settings className="w-4 h-4" strokeWidth={2.1} />}
                 label="Настройки профиля"
                 onClick={() => {
-                  setOpen(false);
-                  ref.current?.querySelector("button")?.focus();
+                  closeMenu();
                   setSettings(true);
                 }}
               />
@@ -116,7 +128,7 @@ export default function ProfileMenu({
                 label="Выйти"
                 danger
                 onClick={() => {
-                  setOpen(false);
+                  closeMenu();
                   onLogout();
                 }}
               />
@@ -137,7 +149,6 @@ export default function ProfileMenu({
 }
 
 function Avatar({ me, size, ring }: { me: Me; size: number; ring?: boolean }) {
-  const initial = me.display_name[0]?.toUpperCase() ?? "?";
 
   return (
     <div
@@ -145,15 +156,7 @@ function Avatar({ me, size, ring }: { me: Me; size: number; ring?: boolean }) {
       style={{ width: `${size}px`, height: `${size}px` }}
       aria-hidden
     >
-      {me.avatar_url ? (
-        <img
-          src={me.avatar_url}
-          alt=""
-          className="w-full h-full object-cover"
-        />
-      ) : (
-        initial
-      )}
+      <AvatarImage url={me.avatar_url} name={me.display_name} />
     </div>
   );
 }
@@ -174,7 +177,6 @@ function MenuRow({
       onClick={onClick}
       className={`profile-row ${danger ? "danger" : ""}`}
       type="button"
-      role="menuitem"
     >
       <span className={`profile-row__ic ${danger ? "danger" : ""}`} aria-hidden>
         {icon}

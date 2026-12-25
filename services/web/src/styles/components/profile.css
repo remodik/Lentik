@@ -125,15 +125,15 @@
 }          .profile-menu {
     padding: 0.25rem 0.75rem 0.92rem;
 }          .profile-trigger {
-    border-radius: 1rem;
-    background: var(--highlight-5);
-    border: 1px solid var(--highlight-5);
-    backdrop-filter: var(--blur-extra-018);
-    -webkit-backdrop-filter: var(--blur-extra-018);
-}          .profile-trigger:hover {
-    background: var(--highlight-5);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-glass);
+}
+.profile-trigger:hover {
+    background: var(--bg-elevated);
     border-color: var(--border-glass-strong);
-}          .profile-popover {
+}
+.profile-popover {
     border-radius: 1.35rem;
     background: var(--bg-surface-strong);
     border: 1px solid var(--border-glass-strong);

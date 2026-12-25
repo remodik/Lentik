@@ -2,9 +2,7 @@
 
 :root {
   /* ─── Legacy RGB Palette Tokens (consumed by component CSS) ─── */
-  /* cream-50 потеплён: был 253 250 245 (почти белый) — отчего весь UI читался
-     белёсым. Заметно желтее → насыщенный крем на сайдбаре/топбаре/haze. */
-  --cream-50: 250 242 224;
+  --cream-50: 248 244 236;
   --cream-100: 249 242 231;
   --cream-200: 240 228 204;
   --cream-300: 232 213 184;
@@ -30,24 +28,23 @@
   --ink-900: 28 23 20;
 
   /* ─── Background ─── */
-  --bg-page:              #ecdcc4;
-  /* Декоративный фоновый «wash» страницы (body). Вынесен в токен, чтобы темы
-     могли его переопределить или отключить (`none`) — иначе тёплые радиалы
-     протекают на другие темы (на светлых читаются как белёсый градиент). */
-  --bg-page-gradient:
-      radial-gradient(ellipse at 12% 55%, var(--surface-warm-strong) 0%, transparent 58%),
-      radial-gradient(ellipse at 88% 12%, var(--surface-tan-soft) 0%, transparent 52%),
-      radial-gradient(ellipse at 62% 88%, rgb(var(--warm-100) / 0.45) 0%, transparent 50%),
-      radial-gradient(ellipse at 42% 28%, var(--accent-soft-light) 0%, transparent 38%);
-  /* Поверхности подкрашены в тёплый насыщенный крем (раньше — чистый белый
-     rgba(255…), отчего панели выглядели почти белыми). Альфа сохранена —
-     стекло осталось. */
-  --bg-surface:           rgba(250, 242, 226, 0.66);
-  --bg-surface-strong:    rgba(250, 242, 226, 0.82);
-  --bg-surface-subtle:    rgba(250, 242, 226, 0.48);
-  --bg-sidebar:           rgba(247, 238, 221, 0.82);
-  --bg-topbar:            rgba(247, 238, 221, 0.68);
-  --bg-elevated:          rgba(251, 244, 231, 0.92);
+  --bg-page:              #f8f4ec;
+  --bg-page-gradient:     none;
+  --bg-surface:           #fffdf9;
+  --bg-surface-strong:    #fffcf6;
+  --bg-surface-subtle:    #f6f0e7;
+  --bg-sidebar:           #f3eadc;
+  --bg-topbar:            #fffcf6;
+  --bg-elevated:          #fffefa;
+  --control-border:       color-mix(in srgb, var(--text-primary) 52%, var(--bg-page));
+  --separator:            color-mix(in srgb, var(--text-primary) 13%, transparent);
+  --event-blue:           #2860a2;
+  --event-red:            #b52739;
+  --event-green:          #217044;
+  --event-yellow:         #a27704;
+  --event-purple:         #734399;
+  --event-orange:         #b65111;
+  --event-birthday:       #ac376b;
   --bg-overlay:           rgba(28, 23, 20, 0.32);
 
   /* ─── Border ─── */
@@ -58,7 +55,7 @@
   --border-warm-dim:      rgba(240, 228, 204, 0.35);
 
   /* Акцент с контрастным текстом на основных кнопках. */
-  --accent:               #8f6040;
+  --accent:               #895334;
   --accent-hover:         #73462a;
   --accent-soft:          rgba(176, 125, 82, 0.18);
   --accent-medium:        rgba(176, 125, 82, 0.22);
@@ -72,6 +69,7 @@
   --text-muted:           #675141;
   --text-faint:           #604b3e;
   --text-on-photo:        #fff;
+  --media-overlay:        rgb(12 10 9 / 0.9);
   --text-on-dark:         #fdfaf5;
   --text-on-dark-dim:     rgba(253, 250, 245, 0.70);
 
@@ -105,8 +103,8 @@
   --radius-3xl:  2rem;
 
   /* ─── Typography ─── */
-  --font-display: 'Playfair Display', Georgia, serif;
-  --font-body:    'DM Sans', sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+  --font-body:    system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   /* ─── Shadows ───
    * Default to dark ink shadows; themes override per-theme where needed
@@ -128,9 +126,10 @@
   --ease-out-expo:  cubic-bezier(0.16, 1, 0.3, 1);
   --ease-smooth:    cubic-bezier(0.4, 0, 0.2, 1);
   --dur-fast:   120ms;
+  --dur-short:  160ms;
   --dur-normal: 220ms;
   --dur-slow:   340ms;
-  --dur-enter:  480ms;
+  --dur-enter:  280ms;
 
   /* ─── Focus ─── */
   --focus-ring: 0 0 0 2px rgba(176, 125, 82, 0.42), 0 0 6px 3px rgba(176, 125, 82, 0.16);
@@ -175,7 +174,7 @@
   --success-bg-soft:      rgba(74, 222, 128, 0.16);
   --success-border:       rgba(34, 197, 94, 0.40);
   --success-fg:           #4ade80;
-  --success-fg-bold:      #16a34a;  /* тёмно-зелёный — контраст на светлом */
+  --success-fg-bold:      #206641;  /* тёмно-зелёный — контраст на светлом */
   --success-solid:        rgba(34, 197, 94, 0.90);
 
   --info-bg-soft:         rgba(219, 234, 254, 0.75);

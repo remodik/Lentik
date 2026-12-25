@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useExit } from "@/lib/useExit";
 import { focusDialog } from "@/lib/focusDialog";
 import { createPortal } from "react-dom";
 import { AlertTriangle, Info } from "lucide-react";
@@ -57,49 +58,45 @@ export function useConfirm() {
   return ctx;
 }
 
-const DIALOG_CLOSE_ANIM_MS = 170;
-
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
-  const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [closing, setClosing] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const pending = useRef<DialogState | null>(null);
+  const [active, setActive] = useState<DialogState | null>(null);
+  const dialog = useExit(active, panel);
+  const closing = !active;
 
-  useEffect(() => {
-    setMounted(true);
-    return () => {
-      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    };
+  const settle = useCallback((result: boolean) => {
+    const current = pending.current;
+    pending.current = null;
+    if (current?.kind === "confirm") current.resolve(result);
+    else current?.resolve();
   }, []);
 
-  const close = useCallback((result: boolean) => {
-    if (!dialog || closeTimerRef.current !== null) return;
-    setClosing(true);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null;
-      setDialog(null);
-      setClosing(false);
-      if (dialog.kind === "confirm") dialog.resolve(result);
-      else dialog.resolve();
-    }, reduced ? 0 : DIALOG_CLOSE_ANIM_MS);
-  }, [dialog]);
+  useEffect(() => () => settle(false), [settle]);
+
+  const close = (result: boolean) => {
+    if (active !== pending.current) return;
+    setActive(null);
+    settle(result);
+  };
+
+  const show = useCallback((next: DialogState) => {
+    // Новое подтверждение никогда не означает согласие с предыдущим.
+    settle(false);
+    pending.current = next;
+    setActive(next);
+  }, [settle]);
 
   const confirm = useCallback(
     (options: ConfirmOptions) =>
-      new Promise<boolean>((resolve) => {
-        setDialog({ kind: "confirm", options, resolve });
-      }),
-    [],
+      new Promise<boolean>((resolve) => show({ kind: "confirm", options, resolve })),
+    [show],
   );
 
   const notify = useCallback(
     (options: NotifyOptions) =>
-      new Promise<void>((resolve) => {
-        setDialog({ kind: "notify", options, resolve });
-      }),
-    [],
+      new Promise<void>((resolve) => show({ kind: "notify", options, resolve })),
+    [show],
   );
 
   const value = useMemo<ConfirmContextValue>(
@@ -124,7 +121,9 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
-        ref={focusDialog}
+        aria-describedby={dialog.options.description != null ? "confirm-description" : undefined}
+        inert={closing}
+        ref={closing ? undefined : focusDialog}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
@@ -132,13 +131,14 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             close(false);
           }
         }}
-        onMouseDown={(e) => {
+        onClick={(e) => {
           if (e.target === e.currentTarget) close(false);
         }}
       >
         <div
+          ref={panel}
           className={`lentik-dialog-anim ${closing ? "is-closing" : ""} glass-modal-panel w-full max-w-sm max-h-[90dvh] overflow-y-auto p-5`}
-          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-start gap-3">
             <span
@@ -163,7 +163,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                 {dialog.options.title}
               </h3>
               {dialog.options.description !== undefined && dialog.options.description !== null && (
-                <div className="text-sm text-ink-500 font-body mt-1.5 leading-relaxed">
+                <div id="confirm-description" className="text-sm text-ink-500 font-body mt-1.5 leading-relaxed">
                   {dialog.options.description}
                 </div>
               )}
@@ -196,7 +196,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   return (
     <ConfirmContext.Provider value={value}>
       {children}
-      {mounted && dialog ? createPortal(renderDialog(), document.body) : null}
+      {dialog ? createPortal(renderDialog(), document.body) : null}
     </ConfirmContext.Provider>
   );
 }

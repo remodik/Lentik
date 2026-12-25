@@ -11,6 +11,7 @@ const warm = {
   textMuted: "#735948",
   border: "#E8D5C0",
   inputBg: "#FDF4EC",
+  inputBorder: "#937762",
   error: "#C0392B",
   success: "#186C3D",
   white: "#FFFFFF",
@@ -41,6 +42,11 @@ export const spacing = {
   "2xl": 48,
 } as const;
 
+// Переходами экранов и диалогов управляют системные механизмы.
+export const motion = {
+  reveal: 220,
+} as const;
+
 export const radius = {
   sm: 8,
   md: 12,
@@ -62,7 +68,7 @@ const dark = {
   ...warm, background: "#211D1A", surface: "#302925", surfaceWarm: "#4D372A",
   primary: "#FFBD8F", primaryLight: "#6F5442", primaryDark: "#FFD1AC", onPrimary: "#28190F",
   text: "#FFF7EE", textSecondary: "#E6CFBF", textMuted: "#D4B9A6",
-  border: "#806B5D", inputBg: "#241E1A", error: "#FFABA0", success: "#86DCA6",
+  border: "#806B5D", inputBg: "#241E1A", inputBorder: "#AB9383", error: "#FFABA0", success: "#86DCA6",
   online: "#86DCA6", offline: "#AD9F98", bubbleMine: "#FFBD8F", bubbleTheirs: "#463B33",
 };
 
@@ -75,14 +81,14 @@ const palettes: Record<ThemeId, typeof warm> = {
   },
   sakura: {
     ...warm, background: "#FFF5FA", surfaceWarm: "#FDE3EF", primary: "#993563", primaryDark: "#873157",
-    primaryLight: "#F4CDDE", inputBg: "#FFF8FA", text: "#371928", textSecondary: "#734557",
+    primaryLight: "#F4CDDE", inputBg: "#FFF8FA", inputBorder: "#A26382", text: "#371928", textSecondary: "#734557",
     border: "#E3C6D1", bubbleMine: "#973760", bubbleTheirs: "#FAE1EC",
   },
   cyberpunk: {
     ...dark, background: "#101421", surface: "#1C2135", surfaceWarm: "#25394C",
     primary: "#61F1D4", primaryDark: "#86FBE4", primaryLight: "#45778A", onPrimary: "#08171E",
     text: "#FAF9FF", textSecondary: "#D9D9F3", textMuted: "#BEC8E7", border: "#586181",
-    inputBg: "#141C2D", bubbleMine: "#61F1D4", bubbleTheirs: "#303450",
+    inputBg: "#141C2D", inputBorder: "#8292BB", bubbleMine: "#61F1D4", bubbleTheirs: "#303450",
   },
 };
 

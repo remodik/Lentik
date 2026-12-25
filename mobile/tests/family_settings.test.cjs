@@ -194,19 +194,20 @@ test("Резервные коды видны после подтверждени
   assert.equal(codes().length, 0);
 });
 
-test("Регистрация по приглашению выдаёт логин, сохраняет сессию и открывает семью", async t => {
+async function registerWithInvite(t, offline) {
   const calls = [];
   const saved = [];
   const token = "new_member_demo_123";
   const client = {
     post: async (...args) => {
       calls.push(args);
-      return { data: { family_id: "B", access_token: "session" } };
+      return { data: { user_id: "m", family_id: "B", access_token: "session" } };
     },
   };
   const h = harness(t, client);
   const api = load("api/auth.ts", { "./client": client, "./authFields": h.modules["../api/authFields"] });
   const auth = load("context/AuthContext.tsx", {
+    axios: require("axios"),
     react: React,
     "expo-secure-store": {
       getItemAsync: async () => null,
@@ -217,20 +218,25 @@ test("Регистрация по приглашению выдаёт логин
     "../api/auth": api,
     "../push": { startPushRegistration() {} },
   });
-  let selected;
+  let selected, releaseFamilies, session;
+  function Session() {
+    session = auth.useAuth();
+    return React.createElement(Register);
+  }
   const { default: Register } = load("screens/RegisterScreen.tsx", {
     ...h.modules,
     "react-native": { ...h.modules["react-native"], KeyboardAvoidingView: "Keyboard", Platform: { OS: "android" } },
-    "../api/me": { getMyFamilies: async () => ({ data: [{ family_id: "B" }] }) },
+    "../api/me": { getMyFamilies: () => new Promise((resolve, reject) => {
+      releaseFamilies = () => offline ? reject(Error("Offline")) : resolve({ data: [{ family_id: "A" }, { family_id: "B" }] });
+    }) },
     "../context/FamilyContext": { useFamily: () => ({ selectFamily: async value => { selected = value; } }) },
     "../context/AuthContext": auth,
+    "../components/AuthForm": { authForm: {}, useStepBack() {} },
   });
-  await h.mount(auth.AuthProvider, { children: React.createElement(Register) });
-  const press = async label => {
-    const button = h.root().findAllByType("Button").find(button =>
-      button.findAllByType("Text").some(node => node.children.join("") === label));
-    await act(async () => { await button.props.onPress(); });
-  };
+  await h.mount(auth.AuthProvider, { children: React.createElement(Session) });
+  const button = label => h.root().findAllByType("Button").find(button =>
+    button.findAllByType("Text").some(node => node.children.join("") === label));
+  const press = label => act(async () => button(label).props.onPress());
   await press("У меня есть приглашение");
   h.input("Ссылка или код приглашения", "https://web.example/onboarding?token=" + token);
   h.input("Ваше имя", "Анна");
@@ -238,11 +244,33 @@ test("Регистрация по приглашению выдаёт логин
   await press("Далее");
   h.input("Новый PIN-код, от четырёх до восьми цифр", "0123");
   h.input("Повторите PIN-код", "0123");
-  await press("Создать аккаунт и вступить");
+  let registration;
+  await act(async () => { registration = button("Создать аккаунт и вступить").props.onPress(); });
+  assert.equal(button("Создаём…").props.disabled, true);
+  assert.equal(selected, undefined);
+  assert.equal(session.user, null);
+  await act(async () => {
+    releaseFamilies();
+    await registration;
+  });
+  assert.equal(session.user.id, "m");
+  assert.equal(session.restoreFailed, false);
   assert.deepEqual(calls, [["/auth/invite", { token, display_name: "Анна", pin: "0123", birthday: "1960-05-03" }]]);
   assert.deepEqual(saved, [["token", "session"]]);
   assert.match(h.alerts[0][1], /family_member/);
+  return { selected, alerts: h.alerts };
+}
+
+test("Регистрация по приглашению выдаёт логин, сохраняет сессию и открывает семью", async t => {
+  const { selected } = await registerWithInvite(t, false);
   assert.equal(selected.family_id, "B");
+});
+
+test("Ошибка получения семей после регистрации не отменяет вход и не повторяет приглашение", async t => {
+  const { selected, alerts } = await registerWithInvite(t, true);
+  assert.equal(selected, undefined);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0][1], /Выберите семью/);
 });
 
 test("Настройки семьи скрывают управление от участника, владелец подтверждает удаление по имени", async t => {

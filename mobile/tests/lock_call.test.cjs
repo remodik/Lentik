@@ -7,12 +7,6 @@ const { randomUUID } = require("node:crypto");
 const load = require("./load-source.cjs");
 
 function harness(t, opts = {}) {
-  const invite = {
-    type: "incoming_call", familyId: randomUUID(), callId: randomUUID(), userId: randomUUID(),
-    expiresAt: Date.now() + 45000, chatId: randomUUID(), callerId: randomUUID(),
-    callerName: "Елена", chatName: "Семья",
-  };
-  const path = "/families/" + invite.familyId + "/calls/" + invite.callId;
   const events = [];
   let listener, onConnectionChange;
   const timers = [];
@@ -75,6 +69,13 @@ function harness(t, opts = {}) {
     "./CallTimer": load("calls/CallTimer.tsx", { react: React, "react-native": native, "../theme": theme }),
     "./useTalk": load("calls/useTalk.ts", { react: React, "react-native": native }),
   });
+  // Время загрузки и компиляции модулей не входит в 45 секунд на ответ.
+  const invite = {
+    type: "incoming_call", familyId: randomUUID(), callId: randomUUID(), userId: randomUUID(),
+    expiresAt: Date.now() + 45000, chatId: randomUUID(), callerId: randomUUID(),
+    callerName: "Елена", chatName: "Семья",
+  };
+  const path = "/families/" + invite.familyId + "/calls/" + invite.callId;
   const room = {
     call_id: invite.callId, chat_id: invite.chatId, chat_name: invite.chatName,
     participants: [{ user_id: invite.callerId }], started_at: 1,

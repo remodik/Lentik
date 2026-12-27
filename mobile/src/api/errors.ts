@@ -30,11 +30,27 @@ const legacyMessages = new Map([
   ["Transfer ownership before leaving", "Сначала передайте права владельца другому участнику."],
 ]);
 
+// Retry-After приходит в секундах или в виде HTTP-даты.
+export function retryAfterSeconds(err: unknown, now = Date.now()): number | null {
+  if (!axios.isAxiosError(err) || err.response?.status !== 429) return null;
+  const headers = err.response.headers;
+  const value = String(headers?.["retry-after"] ?? headers?.["Retry-After"] ?? "").trim();
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds * 1000) ? Math.max(1, seconds) : null;
+  }
+  if (!value.endsWith(" GMT")) return null;
+  const date = Date.parse(value);
+  if (!Number.isFinite(date)) return null;
+  const serverTime = Date.parse(String(headers?.date ?? headers?.Date ?? ""));
+  return Math.max(1, Math.ceil((date - (Number.isFinite(serverTime) ? serverTime : now)) / 1000));
+}
+
 export function apiErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {
     if (!err.response) {
       return err.code === "ECONNABORTED" || err.code === "ETIMEDOUT"
-        ? "Сервер долго не отвечает. Проверьте подключение к интернету."
+        ? "Сервер не успел ответить. Попробуйте ещё раз через минуту."
         : "Нет связи с сервером. Проверьте подключение к интернету.";
     }
     const { status, data } = err.response;

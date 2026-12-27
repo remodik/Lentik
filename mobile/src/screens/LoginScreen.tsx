@@ -8,6 +8,7 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
@@ -15,7 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { authForm as form, useStepBack } from "../components/AuthForm";
 import { useAuth } from "../context/AuthContext";
-import { apiErrorMessage } from "../api/errors";
+import { apiErrorMessage, retryAfterSeconds } from "../api/errors";
 import { themedStyles, colors, fontSize, spacing } from "../theme";
 import { isValidPin } from "../api/authFields";
 import type { RootStackParamList } from "../navigation/types";
@@ -29,9 +30,38 @@ export default function LoginScreen({ navigation }: Props) {
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const [wait, setWait] = useState<{ until: number; estimated: boolean } | null>(null);
+  const [now, setNow] = useState(Date.now);
   const submitting = useRef(false);
   const pinInput = useRef<TextInput>(null);
-  const submitDisabled = loading || (challengeToken !== null && !code.trim());
+  const seconds = wait ? Math.max(0, Math.ceil((wait.until - now) / 1000)) : 0;
+  const countdown = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, "0")).join(":");
+  const submitDisabled = loading || seconds > 0 || (challengeToken !== null && !code.trim());
+
+  React.useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(timer);
+  }, [loading]);
+
+  React.useEffect(() => {
+    if (!wait) return;
+    // После возврата из фона пересчитываем остаток по времени окончания.
+    const tick = () => {
+      const current = Date.now();
+      if (current >= wait.until) setWait(null);
+      else setNow(current);
+    };
+    const timer = setInterval(tick, 1000);
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") tick();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [wait]);
 
   const backToPin = React.useCallback(() => {
     setCode("");
@@ -40,7 +70,7 @@ export default function LoginScreen({ navigation }: Props) {
   useStepBack(!!challengeToken, loading, backToPin);
 
   const handleSubmit = async () => {
-    if (submitting.current) return;
+    if (submitting.current || submitDisabled) return;
 
     if (challengeToken) {
       if (!code.trim()) return;
@@ -56,6 +86,7 @@ export default function LoginScreen({ navigation }: Props) {
     }
 
     submitting.current = true;
+    setSlow(false);
     setLoading(true);
     try {
       if (challengeToken) {
@@ -73,6 +104,13 @@ export default function LoginScreen({ navigation }: Props) {
         if (status === 410) backToPin();
       } else {
         setPin("");
+      }
+      if (status === 429) {
+        const start = Date.now();
+        const delay = retryAfterSeconds(err, start);
+        setNow(start);
+        setWait({ until: start + (delay ?? 60) * 1000, estimated: delay === null });
+        return;
       }
       let message = apiErrorMessage(err, "Не удалось войти. Попробуйте ещё раз.");
       if (status === 401) {
@@ -169,6 +207,18 @@ export default function LoginScreen({ navigation }: Props) {
             </>
           )}
 
+          {loading && slow && (
+            <Text style={form.hint} accessibilityLiveRegion="polite">
+              Ждём ответа сервера. После перерыва запуск может занять до полутора минут.
+            </Text>
+          )}
+          {wait && (
+            <Text style={form.hint} accessibilityRole="alert">
+              {wait.estimated
+                ? "Слишком много попыток. Сделаем паузу на минуту. Сервер может попросить подождать ещё."
+                : "Слишком много попыток. Дождитесь окончания отсчёта и повторите вход."}
+            </Text>
+          )}
           <TouchableOpacity
             accessibilityRole="button"
             style={[form.button, submitDisabled && form.disabled]}
@@ -178,7 +228,7 @@ export default function LoginScreen({ navigation }: Props) {
             activeOpacity={0.8}
           >
             <Text style={form.buttonText}>
-              {loading ? "Входим…" : challengeToken ? "Подтвердить" : "Войти"}
+              {wait ? `Повторить через ${countdown}` : loading ? "Входим…" : challengeToken ? "Подтвердить" : "Войти"}
             </Text>
           </TouchableOpacity>
 

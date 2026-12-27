@@ -20,7 +20,7 @@
         "backgroundColor": "#FFF8F0"
       },
       "package": "com.lentik.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",

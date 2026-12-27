@@ -11,7 +11,8 @@ const RETURN_TOKEN_HEADER = "X-Auth-Return-Token";
 
 const client = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  // Оставляем запас для медленного подключения и резервного API.
+  timeout: 90_000,
   headers: { "Content-Type": "application/json" },
 });
 

@@ -8,11 +8,24 @@ const errors = load("api/errors.ts", { axios });
 
 const limited = headers => ({ isAxiosError: true, response: { status: 429, headers } });
 
-test("Клиент ждёт запуска Render и сохраняет отдельные таймауты запросов", async () => {
+test("Клиент использует релизный адрес и сохраняет отдельные таймауты запросов", async () => {
+  const previous = process.env.EXPO_PUBLIC_API_BASE_URL;
+  const dev = globalThis.__DEV__;
+  let config;
+  try {
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    globalThis.__DEV__ = false;
+    config = load("config.ts", {});
+  } finally {
+    if (previous !== undefined) process.env.EXPO_PUBLIC_API_BASE_URL = previous;
+    if (dev === undefined) delete globalThis.__DEV__;
+    else globalThis.__DEV__ = dev;
+  }
   const { default: client } = load("api/client.ts", {
-    axios, "../config": { API_BASE_URL: "https://lentik.onrender.com" },
+    axios, "../config": config,
     "expo-secure-store": { getItemAsync: async () => null },
   });
+  assert.equal(client.defaults.baseURL, "https://lentik.remod3.ru");
   const adapter = async config => ({ data: config.timeout, status: 200, config, headers: {} });
   assert.equal((await client.post("/auth/pin", {}, { adapter })).data, 90000);
   assert.equal((await client.get("/me", { adapter, timeout: 5000 })).data, 5000);
